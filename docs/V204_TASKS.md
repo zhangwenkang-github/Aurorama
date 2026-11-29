@@ -1,6 +1,6 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-11-30）**。B 的非零建队/尾部追加/临时索引 0 交错已用有效红测复现并修复，源码 `30a50fb2` 通过 1475 项相关单测、全仓格式、正式构建与 JNI 契约；双包归档并校验。K60 已覆盖新包并在 E2@553000 ExoPlayer 实播推进，未出现错误卡，非零切核仍待验；Pad 仍为 `ed2e275b`，新增双轨出字，连续恢复及失败保轨仍缺。正文退出本轮未复现 ANR，第二本长加载仍复现。发布条件未满足。
+> **状态（2026-11-30，按用户要求停止并交接）**。新增切核位置修复 `b886d6fa`：保留未就绪 Exo 的待播放位置，1483 项相关单测、格式、正式构建及 JNI 契约均过；新双包已归档，两机覆盖并核对设备内哈希。Pad 在旧修复包仍出现 E2@793452ms 错误卡切 mpv 回零；新包 Exo 非零续播/跳转成功但未再出现目标错误卡，不能计切核通过。阅读器临时诊断约1.05秒到Ready，旧长加载本轮未复现、正文未作视觉核验。A 新增93项载入后锚点疑点。两机已恢复mpv/自动码率并停止。发布条件未满足。
 
 ## 任务
 
@@ -74,6 +74,17 @@
 - A/B · K60原代理SSE超时，主会话停止其进程并接管。旧包电影临时聚合页16项，没有排序入口；AURA返回锚点一致，但控制条时间样本含跳变，暂不新增连续实播通过次数。证据保留 `F:\Develop\code_data\qa\v204-k60-matrix\`。主会话新包复验：Pad停止后K60正常入口以ExoPlayer续播E2，媒体会话position=553000/active item=1，之后PLAYING position=600172，UI10:14→10:28→11:42。错误卡未出现，不计错误卡切mpv成功；播放页设置面板未成功打开，也不计手动切核通过。新包实播退出后，动漫库冰海战记 [556,1419][714,1524] 与相邻三项坐标均保持。虽然滚动多屏，未取到后续网络分页证据（pageSize30默认initial load可覆盖90/93），多页分页与排序仍未通过。证据 `F:\Develop\code_data\qa\v204-b-switch-fix\k60-result.md`。
 - 收尾 · 两机已退出并停止应用，K60媒体会话NONE，Pad无活动媒体会话；K60恢复mpv/自动码率，Pad仍旧包/mpv。无push、tag、Release。记忆无需新增：本轮状态与根因已落源码/台账，check与doctor通过（22行/1.7KB；已有长笔记提示未改）。
 
+## 2026-11-30 新包续验与阅读定位
+
+- **交接与构建** · 用户要求停止续验、写好文档和提示词后交接，未继续试验。源码 `b886d6fa`，工作区 `F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama`，分支 `codex/v2.0.4`。新包归档 `F:\Develop\code_data\release-assets\2.0.4\b886d6fa\manifest.json`。K60 ARM64 SHA-256 `70c001ad323fdb295a4888d69255fcec622a8263d077134fbb6b42edcab05c22`；Pad universal `de5272c6af629f4a22c46455c3ef9da27fdd848ec447f62ae8b7c66cf6ec239d`；设备内哈希匹配，v2/单签名者/原证书/ABI均通过。正式包DEX无临时ReaderDiag1130，临时源码已恢复。
+- **B 旧包真实失败与修复** · 两机先统一30a50fb2。Pad正常UI的E2@793452ms缓冲后出现真实错误卡，只点一次「改用mpv」；标题保住E2，但UI00:11→00:33，非零位置仍丢失。代码和有效红测定位到快照只取确认位置：Exo未READY时不能确认，待播放位置未进入快照，PlayerHolder把TIME_UNSET夹成0。`b886d6fa`新增internal `backendSwitchPosition`，优先显式位置、引擎确认，再取有当前条目的Exo缓冲/原生错误待播放位置，最后会话确认；不把意图当UI确认位置，mpv仍用自身锚定口径。未截取旧Pad运行时snapshot字段，旧实例的该字段值是结合状态/代码/红测推断，不能当原生抓包结论。
+- **B 门禁证据** · `F:\Develop\code_data\qa\v204-b-device-1130\result.md`。有效红测 `snapshot-red.log/xml` 是11项中3项行为断言失败；绿测 `snapshot-green-rerun.log` / `snapshot-green.xml` 为13项全过，含额外IDLE边界。首轮 `snapshot-green.log` 为Kotlin可空返回编译失败，不作绿测。完整 `snapshot-gates.log` 通过714+112+657=1483项单测（失败/错误/跳过0）、全仓ktfmtCheck、assembleLibreRelease、JNI契约8回调/41方法。graphify AST更新完成，仍有既有解析器和社区命名警告。旧START_FILE/restart/尾部追加fixture未改、未单独重做。
+- **B 真机口径** · K60在30a50fb2上两轮Exo E2实播：733019→754046ms、761613→785223ms，均队列项1，无错误卡；不能迁移为b886d6fa的切核通过。新包Pad第一轮零位缓冲，UI设05:34但媒体会话仍0，不计非零通过。随后mpv正常入口E2 UI05:37→05:55，退出后改Exo续播，采到PLAYING 357293ms；实际跳转后PLAYING 798208ms、active item1、UI13:18，无错误卡。新包错误卡非零同集同位仍缺，双机连续三次及其余直放/HLS/暂停跳转/真正片尾矩阵未收官。最后一次取证01:34；之后无观察窗口不能计真正片尾或额外推进次数。
+- **A 新疑点** · 新包 `pad-prep-target.xml` 入场冰海战记`[2064,1200][2198,1290]`；mpv实播后返回动漫库，`20261130-013107-fixed-pad-prep-settings-return.xml` 同坐标附近变星之梦，header1-93/93。期间经过季2→系列→接下来E2，需先隔离为纯E2往返，并对齐分页载入前后，不能直接归因为本次位置补丁。控件1-93不替代真实后续HTTP分页证据，排序仍待验。
+- **B/C 旧暂停证据复核** · `F:\Develop\code_data\qa\v204-pause-audit-1130\result.md`：09:13前存在显式seek，恢复后的取样前多次点击(1280,780)/(1280,800)落在播放/暂停按钮内。媒体键PLAY后10秒BUFFERING确实未取得推进，但最终PAUSED受取证tap影响，不能认定字幕交换自动暂停。后续用空白点唤控件、不复点中心键，单独对齐pause/seek事件。C真实失败保轨及连续次数仍缺。
+- **E 跨层时间线** · `F:\Develop\code_data\qa\v204-reader-timeline-1130\report.md` / `reader-stages.log`。旧正式包无Timber调试树，SDK item GET只有开始记录。临时正式签名诊断包实测attention：01:09:18.823打开，.825命中2215244字节本地文件（无新下载）；UserData .828→19.180，item GET 19.180→19.445；19.450开始文档解析，19.456识别PDF，19.870完成15页，19.871 UI Ready（约1048ms）。UI随后显示第14/15页。未作正文视觉核验，不计正文退出次数；旧长加载本轮未复现、根因未定，不据此修下载/PDF/TTS。诊断源码/包已撤出正式候选，Pad最终是b886d6fa。
+- **执行异常与设备收尾** · 读取证代理发生SSE idle timeout后保留 `v204-reader-timeline-1130-agent.log`，停止进程由主会话接手；B代理交付K60证据后转Pad阶段3分钟无新执行，主会话停止并接管，未声称其本轮已报SSE。未反复重派。07:06两机force-stop且媒体会话不再列出App；两机mpv/自动码率。所有截图均未使用。无push/tag/Release；共享记忆无新增（事实已在源码/台账/QA），检查结果见收口报告。
+
 ## 发布条件
 
 - A、B、C 各需旧版任一真机的故障证据，或可重放的真实协议及回调数据。候选版在 Pad 和 K60 对核心复现路径各连续三次通过。
@@ -83,11 +94,11 @@
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：你是当任主负责人，定位/实现优先派DeepSeek，主会话复核文字证据。工作区 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支codex/v2.0.4。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md当前焦点 → 本台账顶部及「2026-11-30交错修复与续验」→共享Engramory索引。
-3. 现状：HEAD以git log为准。B源码30a50fb2，1475项单测/格式/正式构建/JNI契约已过；新双包已归档。K60装30a50fb2 ARM64，Pad仍ed2e275b universal；两机mpv，K60自动码率，均已停止播放。
-4. 首个动作：读QA v204-b-switch-fix/result.md、k60-result.md；在两机统一修复包后错开同片，补E2非零错误卡切mpv同集同位。K60本轮ExoPlayer@553000起播成功，无错误卡，所以未计切核通过。不要重做已过fixture；要复核新增交错时保留START_FILE与restart锚定。
-5. 后续取证：Pad QA v204-pad-followup/result.md。C真实切轨失败保留原轨仍缺；交换后09:13暂停、恢复未推进，需对齐pause/seek事件。E正文退出未复现ANR，退出有短暂TTS服务生命周期；第二本2分56秒无正文/进度/重试，先补item GET→下载/解析→UI状态时间线，再有据修复。A排序/真实后续分页、B直放/HLS/跳转/真正片尾仍缺。
-6. 设计与门禁：以本台账D、V202_DESIGN.md、颜色图标清单和AGENTS.md为准。两机同账号错开同片；只算真实推进、实轨与正文。截图按限额交DeepSeek看后删。发布仍未授权。
-7. 交接：回写焦点/本台账与可粘贴接续提示词。DeepSeek本轮曾SSE idle timeout，保留日志后主会话接手，勿反复启动。代码门禁证据QA v204-b-switch-fix/gates-rerun.log，新包release-assets/2.0.4/30a50fb2/manifest.json。
+1. 角色与工作区：你是当任主负责人，定位/实现优先派DeepSeek，主会话复核文字证据。工作区 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支codex/v2.0.4；不要沿用聊天环境的visualizations目录。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md当前焦点 → 本台账顶部及「2026-11-30新包续验与阅读定位」→共享Engramory索引。
+3. 现状：HEAD以git log为准。B源码b886d6fa，1483项单测/格式/正式构建/JNI契约全过；双包release-assets/2.0.4/b886d6fa/manifest.json。K60 ARM64、Pad universal均已覆盖并匹配设备内哈希，两机mpv/自动码率，已force-stop、无App媒体会话。上轮按用户要求停止后交接；本提示词供新会话接续使用。
+4. 首个动作：读 F:\Develop\code_data\qa\v204-b-device-1130\result.md。30a50fb2的Pad E2@793452错误卡切mpv保同集但回零；b886d6fa保留未就绪Exo待播放位置，红11项/3失败、绿13项通过。新包Pad Exo357293→实际跳转798208ms成功、无错误卡，仍缺非零错误卡切核同集同位及双机连续三次。开始续验时先查安装包/当前续播点，错开同片做有限自然起播；不要人为破坏服务、不无限等错误、不重做已过fixture；新增交错仍要START_FILE与restart锚定。
+5. 后续取证：A新疑点见QA pad-prep-target.xml与20261130-013107-fixed-pad-prep-settings-return.xml，93项载入后冰海锚点附近变星之梦，先纯E2往返隔离、对齐真实分页。C见QA v204-pause-audit-1130/result.md，旧09:13含显式seek/中心toggle干扰，真实失败保轨仍缺。E见QA v204-reader-timeline-1130/report.md，attention本地命中2215244字节、15页PDF约1.05秒Ready，正文未视觉核验、旧长加载根因未定；不盲修TTS。B其余直放/HLS/跳转/真正片尾仍缺。
+6. 设计与门禁：以本台账D、V202_DESIGN.md、颜色图标清单和AGENTS.md为准。两机同账号错开同片；只算真实推进/实轨/正文，不把UI目标当内核确认、不在中心播放键唤控件。最后取证01:34后的无观察窗口不计片尾。发布未授权。
+7. 交接：按AGENTS.md回写焦点/本台账和可粘贴提示词。DeepSeek本轮再现SSE idle timeout，日志已保留，勿反复启动。门禁QA v204-b-device-1130/snapshot-gates.log，测试汇总snapshot-test-summary.json；图谱已更新，有既有解析警告。不要将临时reader-diagnostic包当正式候选。
 ```
