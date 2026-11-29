@@ -85,26 +85,29 @@ fun EpisodeCard(
                 if (episode.isDownloaded()) DownloadedBadge()
                 ItemStatusBadge(episode)
             }
-            // W8-T3'：评分徽标在海报左下角（单集卡没有进度条，贴角即可）。
-            CommunityRatingBadge(
-                item = episode,
-                cornerPadding = MaterialTheme.spacings.small,
-            )
         }
         Spacer(Modifier.width(MaterialTheme.spacings.default / 2))
         Box(modifier = Modifier.fillMaxHeight()) {
             Column {
-                Text(
-                    text =
-                        stringResource(
-                            id = com.zhangwenkang.cinefin.core.R.string.episode_name,
-                            episode.indexNumber,
-                            episode.name,
-                        ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                id = com.zhangwenkang.cinefin.core.R.string.episode_name,
+                                episode.indexNumber,
+                                episode.name,
+                            ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    communityRatingBadgeText(episode)?.let { MediaCardRatingText(text = it) }
+                }
                 Text(
                     text = episode.overview,
                     modifier = Modifier.alpha(0.7f),

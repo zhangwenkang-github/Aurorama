@@ -63,8 +63,8 @@ import com.zhangwenkang.cinefin.models.isDownloaded
  * 详情页动作区（2.0.3-C 图标化重绘）。
  *
  * 单行圆形图标键（同一 FlowRow，含 ⋮）：播放 / 重播 / 预告 / 下载 / 已播放 / 喜欢 / ⋮（编辑元数据 / 删除）。 键内不再有文字标签，图标 24dp、1dp
- * `outline` 细描边；键宽随可用宽度自适应（竖屏 hero 优先 48dp、宽屏 44dp，下限 40dp），保证 ⋮ 永远与同排。 宽屏（头图动作排压在 backdrop 上）整排垫一层
- * `glass` + `glassBorder`，播放主键保留极光渐变 CTA；竖屏 hero 保持纯描边。 玩家靠图标辨识动作，无障碍文案由 contentDescription 保留。
+ * `outline` 细描边；键宽随可用宽度自适应（竖屏 hero 优先 48dp、宽屏 44dp，下限 40dp），窄宽度由 FlowRow 换行。宽屏动作底板仍垫一层 `glass` +
+ * `glassBorder`，播放主键保留极光渐变 CTA；竖屏 hero 保持纯描边。 玩家靠图标辨识动作，无障碍文案由 contentDescription 保留。
  *
  * 下载动作两套语义：
  * - [downloadState] 非空（Show / Season / Episode，W51）：三态（未下载 / 已在队列 / 已下载），点击统一回调
@@ -211,7 +211,7 @@ fun ItemButtonsBar(
             verticalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                // 宽屏动作排垫一层 glass（压在 backdrop 上，纯描边圆在浅色剧照上看不清）；竖屏 hero 不垫。
+                // 宽屏动作底板垫一层 glass；竖屏 hero 不垫。
                 val plateInset = if (heroLayout) 0.dp else CinefinSpacing.Space2
                 val plateBorder = if (heroLayout) 0.dp else 1.dp
                 val availableDp = (maxWidth - plateInset * 2 - plateBorder * 2).value
@@ -296,7 +296,7 @@ fun ItemButtonsBar(
                     ItemOverflowMenu(
                         item = item,
                         size = keySize,
-                        touchSize = keySize,
+                        touchSize = ItemOverflowMenuTouchSize,
                         outlined = true,
                     )
                 }

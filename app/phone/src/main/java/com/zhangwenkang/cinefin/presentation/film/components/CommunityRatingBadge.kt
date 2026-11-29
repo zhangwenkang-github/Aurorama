@@ -42,7 +42,7 @@ fun communityRatingBadgeText(item: FindroidItem, showRating: Boolean): String? =
     if (showRating) communityRatingBadgeText(item) else null
 
 /**
- * 评分徽标——设计定稿位置：海报**左下角**（进度条上方，与右上角标区不冲突）。
+ * 评分的图上徽标——仅保留给仍以图说信息的走廊卡；列表卡改用 [MediaCardInfo] 的海报外评分。
  *
  * 形态复用 [BaseBadge]（§8.9 的形状、留白与描边）；配色按 2.0.1 定稿：极光淡色 pill = `aurora1` 12% 底（批①，AUDIT-17）+
  * `auroraInk` 文字（批③ 专项裁定：浅色档 #0A6B5A 达 AA，深色档即 `aurora1`）。黄铜（TV 专用的 `ColorDark.tertiaryDark`）退出

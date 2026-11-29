@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.zhangwenkang.cinefin.core.presentation.components.cinefinClickable
@@ -34,7 +32,6 @@ import com.zhangwenkang.cinefin.core.presentation.dummy.dummyMovie
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinShapes
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinTheme
-import com.zhangwenkang.cinefin.core.presentation.theme.CinefinType
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalCinefinColors
 import com.zhangwenkang.cinefin.core.presentation.theme.auroraGradient
 import com.zhangwenkang.cinefin.models.FindroidEpisode
@@ -42,9 +39,9 @@ import com.zhangwenkang.cinefin.models.FindroidItem
 import com.zhangwenkang.cinefin.utils.ImageCacheRules
 
 /**
- * 海报墙竖版卡（§8.4 PosterCard · Lumen）：双层嵌套外壳 + 2:3 海报 + 标题（两行）+ 3dp 进度。
+ * 海报墙竖版卡（§8.4 PosterCard · Lumen）：双层嵌套外壳 + 2:3 海报 + 海报外信息区 + 3dp 进度。
  *
- * 信息只留"片名 + 进行中"两件事：徽标压到最少（下载 / 未看集数），标题最多两行—— 海报墙靠"图说一切"，多一行元信息就会让整面墙变挤。
+ * 图上只留状态徽标与进度；标题、年份、评分和更多菜单统一放到图外。首页仍由调用方传 `showRating = false`。
  */
 @Composable
 fun PosterItemCard(
@@ -63,7 +60,7 @@ fun PosterItemCard(
      * 不需要回落（视频卡等）。
      */
     onServerImageFailed: (() -> Unit)? = null,
-    /** 2.0.3-C：首页视频卡不显示评分徽标（细节页 / 库页保持）；默认 true = 既有行为。 */
+    /** 2.0.3-C：首页视频卡不显示评分（细节页 / 库页保持）；默认 true = 既有行为。 */
     showRating: Boolean = true,
 ) {
     val colors = LocalCinefinColors.current
@@ -72,6 +69,7 @@ fun PosterItemCard(
     val hovered by interactionSource.collectIsHoveredAsState()
     val pressed by interactionSource.collectIsPressedAsState()
     val emphasized = hovered || pressed
+    val overflowVisible = rememberItemOverflowMenuVisible(item)
 
     val resumeFraction = item.resumeFraction()
 
@@ -138,22 +136,6 @@ fun PosterItemCard(
                 cornerPadding = CinefinSpacing.Space2,
             )
 
-            // W8-T3'：评分徽标压在海报左下角（进度条上方），与右上角标区不冲突。
-            CommunityRatingBadge(
-                item = item,
-                cornerPadding = CinefinSpacing.Space2,
-                showRating = showRating,
-            )
-
-            // 2.0.3-C：海报右下角 ⋮（编辑元数据 / 删除）；当前界面未提供写能力时不渲染。
-            ItemOverflowMenu(
-                item = item,
-                modifier =
-                    Modifier.align(Alignment.BottomEnd)
-                        .padding(end = CinefinSpacing.Space2, bottom = CinefinSpacing.Space2),
-                onImage = true,
-            )
-
             if (resumeFraction > 0f) {
                 Box(
                     modifier =
@@ -172,12 +154,20 @@ fun PosterItemCard(
             }
         }
 
-        Text(
-            text = if (item is FindroidEpisode) item.seriesName else item.name,
-            style = CinefinType.TitleSmall,
-            color = colors.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+        MediaCardInfo(
+            item = item,
+            showRating = showRating,
+            overflow =
+                if (overflowVisible) {
+                    {
+                        ItemOverflowMenu(
+                            item = item,
+                            onImage = false,
+                        )
+                    }
+                } else {
+                    null
+                },
             modifier =
                 Modifier.padding(
                     start = 2.dp,

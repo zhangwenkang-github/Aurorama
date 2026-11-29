@@ -48,6 +48,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import timber.log.Timber
 
+/** 图外更多菜单的点击热区；视觉仍保持紧凑的 32dp 圆。 */
+internal val ItemOverflowMenuTouchSize = 48.dp
+
 /** 2.0.3-C：海报 / 详情页 ⋮ 菜单项（与 Jellyfin 官方客户端同序：先编辑元数据，后删除）。 */
 enum class ItemOverflowAction {
     EditMetadata,
@@ -198,15 +201,15 @@ fun rememberItemOverflowMenuVisible(item: FindroidItem): Boolean {
 /**
  * 海报卡 / 详情动作条共用的 ⋮ 键。
  *
- * [size] = 视觉圆直径（海报 32dp、动作条跟随键宽），[touchSize] = 触控面边长（海报 44dp，动作条与视觉圆一致）。 [onImage] = 压在海报 /
- * 剧照上：垫层按 2.0.3 定稿走 **scrim 28%（`PlayerGlassAlpha`）+ `glassBorder`**； [outlined] = 动作条的 1dp 细描边圆形键。
+ * [size] = 视觉圆直径（海报 32dp、动作条跟随键宽），[touchSize] = 触控面边长（统一 48dp）。 [onImage] = 压在海报 / 剧照上： 垫层按 2.0.3
+ * 定稿走 **scrim 28%（`PlayerGlassAlpha`）+ `glassBorder`**； [outlined] = 动作条的 1dp 细描边圆形键。
  */
 @Composable
 fun ItemOverflowMenu(
     item: FindroidItem,
     modifier: Modifier = Modifier,
     size: Dp = 32.dp,
-    touchSize: Dp = 44.dp,
+    touchSize: Dp = ItemOverflowMenuTouchSize,
     onImage: Boolean = false,
     outlined: Boolean = false,
 ) {

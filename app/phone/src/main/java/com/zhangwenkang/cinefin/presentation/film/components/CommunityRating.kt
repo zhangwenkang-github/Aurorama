@@ -1,5 +1,7 @@
 package com.zhangwenkang.cinefin.presentation.film.components
 
+import androidx.compose.ui.graphics.Color
+import com.zhangwenkang.cinefin.core.presentation.theme.CinefinColors
 import java.util.Locale
 
 /**
@@ -10,3 +12,6 @@ import java.util.Locale
 fun communityRatingText(rating: Float?): String? = rating?.let {
     String.format(Locale.US, "★ %.1f", it)
 }
+
+/** 海报外评分文字统一走 `auroraInk`，在页面表面上保持至少 4.5:1 的对比度。 */
+internal fun cardRatingTextColor(colors: CinefinColors): Color = colors.auroraInk

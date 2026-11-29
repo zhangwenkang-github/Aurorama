@@ -1,6 +1,7 @@
 package com.zhangwenkang.cinefin.presentation.film.components
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -39,7 +40,7 @@ import kotlin.math.floor
  *
  * 电影 / 节目 / 季 / 剧集四页共用同一套结构：
  * - 竖屏（<840dp）：海报（[detailHeroPosterWidthDp]，96–120dp 随宽度自适应）+ 眉标 / 标题 / 元信息 + 动作排，全部在头图内底排；
- * - 平板（≥840dp）：海报 216dp（与既有 Show / Movie expanded 一致），标题列内嵌动作排；
+ * - 平板（≥840dp）：海报 216dp（与既有 Show / Movie expanded 一致），动作排放在头图下方独立底板；
  * - 头图高度收敛为 [detailHeroMinHeightDp]（≥840dp 400dp / 竖屏 300dp，内容更高时由内容撑高）。
  */
 @Composable
@@ -60,21 +61,23 @@ fun DetailHero(
 ) {
     val expanded = rememberDetailHeroExpanded()
     if (expanded) {
-        ItemHeader(
-            item = item,
-            scrollState = scrollState,
-            height = detailHeroMinHeight(expanded = true),
-        ) {
-            DetailHeroExpandedForeground(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            ItemHeader(
                 item = item,
-                eyebrow = eyebrow,
-                title = title,
-                originalTitle = originalTitle,
-                meta = meta,
-                downloadBadge = downloadBadge,
-                onEyebrowClick = onEyebrowClick,
-                actions = actions,
-            )
+                scrollState = scrollState,
+                height = detailHeroMinHeight(expanded = true),
+            ) {
+                DetailHeroExpandedForeground(
+                    item = item,
+                    eyebrow = eyebrow,
+                    title = title,
+                    originalTitle = originalTitle,
+                    meta = meta,
+                    downloadBadge = downloadBadge,
+                    onEyebrowClick = onEyebrowClick,
+                )
+            }
+            DetailHeroExpandedActions(actions)
         }
     } else {
         DetailHeroCompactForeground(
@@ -110,21 +113,23 @@ fun DetailHero(
 ) {
     val expanded = rememberDetailHeroExpanded()
     if (expanded) {
-        ItemHeader(
-            item = item,
-            lazyListState = lazyListState,
-            height = detailHeroMinHeight(expanded = true),
-        ) {
-            DetailHeroExpandedForeground(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            ItemHeader(
                 item = item,
-                eyebrow = eyebrow,
-                title = title,
-                originalTitle = originalTitle,
-                meta = meta,
-                downloadBadge = downloadBadge,
-                onEyebrowClick = onEyebrowClick,
-                actions = actions,
-            )
+                lazyListState = lazyListState,
+                height = detailHeroMinHeight(expanded = true),
+            ) {
+                DetailHeroExpandedForeground(
+                    item = item,
+                    eyebrow = eyebrow,
+                    title = title,
+                    originalTitle = originalTitle,
+                    meta = meta,
+                    downloadBadge = downloadBadge,
+                    onEyebrowClick = onEyebrowClick,
+                )
+            }
+            DetailHeroExpandedActions(actions)
         }
     } else {
         DetailHeroCompactForeground(
@@ -141,7 +146,7 @@ fun DetailHero(
     }
 }
 
-/** W66b：平板（≥840dp）头图——海报 216dp + 标题列内嵌动作排（与既有 Show / Movie expanded 一致）。 */
+/** 平板（≥840dp）头图：海报 216dp + 标题列；动作排移到头图之后的独立底板。 */
 @Composable
 private fun BoxScope.DetailHeroExpandedForeground(
     item: FindroidItem,
@@ -151,7 +156,6 @@ private fun BoxScope.DetailHeroExpandedForeground(
     meta: String?,
     downloadBadge: DownloadBadgeInfo,
     onEyebrowClick: (() -> Unit)?,
-    actions: @Composable ColumnScope.(heroLayout: Boolean) -> Unit,
 ) {
     val safePadding = rememberSafePadding()
     val gutter = rememberPageGutter()
@@ -187,9 +191,34 @@ private fun BoxScope.DetailHeroExpandedForeground(
                 expanded = true,
                 onEyebrowClick = onEyebrowClick,
             )
-            Spacer(Modifier.height(CinefinSpacing.Space2))
-            actions(false)
         }
+    }
+}
+
+/**
+ * 平板详情动作底板：与头图分离，避免播放 / 下载 / 收藏 / 更多覆盖背景。
+ *
+ * [heroLayout=false] 保留宽屏动作排的实心播放主键；窄宽度下 [ItemButtonsBar] 的 FlowRow 自行换行。
+ */
+@Composable
+private fun DetailHeroExpandedActions(
+    actions: @Composable ColumnScope.(heroLayout: Boolean) -> Unit
+) {
+    val colors = LocalCinefinColors.current
+    val safePadding = rememberSafePadding()
+    val gutter = rememberPageGutter()
+    Column(
+        modifier =
+            Modifier.fillMaxWidth()
+                .background(colors.surface)
+                .padding(
+                    start = safePadding.start + gutter,
+                    end = safePadding.end + gutter,
+                    top = CinefinSpacing.Space3,
+                    bottom = CinefinSpacing.Space4,
+                )
+    ) {
+        actions(false)
     }
 }
 
