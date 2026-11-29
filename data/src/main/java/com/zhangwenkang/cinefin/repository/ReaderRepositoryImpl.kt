@@ -13,6 +13,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -23,6 +24,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -114,23 +117,13 @@ class ReaderRepositoryImpl(
         itemId: UUID,
         title: String?,
         onProgress: (Float) -> Unit,
-    ): File {
-        return coroutineScope {
-            val watcher = launch {
-                bookDownloadManager.tasks
-                    .map { tasks ->
-                        tasks.filter { it.itemId == itemId }.maxByOrNull { it.updatedAtEpochMillis }
-                    }
-                    .distinctUntilChanged()
-                    .collect { task -> task?.let { onProgress(it.progress) } }
-            }
-            try {
-                bookDownloadManager.awaitBookDownload(itemId, title).also { onProgress(1f) }
-            } finally {
-                watcher.cancel()
-            }
-        }
-    }
+    ): File =
+        awaitBookDownloadWithProgress(
+            tasks = bookDownloadManager.tasks,
+            itemId = itemId,
+            onProgress = onProgress,
+            awaitDownload = { bookDownloadManager.awaitBookDownload(itemId, title) },
+        )
 
     override fun cancelBookDownload(itemId: UUID) = bookDownloadManager.cancelBookDownload(itemId)
 
@@ -178,7 +171,7 @@ class ReaderRepositoryImpl(
         }
         // 0f 表示本次确实发生整本下载；响应没有 Content-Length 时调用方也能进入「下载中」态。
         onProgress(0f)
-        return bookDownloadManager.awaitBookDownload(itemId, title = null).also { onProgress(1f) }
+        return awaitBookDownload(itemId = itemId, title = null, onProgress = onProgress)
     }
 
     override suspend fun localFile(itemId: UUID): LocalBookFile? =
@@ -410,6 +403,38 @@ class ReaderRepositoryImpl(
         val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return true
         return manager.activeNetwork != null
     }
+}
+
+/**
+ * 共享任务可能由下载页暂停或取消，但阅读页仍在等待；只有调用方协程真的取消时才保留取消语义，否则交给页面展示可重试错误。
+ *
+ * 成功时先停止并等待进度 watcher，再上报最终 1f，避免队列里迟到的旧进度把完成态改回去。
+ */
+internal suspend fun awaitBookDownloadWithProgress(
+    tasks: StateFlow<List<BookDownloadTask>>,
+    itemId: UUID,
+    onProgress: (Float) -> Unit,
+    awaitDownload: suspend () -> File,
+): File = coroutineScope {
+    val watcher =
+        launch {
+            tasks
+                .map { items ->
+                    items.filter { it.itemId == itemId }.maxByOrNull { it.updatedAtEpochMillis }
+                }
+                .distinctUntilChanged()
+                .collect { task -> task?.let { onProgress(it.progress) } }
+        }
+    try {
+        awaitDownload()
+    } catch (cancellation: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        throw IOException("书籍下载已暂停或取消，请重试", cancellation)
+    } finally {
+        watcher.cancel()
+    }
+}.also {
+    onProgress(1f)
 }
 
 /**

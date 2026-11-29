@@ -765,6 +765,8 @@ class PlaybackSessionRulesTest {
         setSuperField(player, "window", Timeline.Window())
         val handler = DeferredHandlerFactory.create()
         setField(player, "handler", handler)
+        val eventPoster: (Runnable) -> Unit = handler::post
+        setField(player, "eventPoster", eventPoster)
         setField(player, "sourceEpochReady", false)
         setField(player, "isPlayerReady", true)
         setField(player, "currentPlayWhenReady", true)
@@ -2439,6 +2441,41 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `fresh mpv playlist keeps the selected episode through temporary native indices`() {
+        val player = allocatedMpvPlayerForStartFile(epoch = 287L)
+        captureCommands(player)
+        val callbacks = captureEventCallbacks(player)
+        setField(player, "sourceEpochReady", true)
+        setField(player, "timeline", androidx.media3.common.Timeline.EMPTY)
+        val episodes =
+            mutableListOf(
+                mediaItem("episode-one", "https://media.example/episode-one"),
+                mediaItem("episode-two", "https://media.example/episode-two"),
+                mediaItem("episode-three", "https://media.example/episode-three"),
+            )
+        player.setMediaItems(episodes, 1, 329_000L)
+        player.prepare()
+        val initialEpoch = sourcePosition(player).sourceEpoch
+
+        fun reportPosition(index: Long) {
+            player.eventProperty("playlist-current-pos", index)
+            callbacks.removeAt(0).run()
+        }
+
+        reportPosition(0L)
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals(initialEpoch, sourcePosition(player).sourceEpoch)
+
+        reportPosition(1L)
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals(initialEpoch, sourcePosition(player).sourceEpoch)
+
+        reportPosition(2L)
+        assertEquals(2, player.currentMediaItemIndex)
+        assertTrue(sourcePosition(player).sourceEpoch > initialEpoch)
+    }
+
+    @Test
     fun `retry prepare targets the current item instead of the session start`() {
         val first = mediaItem("item-zero", "https://media.example/window-zero")
         val second = mediaItem("item-one", "https://media.example/window-one")
@@ -3498,6 +3535,23 @@ class PlaybackSessionRulesTest {
             advance(input(hasPlayerError = true, hasSeekFailure = true), 0L).second.showPlayerError
         )
         assertTrue(advance(input(hasSeekFailure = true), 0L).second.showSeekFailure)
+    }
+
+    @Test
+    fun `paused seek failure keeps retry card visible without loading`() {
+        val projection =
+            advance(
+                    input(
+                        playWhenReady = false,
+                        hasSeekFailure = true,
+                    ),
+                    0L,
+                )
+                .second
+
+        assertTrue(projection.showSeekFailure)
+        assertFalse(projection.loading)
+        assertNull(projection.terminal)
     }
 
     @Test

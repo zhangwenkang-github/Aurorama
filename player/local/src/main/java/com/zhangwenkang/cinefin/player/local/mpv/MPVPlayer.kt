@@ -344,7 +344,7 @@ class MPVPlayer(
             done(
                 runCatching { mpvLib.command(command) }
                     .onFailure { Timber.w(it, "mpv 命令执行失败：%s", command.firstOrNull()) }
-                    .isSuccess
+                    .getOrDefault(false)
             )
         }
         if (!posted) done(false)
@@ -621,7 +621,7 @@ class MPVPlayer(
     override fun eventProperty(property: String, value: Long) {
         if (!sourceEpochReady) return
         val epoch = sourceEpoch.get()
-        handler.post {
+        eventPoster post@{
             if (epoch != sourceEpoch.get()) return@post
             when (property) {
                 "time-pos" -> updateEnginePosition(epoch, value * C.MILLIS_PER_SECOND)
@@ -2144,6 +2144,8 @@ class MPVPlayer(
                 targetIndex = target,
             )
         val first = commands.firstOrNull() ?: return
+        // The selected item first occupies index 0 until the preceding items are inserted.
+        pendingPlaylistRemap = target > 0
         enqueueSourceStart(
             command = first,
             sourceIndex = target,

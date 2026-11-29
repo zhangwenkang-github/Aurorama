@@ -114,11 +114,11 @@ class MPVLib private constructor(nativePtr: Long) {
     }
     private external fun nativeDetachSurface(instance: Long)
 
-    fun command(cmd: Array<String>) {
+    fun command(cmd: Array<String>): Boolean {
         checkCreated()
-        nativeCommand(nativeInstance, cmd)
+        return nativeCommand(nativeInstance, cmd)
     }
-    private external fun nativeCommand(instance: Long, cmd: Array<String>)
+    private external fun nativeCommand(instance: Long, cmd: Array<String>): Boolean
 
     fun commandForSource(cmd: Array<String>, actionGeneration: Long): MpvSourceCommandResult =
         synchronized(sourceCommandLock) {

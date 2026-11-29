@@ -4406,7 +4406,7 @@ internal object PlaybackSessionRules {
         val progressTerminal =
             state.terminal?.takeUnless { state.retryConsumed || suppressTerminal }
         val showError = input.playWhenReady && input.hasPlayerError
-        val showSeekFailure = input.playWhenReady && !showError && input.hasSeekFailure
+        val showSeekFailure = !showError && input.hasSeekFailure
         return PlayerViewModel.PlaybackSessionUi(
             pauseWhenReady = input.playWhenReady,
             showPlayerError = showError,

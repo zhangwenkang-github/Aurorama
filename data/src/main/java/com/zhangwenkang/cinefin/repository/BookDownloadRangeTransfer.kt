@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import timber.log.Timber
 
 internal data class BookDownloadCredentials(
     val serverId: String,
@@ -929,12 +930,12 @@ internal class BookDownloadManager(
             }
             when (committed) {
                 is CommitOutcome.Completed -> {
-                    notificationSink.onCompleted(committed.task)
                     result.complete(target)
+                    notifyBestEffort { notificationSink.onCompleted(committed.task) }
                 }
                 is CommitOutcome.ProvenanceFailed -> {
-                    notificationSink.onFailed(committed.task)
                     result.completeExceptionally(IOException("书籍来源记录写入失败，任务保持可重试"))
+                    notifyBestEffort { notificationSink.onFailed(committed.task) }
                 }
                 CommitOutcome.Superseded -> Unit
             }
@@ -953,14 +954,15 @@ internal class BookDownloadManager(
         } catch (error: Throwable) {
             if (isCurrent(task)) {
                 clearProvenance(task.itemId)
-                transitionIfCurrent(
+                val failed =
+                    transitionIfCurrent(
                         task,
                         BookDownloadStatus.FAILED,
                         "ERROR",
                         error.message ?: "下载失败，请检查网络",
                     )
-                    ?.let(notificationSink::onFailed)
                 result.completeExceptionally(error)
+                failed?.let { notifyBestEffort { notificationSink.onFailed(it) } }
             }
         } finally {
             val currentJob = currentCoroutineContext()[Job]
@@ -989,6 +991,16 @@ internal class BookDownloadManager(
                 }
                 if (commitFile.exists()) commitFile.delete()
             }
+        }
+    }
+
+    private fun notifyBestEffort(notification: () -> Unit) {
+        try {
+            notification()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            Timber.w(error, "书籍下载通知发送失败")
         }
     }
 

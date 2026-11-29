@@ -28,7 +28,7 @@ extern "C" {
     jni_func(jlong, nativeCreate, jobject thiz, jobject appctx);
     jni_func(void, nativeInit, jlong instance);
     jni_func(void, nativeDestroy, jlong instance);
-    jni_func(void, nativeCommand, jlong instance, jobjectArray jarray);
+    jni_func(jboolean, nativeCommand, jlong instance, jobjectArray jarray);
     jni_func(void, nativeBeginSourceEventBarrier, jlong instance);
     jni_func(void, nativeEndSourceEventBarrier, jlong instance);
     jni_func(jlongArray, nativeCommandForSource, jlong instance, jobjectArray jarray);
@@ -110,11 +110,11 @@ jni_func(void, nativeDestroy, jlong instance) {
     delete mpv_instance;
 }
 
-jni_func(void, nativeCommand, jlong instance, jobjectArray jarray) {
+jni_func(jboolean, nativeCommand, jlong instance, jobjectArray jarray) {
     auto mpv_instance = reinterpret_cast<MPVInstance*>(instance);
     if (!mpv_instance->mpv) {
         ALOGE("Cannot run command: mpv is not initialized");
-        return;
+        return JNI_FALSE;
     }
 
     const char *arguments[128] = { nullptr };
@@ -124,7 +124,7 @@ jni_func(void, nativeCommand, jlong instance, jobjectArray jarray) {
 
     if (len >= ARRAYLEN(arguments)) {
         ALOGE("Cannot run command: too many arguments");
-        return;
+        return JNI_FALSE;
     }
 
     for (int i = 0; i < len; ++i) {
@@ -132,7 +132,7 @@ jni_func(void, nativeCommand, jlong instance, jobjectArray jarray) {
         arguments[i] = env->GetStringUTFChars(stringRefs[i], nullptr);
     }
 
-    mpv_command(mpv_instance->mpv, arguments);
+    const int command_result = mpv_command(mpv_instance->mpv, arguments);
 
     for (int i = 0; i < len; ++i) {
         if (stringRefs[i]) {
@@ -140,6 +140,7 @@ jni_func(void, nativeCommand, jlong instance, jobjectArray jarray) {
             env->DeleteLocalRef(stringRefs[i]);
         }
     }
+    return command_result >= 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 static int64_t playlist_entry_id_from_result(mpv_node *result) {

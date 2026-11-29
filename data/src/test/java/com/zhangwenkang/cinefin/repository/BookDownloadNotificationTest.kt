@@ -62,6 +62,34 @@ class BookDownloadNotificationTest {
     }
 
     @Test
+    fun `完成通知抛异常仍返回已完成文件`() = runBlocking {
+        val root = createTempDirectory(prefix = "book-notify-complete-error").toFile()
+        val target = File(root, "$itemId.book")
+        val partial = File(root, "$itemId.book.part")
+        val sink = RecordingNotificationSink(RuntimeException("完成通知发送失败"))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val manager = manager(sink, target, partial, scope, completedFileTransfer())
+            manager.awaitRestored()
+
+            val downloaded =
+                withTimeout(2_000) {
+                    manager.awaitBookDownload(itemId, "海边的书")
+                }
+            val notified = withTimeout(2_000) { sink.completedSignal.await() }
+
+            assertEquals(target, downloaded)
+            assertTrue(downloaded.isFile)
+            assertEquals(BookDownloadStatus.COMPLETED, manager.tasks.value.single().status)
+            assertEquals(1, sink.completed.size)
+            assertEquals(itemId, notified.itemId)
+        } finally {
+            scope.cancel()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `传输失败回调一次失败通知`() = runBlocking {
         val root = createTempDirectory(prefix = "book-notify-failure").toFile()
         val target = File(root, "$itemId.book")
@@ -236,7 +264,9 @@ class BookDownloadNotificationTest {
         )
     }
 
-    private class RecordingNotificationSink : BookDownloadNotificationSink {
+    private class RecordingNotificationSink(
+        private val completedFailure: Exception? = null,
+    ) : BookDownloadNotificationSink {
         val completed = CopyOnWriteArrayList<BookDownloadTask>()
         val failed = CopyOnWriteArrayList<BookDownloadTask>()
         val completedSignal = CompletableDeferred<BookDownloadTask>()
@@ -245,6 +275,7 @@ class BookDownloadNotificationTest {
         override fun onCompleted(task: BookDownloadTask) {
             completed += task
             completedSignal.complete(task)
+            completedFailure?.let { throw it }
         }
 
         override fun onFailed(task: BookDownloadTask) {
