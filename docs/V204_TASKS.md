@@ -1,6 +1,6 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-11-29）**。`ed2e275b` 双包及代码门禁通过，双机 APK 哈希复算一致。K60 非零续播切内核时复现 E2 跳到 E1，Pad 阅读退出出现 ANR。A、B、C、E 的本轮进展与发布阻塞见下文。
+> **状态（2026-11-30）**。B 的非零建队/尾部追加/临时索引 0 交错已用有效红测复现并修复，源码 `30a50fb2` 通过 1475 项相关单测、全仓格式、正式构建与 JNI 契约；双包归档并校验。K60 已覆盖新包并在 E2@553000 ExoPlayer 实播推进，未出现错误卡，非零切核仍待验；Pad 仍为 `ed2e275b`，新增双轨出字，连续恢复及失败保轨仍缺。正文退出本轮未复现 ANR，第二本长加载仍复现。发布条件未满足。
 
 ## 任务
 
@@ -64,6 +64,16 @@
 - E · Pad `Anda's Game` 从加载环进入漫画正文。冷开 `attention_is_all_you_need` 后连续约 2 分 36 秒只有转圈，无正文、进度或重试入口。下载页另有一条书籍 `Connection reset`，停于 2.09 / 2.11 MB，点一次该条重试后完成并占用 2.11 MB，未核实条目与长转圈样本对应关系。音乐菜单、下载及设置各核对入口。证据见 `F:\Develop\code_data\qa\v204-rework-ed2e275b\pad-e.md`。
 - E · Pad 19:38:34 记录 `ReaderActivity` 退出超时，19:38:44 记录 `ReaderTtsService` 执行超时，随后出现系统 ANR 弹窗。超时早于打开第二本书。抓栈时主线程已回到消息循环，具体阻塞调用待追，相关 TTS 文件与 `v2.0.3` 一致。先在正文明示出现后做不启用听书的退出对照，再按需加入主动 TTS 启停。证据见 `F:\Develop\code_data\qa\v204-rework-ed2e275b\pad-reader-anr.md`。
 
+## 2026-11-30 交错修复与续验
+
+- B · `30a50fb2` 修复 `commitPlaylistState` 对 pending remap 的覆盖：同源尾部追加保留已有待对齐状态，真正换源清除；目标原生索引确认后正常跨集仍可推进 epoch。fixture 以 E2@336000 建队、START_FILE、restart 锚定、临时 0、append、再次 0、目标 1、正常 2 复现。旧逻辑红测 E1/index=0/position=null，修复后 E2/336000/epoch 与 initialSeekTo 均保留，正常 E3 转移通过。首版代理夹具在 prepare 前种位置，不用于非零位置验收；主会话修正后重新取得旧逻辑红测与修复绿测。
+- B · 门禁：player:local 706、player:core 112、app:phone 657，共1475项，失败/错误/跳过均0；全仓 ktfmtCheck、assembleLibreRelease、JNI契约通过（8 callbacks / 41 direct methods）。graphify update完成，有既有解析器语法与社区命名警告。证据 `F:\Develop\code_data\qa\v204-b-switch-fix\result.md`；有效红测 `red-corrected.xml`、绿测 `green-playback-session.xml`、门禁 `gates-rerun.log`。DeepSeek发生SSE idle timeout后由主会话接手；未改派同模型代理。
+- 双包 · `F:\Develop\code_data\release-assets\2.0.4\30a50fb2\manifest.json`。ARM64 SHA-256 `FD49FA7043D152A58FD714EC0FE1FE8A273232AC10DF9B121E8A8851DB7FFDE2`；universal `589150269BFD389FDA551AD8CD808F414C148E7B11030BBC23B4A4E58F5950C5`。大小分别82,870,377和177,468,163字节；ABI与旧候选一致。两包单签名者/v2校验通过，证书与旧候选一致。K60已覆盖ARM64且设备内哈希匹配，Pad暂仍旧包。fixture只能证明该交错足以导致症状，未声称捕获了旧K60实例的原生时间线。
+- C · Pad/旧包 E2 新增 UI18:45→18:58 实播；tc/zh-Hant与zh双轨互换组合可见台词，zh仍错标Sardinian。切换均未报错，未覆盖失败保留原轨。稍后09:13暂停，恢复短暂BUFFERING后仍暂停，媒体键PLAY后也未取得推进；不能计连续三次通过，尚未证实与切字幕的因果关系。证据 `F:\Develop\code_data\qa\v204-pad-followup\result.md` 与 evidence 中 e2 XML。
+- E · Anda首屏黑，翻下一页后DeepSeek确认漫画正文；不能仅据首屏空白判下载失败。正文后不启用听书正常退出，另两次开/退也无ANR（后两次未重新视觉核验正文，不计三次正文退出）。退出时ReaderTtsService分别约20/24/25ms内启动后销毁，旧超时根因仍未定。第二本23:56:27→23:59:23约2分56秒无正文/进度/重试，网络VALIDATED；“离线暂存”仅为进度同步状态，不证明设备断网。详见Pad result.md及日志。两张正文判断截图已删。
+- A/B · K60原代理SSE超时，主会话停止其进程并接管。旧包电影临时聚合页16项，没有排序入口；AURA返回锚点一致，但控制条时间样本含跳变，暂不新增连续实播通过次数。证据保留 `F:\Develop\code_data\qa\v204-k60-matrix\`。主会话新包复验：Pad停止后K60正常入口以ExoPlayer续播E2，媒体会话position=553000/active item=1，之后PLAYING position=600172，UI10:14→10:28→11:42。错误卡未出现，不计错误卡切mpv成功；播放页设置面板未成功打开，也不计手动切核通过。新包实播退出后，动漫库冰海战记 [556,1419][714,1524] 与相邻三项坐标均保持。虽然滚动多屏，未取到后续网络分页证据（pageSize30默认initial load可覆盖90/93），多页分页与排序仍未通过。证据 `F:\Develop\code_data\qa\v204-b-switch-fix\k60-result.md`。
+- 收尾 · 两机已退出并停止应用，K60媒体会话NONE，Pad无活动媒体会话；K60恢复mpv/自动码率，Pad仍旧包/mpv。无push、tag、Release。记忆无需新增：本轮状态与根因已落源码/台账，check与doctor通过（22行/1.7KB；已有长笔记提示未改）。
+
 ## 发布条件
 
 - A、B、C 各需旧版任一真机的故障证据，或可重放的真实协议及回调数据。候选版在 Pad 和 K60 对核心复现路径各连续三次通过。
@@ -73,11 +83,11 @@
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：你是当任主负责人。定位先派 DeepSeek，主会话收可复核的文字证据。工作区 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama（分支 codex/v2.0.4）。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → 本台账顶部与「本轮真机续验」 → 共享 Engramory 索引。
-3. 现状：以 git log 为准。双机仍装 ed2e275b 签名包，K60/Pad 偏好 mpv。K60 的 E2@336000 续播触发真实 ExoPlayer 错误卡，切 mpv 后错到 E1@0，发布条件未满足。
-4. 本会话任务：第一个动作是按 QA 的 b-switch-diagnosis.md 在 PlaybackSessionRulesTest 的 mpv fixture 复现 E2 非零建队期间尾部 append 与临时索引 0 的交错。红测先断言 E2 身份与非零位置，若该时序不能复现，再补切换快照、append 和原生索引的时间线。定位后修复并跑门禁。Pad 同集补字幕失败保留原轨和连续样本。E 先复查打开 Anda 正文后退出，再追 TTS 服务超时和第二本书的长转圈。A 补排序和多页，B 补直放/HLS/跳转与真正片尾。
-5. 设计分权：以本台账 D、V202_DESIGN.md、颜色与图标清单及 AGENTS.md 的异常反馈为准。
-6. 门禁与纪律：两机同一测试账号，错开同片。只有实际播放推进、真实轨道和正文等证据才计通过。主会话避免看图，必要截图交 DeepSeek，按 AGENTS.md 限量、压缩和删除。
-7. 交接：回写项目焦点和本台账状态，记录证据、遗留与首个接续动作。
+1. 角色与工作区：你是当任主负责人，定位/实现优先派DeepSeek，主会话复核文字证据。工作区 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支codex/v2.0.4。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md当前焦点 → 本台账顶部及「2026-11-30交错修复与续验」→共享Engramory索引。
+3. 现状：HEAD以git log为准。B源码30a50fb2，1475项单测/格式/正式构建/JNI契约已过；新双包已归档。K60装30a50fb2 ARM64，Pad仍ed2e275b universal；两机mpv，K60自动码率，均已停止播放。
+4. 首个动作：读QA v204-b-switch-fix/result.md、k60-result.md；在两机统一修复包后错开同片，补E2非零错误卡切mpv同集同位。K60本轮ExoPlayer@553000起播成功，无错误卡，所以未计切核通过。不要重做已过fixture；要复核新增交错时保留START_FILE与restart锚定。
+5. 后续取证：Pad QA v204-pad-followup/result.md。C真实切轨失败保留原轨仍缺；交换后09:13暂停、恢复未推进，需对齐pause/seek事件。E正文退出未复现ANR，退出有短暂TTS服务生命周期；第二本2分56秒无正文/进度/重试，先补item GET→下载/解析→UI状态时间线，再有据修复。A排序/真实后续分页、B直放/HLS/跳转/真正片尾仍缺。
+6. 设计与门禁：以本台账D、V202_DESIGN.md、颜色图标清单和AGENTS.md为准。两机同账号错开同片；只算真实推进、实轨与正文。截图按限额交DeepSeek看后删。发布仍未授权。
+7. 交接：回写焦点/本台账与可粘贴接续提示词。DeepSeek本轮曾SSE idle timeout，保留日志后主会话接手，勿反复启动。代码门禁证据QA v204-b-switch-fix/gates-rerun.log，新包release-assets/2.0.4/30a50fb2/manifest.json。
 ```
