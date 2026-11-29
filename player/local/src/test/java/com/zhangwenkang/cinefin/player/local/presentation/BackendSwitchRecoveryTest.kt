@@ -1,5 +1,11 @@
 package com.zhangwenkang.cinefin.player.local.presentation
 
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -13,6 +19,88 @@ import org.junit.Test
  * 再也播不了。这里钉住两条底线：旧内核可用时绝不整页重启；同一组合反复失败必须熔断。
  */
 class BackendSwitchRecoveryTest {
+
+    @Test
+    fun `switch from stalled exoplayer preserves the nonzero pending resume`() {
+        val player = pendingExoPlayer(positionMs = 793_452L)
+        assertNull(PlayerViewModel.confirmedPosition(player))
+        assertEquals(793_452L, backendSwitchPosition(player, null, null))
+    }
+
+    @Test
+    fun `switch keeps the newest pending seek ahead of the earlier confirmed sample`() {
+        val player = pendingExoPlayer(positionMs = 793_452L)
+        assertEquals(793_452L, backendSwitchPosition(player, null, 336_000L))
+    }
+
+    @Test
+    fun `pending seek to zero is retained during backend switch`() {
+        val player = pendingExoPlayer(positionMs = 0L)
+        assertEquals(0L, backendSwitchPosition(player, null, 336_000L))
+    }
+
+    @Test
+    fun `explicit fallback position takes priority over pending exoplayer position`() {
+        val player = pendingExoPlayer(positionMs = 793_452L)
+        assertEquals(336_000L, backendSwitchPosition(player, 336_000L, 100_000L))
+    }
+
+    @Test
+    fun `missing item cannot lend its old raw position to backend switch`() {
+        val player = pendingExoPlayer(positionMs = 793_452L, hasItem = false)
+        assertEquals(336_000L, backendSwitchPosition(player, null, 336_000L))
+        assertEquals(C.TIME_UNSET, backendSwitchPosition(player, null, null))
+    }
+
+    @Test
+    fun `unset exoplayer position falls back to the confirmed session sample`() {
+        val player = pendingExoPlayer(positionMs = C.TIME_UNSET)
+        assertEquals(336_000L, backendSwitchPosition(player, null, 336_000L))
+    }
+
+    @Test
+    fun `idle exoplayer source error retains its pending resume position`() {
+        val player =
+            pendingExoPlayer(
+                positionMs = 793_452L,
+                state = Player.STATE_IDLE,
+                error =
+                    PlaybackException(
+                        "source failed",
+                        null,
+                        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                    ),
+            )
+        assertEquals(793_452L, backendSwitchPosition(player, null, null))
+    }
+
+    @Test
+    fun `idle player without an error does not replace the confirmed sample`() {
+        val player = pendingExoPlayer(positionMs = 0L, state = Player.STATE_IDLE)
+        assertEquals(336_000L, backendSwitchPosition(player, null, 336_000L))
+    }
+
+    private fun pendingExoPlayer(
+        positionMs: Long,
+        hasItem: Boolean = true,
+        state: Int = Player.STATE_BUFFERING,
+        error: PlaybackException? = null,
+    ): Player {
+        val item = MediaItem.Builder().setMediaId("episode-two").build()
+        return Proxy.newProxyInstance(
+            Player::class.java.classLoader,
+            arrayOf(Player::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "getCurrentMediaItem" -> item.takeIf { hasItem }
+                "getCurrentTimeline" -> Timeline.EMPTY
+                "getPlaybackState" -> state
+                "getCurrentPosition" -> positionMs
+                "getPlayerError" -> error
+                else -> error("Unexpected player query: ${method.name}")
+            }
+        } as Player
+    }
 
     @Test
     fun `kept previous backend never restarts the page`() {

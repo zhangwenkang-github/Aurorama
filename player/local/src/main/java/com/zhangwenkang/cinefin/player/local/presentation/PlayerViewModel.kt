@@ -3546,12 +3546,11 @@ constructor(
         val appearance = readSubtitleAppearance()
         return EngineSwitchSnapshot(
             positionMs =
-                positionOverrideMs?.takeIf { it > 0L }
-                    ?: confirmedPosition(activePlayer)
-                    // 刚切完内核、新实例还没 ready 时 `confirmedPosition` 读不到：退回会话采样的最后确认位置，
-                    // 否则会把 TIME_UNSET 传进新内核（位置直接丢失）
-                    ?: _uiState.value.playbackSession.lastConfirmedPositionMs
-                    ?: C.TIME_UNSET,
+                backendSwitchPosition(
+                    activePlayer,
+                    positionOverrideMs,
+                    _uiState.value.playbackSession.lastConfirmedPositionMs,
+                ),
             isPlaying =
                 activePlayer.playWhenReady && activePlayer.playbackState != Player.STATE_ENDED,
             playbackRate = activePlayer.playbackParameters.speed,
@@ -4443,6 +4442,27 @@ internal object PlaybackSessionRules {
                 persistedResumeMs to PlayerViewModel.PlaybackRetryPositionSource.PERSISTED_RESUME
             else -> 0L to PlayerViewModel.PlaybackRetryPositionSource.START_ZERO
         }
+}
+
+internal fun backendSwitchPosition(
+    player: Player,
+    positionOverrideMs: Long?,
+    lastConfirmedPositionMs: Long?,
+): Long {
+    // ExoPlayer 未就绪时 currentPosition 是待播放位置，切核仍需保留这份意图。
+    val pendingExoPosition =
+        if (
+            player !is MPVPlayer &&
+                player.currentMediaItem != null &&
+                (player.playbackState == Player.STATE_BUFFERING || player.playerError != null)
+        ) {
+            normalizeEnginePosition(player.currentPosition)
+        } else null
+    return positionOverrideMs?.takeIf { it > 0L }
+        ?: PlayerViewModel.confirmedPosition(player)
+        ?: pendingExoPosition
+        ?: lastConfirmedPositionMs
+        ?: C.TIME_UNSET
 }
 
 internal fun normalizeEnginePosition(positionMs: Long?): Long? = positionMs?.takeIf {
