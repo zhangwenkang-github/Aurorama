@@ -2048,7 +2048,9 @@ class MPVPlayer(
         }
         internalMediaItems = items
         currentMediaItemIndex = index
-        if (remapPending) pendingPlaylistRemap = !identityChanged && indexChanged
+        if (remapPending) {
+            pendingPlaylistRemap = !identityChanged && (pendingPlaylistRemap || indexChanged)
+        }
     }
 
     private fun notifyTimelineChanged() {

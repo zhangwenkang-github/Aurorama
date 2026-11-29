@@ -2476,6 +2476,62 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `fresh mpv playlist keeps E2 resume position when tail append interleaves index zero`() {
+        val player = allocatedMpvPlayerForStartFile(epoch = 289L)
+        captureCommands(player)
+        val callbacks = captureEventCallbacks(player)
+        setField(player, "sourceEpochReady", true)
+        setField(player, "timeline", Timeline.EMPTY)
+        val episodes =
+            mutableListOf(
+                mediaItem("episode-one", "https://media.example/episode-one"),
+                mediaItem("episode-two", "https://media.example/episode-two"),
+                mediaItem("episode-three", "https://media.example/episode-three"),
+            )
+        player.setMediaItems(episodes, 1, 336_000L)
+        player.prepare()
+        val epoch = player.currentSourceEpoch()
+        deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+        callbacks.removeAt(0).run()
+        assertTrue(anchorThroughPlaybackRestartTransition(player, epoch, 336_000L))
+        assertEquals(336_000L, getField(player, "initialSeekTo"))
+
+        fun reportPosition(index: Long) {
+            player.eventProperty("playlist-current-pos", index)
+            callbacks.removeAt(0).run()
+        }
+
+        reportPosition(0L)
+        player.addMediaItems(
+            episodes.size,
+            mutableListOf(mediaItem("episode-four", "https://media.example/episode-four")),
+        )
+        reportPosition(0L)
+
+        val afterTemporaryZero = sourcePosition(player)
+        assertTrue(
+            "临时索引 0 不得改写 E2 的续播位置: item=${itemAt(player, player.currentMediaItemIndex).mediaId}, " +
+                "index=${player.currentMediaItemIndex}, position=${afterTemporaryZero.positionMs}, " +
+                "epoch=${afterTemporaryZero.sourceEpoch}",
+            itemAt(player, player.currentMediaItemIndex).mediaId == "episode-two" &&
+                afterTemporaryZero.positionMs == 336_000L,
+        )
+
+        assertEquals(epoch, afterTemporaryZero.sourceEpoch)
+        assertEquals(336_000L, getField(player, "initialSeekTo"))
+        reportPosition(1L)
+        assertEquals("episode-two", itemAt(player, player.currentMediaItemIndex).mediaId)
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals(336_000L, sourcePosition(player).positionMs)
+        assertEquals(epoch, sourcePosition(player).sourceEpoch)
+
+        reportPosition(2L)
+        assertEquals("episode-three", itemAt(player, player.currentMediaItemIndex).mediaId)
+        assertTrue(sourcePosition(player).sourceEpoch > epoch)
+        assertNull(sourcePosition(player).positionMs)
+    }
+
+    @Test
     fun `retry prepare targets the current item instead of the session start`() {
         val first = mediaItem("item-zero", "https://media.example/window-zero")
         val second = mediaItem("item-one", "https://media.example/window-one")
