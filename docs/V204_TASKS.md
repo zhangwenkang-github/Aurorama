@@ -1,6 +1,6 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-11-29，按用户要求交接）**。已保留 2.0.4 播放器与阅读下载返修。双机仍为首轮签名候选，其实播、拖动和错集证据见下文。恢复后的质量门检出 data 格式错误，随后中止，本次新版签名包、全量门禁与双机复验待续。当前无发布授权。
+> **状态（2026-11-29）**。2.0.4 返修质量门全绿，已核对新版双包签名、ABI 与 SHA-256 并覆盖安装双机。K60 同集切换和 Pad 双 ASS 轨各取得一次实播证据，续验项见下文。发布待用户授权。
 
 ## 任务
 
@@ -43,10 +43,16 @@
 
 ## 返修验证和接续
 
-- DeepSeek 已完成暂停跳转失败卡与 MPVLib 布尔 JNI 契约的两项回归，先失败再通过。续跑播放器相关测试时，144 项有 1 项失败，原有 time-pos 用例只给 Handler 安装了测试替身。已将同一替身接到数值事件所用的 eventPoster，尚未重跑。mpv 临时索引回归和阅读下载回归均须以最新工作树的完整测试结果为准。
-- 恢复后的 Gradle 在 data 的 ktfmtCheckMain 和 ktfmtCheckTest 报格式错误，涉及 ReaderRepositoryImpl.kt、BookDownloadNotificationTest.kt、ReaderBookDownloadProgressTest.kt。其后构建按交接请求取消，尚无全量结论。日志在 $env:TEMP 下的 aurorama-v204-resume-gates.log。graphify 已针对本轮生产源码更新。
-- 两台设备仍为首轮 2.0.4（11）签名包。Pad 停在书架。DeepSeek 的 K60 续验按交接请求停止，K60 已回到主界面，接手时先核对内核偏好。设备临时 QA XML 已清理。
-- 全局 Codex 已开启 multi_agent_v2。GPT 桌面会话的原生 DeepSeek 探针因 ChatGPT 账号不支持 deepseek-flash 而被拒绝。独立 DeepSeek profile 保留 v1，已实际交付本轮修改。独立 CLI 不会在当前聊天的原生子代理面板里显示执行过程。
+- 格式化提交 `d41f0a58` 仅涉及 ReaderRepositoryImpl.kt、BookDownloadNotificationTest.kt、ReaderBookDownloadProgressTest.kt。DeepSeek 在写 Gradle 问题报告时遇到沙箱拒绝，主会话复跑格式化成功并接手续跑门禁。初轮只失败一项 data 单测。DeepSeek 确认协程栈恢复会复制异常，提交 `ed2e275b` 将断言改为在原因链中核对原始取消异常，保留可重试 IOException 类型与文案断言。
+- `ed2e275b` 门禁全绿。JUnit XML 为 data 541、player:local 705、app:phone 657，合计 1903 项，0 失败、0 错误、0 跳过；后两组在首次门禁实际执行，重跑命中 UP-TO-DATE。全仓 `ktfmtCheck`、`:app:phone:assembleLibreRelease`、`:app:phone:verifyMpvJniReleaseContract -Paurorama.universalApk=true` 均通过，保留 8 个回调和 41 个直接方法。graphify AST 已更新。日志位于 `$env:TEMP\aurorama-v204-rework-gates.log` 和 `$env:TEMP\aurorama-v204-rework-gates-rerun.log`。
+- 新版 2.0.4（11）双包归档于 `F:\Develop\code_data\release-assets\2.0.4\ed2e275b\`。两份 APK 均为单签名者、v2 验证通过、证书 SHA-256 为 `e449c4aadde191a789fe72ca8f7ec5471547c21446ddc04e4b7b8b23cee155ff`，归档副本哈希复算一致。候选与首轮 APK 的 DEX 及 JNI 所在的 libplayer.so 内容均有变化。
+  - ARM64，82,870,377 字节，仅 `arm64-v8a`，SHA-256 `47E8336F592C27DC27C8BBE902147A948B1BF5FC3914069CF8CF2001F19E84AA`。
+  - universal，177,468,163 字节，`arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64`，SHA-256 `665E6BDB8BE4B245332508B62BD71EE3DAC693740378B22703B2D5CDDE308B9C`。
+- K60 已覆盖安装 ARM64，Pad 已覆盖安装 universal。设备内 APK SHA-256 各自匹配。两机验收错开同片播放，完成后均退出播放器。真机证据 `F:\Develop\code_data\qa\v204-rework-ed2e275b\bc.md`。
+- B · K60《冰海战记》S1:E2《剑》。ExoPlayer 从零位起播出现真实加载失败。点错误卡「改用 mpv 内核」后，标题、媒体会话和当前队列仍为《剑》，时间由 00:01 推进到 00:08。同集保留与实播恢复通过一次。329000 ms 的非零续播点及连续三次验收待复现。
+- C · Pad mpv 同集。两条外部 ASS 结束识别，分别分配为主 `zh` 和次 `zh-Hant`，分配后实播从 01:27 到 01:40。第一条显示 `Sardinian`，与语言标记 `zh` 不一致。主次分配及持续播放通过一次，字幕渲染、失败保留原轨及连续三次仍待取证。
+- 后续优先 B/C 缺证。A 的筛选与排序、E 的两本长转圈样本、B 的其余内核/播放方式矩阵继续按本台账验收。
+- 后续走查按 [AGENTS.md 异常反馈](../AGENTS.md#异常反馈) 记录重复提示。优先从播放器加载、字幕选择与阅读下载的可恢复失败入手，核查有限自动重试、重试耗尽后的就地反馈及异常弹窗关闭入口。
 
 ## 发布条件
 
@@ -57,11 +63,11 @@
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：你是当任主负责人，子代理一律使用 DeepSeek。工作区 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama（分支 codex/v2.0.4）。
+1. 角色与工作区：你是当任主负责人。把大文档阅读、独立实现、批量测试和真机取证尽量派给 DeepSeek，节约负责人额度。工作区 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama（分支 codex/v2.0.4）。
 2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → 本台账顶部状态 → Engramory 索引。
-3. 现状：以 git log 和本文为准，返修已保存。设备仍装首轮 2.0.4（11）；新版 APK 尚未产出。已知门禁和样本见「返修验证和接续」。
-4. 本会话先完成返修质量门。派 DeepSeek 运行 :data:ktfmtFormatMain :data:ktfmtFormatTest，复核只格式化上述三文件，跑 :data:testDebugUnitTest、:player:local:testDebugUnitTest、:app:phone:testLibreDebugUnitTest、ktfmtCheck 和 :app:phone:verifyMpvJniReleaseContract（附 -Paurorama.universalApk=true）。门禁绿后验双包签名、ABI、SHA-256。
-5. 设计分权：以本台账 D、V202_DESIGN.md 和颜色与图标清单为准。
-6. 门禁与纪律：见 AGENTS.md。下一批真机验收优先 B/C：K60 E2 加载失败后切 mpv 保持同集同位，Pad 复验两条外部 ASS 轨；二者同测试账号，错开同片操作。A、E 与其余 B 矩阵按台账续验。
-7. 交接：更新本台账与项目焦点，记录仍缺少的证据及复现入口。
+3. 现状：以 git log 为准。ed2e275b 候选质量门全绿、双包已验签，两机已安装并核对哈希。证据、安装包与未闭合项见「返修验证和接续」。
+4. 本会话任务：先核对设备 APK 哈希和内核偏好。K60 在 E2 建立约 329000 ms 的实际续播点后，复验 ExoPlayer 加载失败 → mpv 同集同位；Pad 同集补 ASS 渲染、失败保留原轨和重复样本。其余按卡续验 A、E 和 B 的播放矩阵。
+5. 设计分权：以本台账 D、V202_DESIGN.md 和颜色与图标清单为准。异常反馈按 AGENTS.md，走查可恢复异常的重复提示。
+6. 门禁与纪律：见 AGENTS.md 的质量门和红线。K60 和 Pad 同一测试账号，错开同片操作。只以实际播放推进、真实轨道状态等已取证结果计通过次数。
+7. 交接：更新本台账与项目焦点，记录仍缺少的证据和第一个接续动作。
 ```
