@@ -2251,11 +2251,28 @@ class MPVPlayer(
         internalMediaItems.getOrNull(index)?.let { mediaItem ->
             markIntentionalEndFile()
             resetInternalState()
-            pendingServerSubtitles = mediaItem.serverSubtitleSources()
+            pendingServerSubtitles = mediaItem.serverSubtitleSources().takeIf { it.isNotEmpty() }
             queuedServerSubtitleIndices +=
                 pendingServerSubtitles.orEmpty().filter { it.isTextBased }.map { it.index }
-            // 字幕统一在 FILE_LOADED 看到真实 track-list 后再注入，避免容器内嵌轨与 sub-add 重复。
-            replaceInitialCommands(emptyList(), mediaUri(mediaItem).toString(), index)
+            val subtitleCommands =
+                if (pendingServerSubtitles != null) {
+                    emptyList()
+                } else {
+                    // Standalone MediaItems can supply subtitles without Jellyfin source metadata.
+                    mediaItem.localConfiguration?.subtitleConfigurations.orEmpty().mapNotNull {
+                        subtitle ->
+                        val path =
+                            resolveSubtitlePath(subtitle.uri.toString()) ?: return@mapNotNull null
+                        arrayOf(
+                            "sub-add",
+                            path,
+                            "auto",
+                            subtitle.label.orEmpty(),
+                            subtitle.language.orEmpty(),
+                        )
+                    }
+                }
+            replaceInitialCommands(subtitleCommands, mediaUri(mediaItem).toString(), index)
             if (postSelection && currentMediaItemIndex != index) {
                 postSourceStartCommand(
                     arrayOf("playlist-play-index", "$index"),

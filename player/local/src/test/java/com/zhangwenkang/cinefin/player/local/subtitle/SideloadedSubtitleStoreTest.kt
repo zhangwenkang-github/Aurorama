@@ -87,15 +87,17 @@ class SideloadedSubtitleStoreTest {
     fun `同名文件重复导入不覆盖并保留两份`() {
         val store = store()
 
-        val first = store.import("media-1", "Movie.srt", srt("first"))
-        val second = store.import("media-1", "Movie.srt", srt("second"))
+        val firstBytes = srt("1\n00:00:01,000 --> 00:00:02,000\nfirst")
+        val secondBytes = srt("1\n00:00:01,000 --> 00:00:02,000\nsecond")
+        val first = store.import("media-1", "Movie.srt", firstBytes)
+        val second = store.import("media-1", "Movie.srt", secondBytes)
 
         assertNotNull(first)
         assertNotNull(second)
         assertFalse(first!!.path == second!!.path)
         assertEquals(2, store.list("media-1").size)
-        assertTrue(srt("first").contentEquals(File(first.path).readBytes()))
-        assertTrue(srt("second").contentEquals(File(second.path).readBytes()))
+        assertTrue(firstBytes.contentEquals(File(first.path).readBytes()))
+        assertTrue(secondBytes.contentEquals(File(second.path).readBytes()))
     }
 
     @Test

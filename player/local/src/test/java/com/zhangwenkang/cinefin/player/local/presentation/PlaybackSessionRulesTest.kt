@@ -3029,7 +3029,7 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
-    fun `public prepare defers subtitle injection until FILE_LOADED`() {
+    fun `public prepare installs owner before loadfile can deliver START_FILE`() {
         val media =
             mediaItemWithSubtitle(
                 mediaId = "item-prepare",
@@ -3058,9 +3058,19 @@ class PlaybackSessionRulesTest {
         player.prepare()
         callbacks.forEach(Runnable::run)
 
+        val expected =
+            listOf(
+                listOf(
+                    "sub-add",
+                    "https://media.example/prepare.srt",
+                    "auto",
+                    "test-subtitle",
+                    "zh",
+                )
+            )
         assertEquals(
-            "START_FILE 早于真实 track-list 时不得提前 sub-add，避免后续再注入造成重复轨",
-            emptyList<List<String>>(),
+            "public prepare 必须先建立 owner，早到 START_FILE 仍发布初始化快照一次",
+            expected,
             commands.filter { it.firstOrNull() == "sub-add" },
         )
     }
@@ -3152,11 +3162,23 @@ class PlaybackSessionRulesTest {
         deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
         callbacks.forEach(Runnable::run)
 
-        assertEquals("E3 的 START_FILE 仍不得提前发布字幕注入", emptyList<List<String>>(), commands)
+        assertEquals(
+            "E3 自己的 START_FILE 必须发布其初始化命令恰好一次",
+            listOf(
+                listOf(
+                    "sub-add",
+                    "https://media.example/e3.srt",
+                    "auto",
+                    "test-subtitle",
+                    "zh",
+                )
+            ),
+            commands,
+        )
     }
 
     @Test
-    fun `current redirect path keeps subtitle injection deferred`() {
+    fun `current redirect path publishes initial commands exactly once`() {
         val media =
             mediaItemWithSubtitle(
                 mediaId = "item-redirect",
@@ -3185,15 +3207,25 @@ class PlaybackSessionRulesTest {
         callbacks.forEach(Runnable::run)
         callbacks.clear()
 
+        val expected =
+            listOf(
+                listOf(
+                    "sub-add",
+                    "https://origin.example/start.srt",
+                    "auto",
+                    "test-subtitle",
+                    "zh",
+                )
+            )
         assertEquals(
-            "redirect path 的 START_FILE 也不应提前注入字幕: $commands",
-            emptyList<List<String>>(),
+            "current ownership 已由序列化命令证明，redirect path 不得造成零发布: $commands",
+            expected,
             commands,
         )
 
         deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
         callbacks.forEach(Runnable::run)
-        assertEquals("redirect current source 不得重复注入字幕", emptyList<List<String>>(), commands)
+        assertEquals("redirect current source 不得重复发布", expected, commands)
     }
 
     @Test
