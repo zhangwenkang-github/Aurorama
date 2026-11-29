@@ -33,6 +33,8 @@ internal data class VideoAggregateCursor(
     val libraryIndex: Int,
     val startIndex: Int,
     val contentGeneration: Long? = null,
+    val loadedCount: Int = 0,
+    val previousPage: VideoAggregateCursor? = null,
 )
 
 internal fun advanceVideoAggregateCursor(
@@ -41,17 +43,9 @@ internal fun advanceVideoAggregateCursor(
     requested: Int,
 ): VideoAggregateCursor =
     if (fetched < requested) {
-        VideoAggregateCursor(
-            libraryIndex = cursor.libraryIndex + 1,
-            startIndex = 0,
-            contentGeneration = cursor.contentGeneration,
-        )
+        cursor.copy(libraryIndex = cursor.libraryIndex + 1, startIndex = 0)
     } else {
-        VideoAggregateCursor(
-            libraryIndex = cursor.libraryIndex,
-            startIndex = cursor.startIndex + fetched,
-            contentGeneration = cursor.contentGeneration,
-        )
+        cursor.copy(startIndex = cursor.startIndex + fetched)
     }
 
 internal fun isVideoAggregateFinished(cursor: VideoAggregateCursor, libraryCount: Int): Boolean =
@@ -77,16 +71,26 @@ internal class VideoAggregatePagingSource(
     override suspend fun load(
         params: LoadParams<VideoAggregateCursor>
     ): LoadResult<VideoAggregateCursor, FindroidItem> {
-        var cursor = params.key ?: VideoAggregateCursor(libraryIndex = 0, startIndex = 0)
+        val key = params.key
+        val prependEnd = key.takeIf { params is LoadParams.Prepend }
+        // A prepend retraces the previous page boundary, including any library crossed in that
+        // page.
+        val start =
+            if (prependEnd != null) {
+                requireNotNull(prependEnd.previousPage)
+                    .copy(contentGeneration = prependEnd.contentGeneration)
+            } else {
+                key ?: VideoAggregateCursor(libraryIndex = 0, startIndex = 0)
+            }
+        val loadSize = prependEnd?.let { it.loadedCount - start.loadedCount } ?: params.loadSize
+        var cursor = start
         val items = mutableListOf<FindroidItem>()
         try {
-            while (
-                items.size < params.loadSize && !isVideoAggregateFinished(cursor, libraryIds.size)
-            ) {
+            while (items.size < loadSize && !isVideoAggregateFinished(cursor, libraryIds.size)) {
                 if (catalogReadPort.currentScope() != frozenScope) {
                     throw CatalogIdentityChangedException()
                 }
-                val limit = params.loadSize - items.size
+                val limit = loadSize - items.size
                 val outcome =
                     catalogReadPort.itemsPage(
                         CatalogItemsPageQuery(
@@ -136,14 +140,23 @@ internal class VideoAggregatePagingSource(
         } catch (error: Exception) {
             return LoadResult.Error(error)
         }
+        val pageStart = start.copy(contentGeneration = cursor.contentGeneration)
+        val next =
+            prependEnd
+                ?: cursor
+                    .takeUnless { isVideoAggregateFinished(it, libraryIds.size) }
+                    ?.copy(loadedCount = start.loadedCount + items.size, previousPage = pageStart)
         return LoadResult.Page(
             data = items,
-            prevKey = null,
-            nextKey = cursor.takeUnless { isVideoAggregateFinished(it, libraryIds.size) },
+            prevKey = pageStart.takeIf { it.previousPage != null },
+            nextKey = next,
         )
     }
 
     override fun getRefreshKey(
         state: PagingState<VideoAggregateCursor, FindroidItem>
-    ): VideoAggregateCursor? = null
+    ): VideoAggregateCursor? =
+        state.anchorPosition?.let { anchor ->
+            state.closestPageToPosition(anchor)?.prevKey?.copy(contentGeneration = null)
+        }
 }

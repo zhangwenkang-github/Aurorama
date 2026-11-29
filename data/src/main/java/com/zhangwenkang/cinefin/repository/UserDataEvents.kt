@@ -3,6 +3,7 @@ package com.zhangwenkang.cinefin.repository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * 用户数据变更广播（W60b）。
@@ -23,6 +24,13 @@ object UserDataEvents {
 
     private val _contentVersion = MutableStateFlow(0)
     val contentVersion: StateFlow<Int> = _contentVersion.asStateFlow()
+
+    private val _playbackVersion = MutableStateFlow(0)
+    val playbackVersion: StateFlow<Int> = _playbackVersion.asStateFlow()
+
+    internal fun notifyPlaybackStopped() {
+        _playbackVersion.update { it + 1 }
+    }
 
     fun notifyFavoriteChanged() {
         _favoriteVersion.value += 1

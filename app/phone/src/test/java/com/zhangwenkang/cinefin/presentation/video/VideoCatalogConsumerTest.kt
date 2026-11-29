@@ -1,6 +1,8 @@
 package com.zhangwenkang.cinefin.presentation.video
 
+import androidx.paging.PagingConfig
 import androidx.paging.PagingSource
+import androidx.paging.PagingState
 import com.zhangwenkang.cinefin.models.CollectionType
 import com.zhangwenkang.cinefin.models.FindroidCollection
 import com.zhangwenkang.cinefin.models.FindroidImages
@@ -168,6 +170,47 @@ class VideoCatalogConsumerTest {
             (result as PagingSource.LoadResult.Error).throwable is CatalogIdentityChangedException
         )
     }
+
+    @Test
+    fun `refresh in a later library retains the current page and can load the earlier one`() =
+        runBlocking {
+            var generation = 7L
+            val firstLibrary = List(2) { collection("first-$it") }
+            val secondLibrary = List(8) { collection("second-$it") }
+            val port =
+                FakePagePort(SCOPE) { query ->
+                    val library = if (query.parentId == LIBRARY_A) firstLibrary else secondLibrary
+                    available(SCOPE, generation, library.drop(query.startIndex).take(query.limit))
+                }
+            val old = VideoAggregatePagingSource(port, SCOPE, listOf(LIBRARY_A, LIBRARY_B))
+            val first = old.load(refresh(3)) as PagingSource.LoadResult.Page
+            val second =
+                old.load(PagingSource.LoadParams.Append(requireNotNull(first.nextKey), 2, false))
+                    as PagingSource.LoadResult.Page
+
+            generation = 8L
+            val refreshKey =
+                old.getRefreshKey(
+                    PagingState(
+                        listOf(first, second),
+                        4,
+                        PagingConfig(2, enablePlaceholders = false),
+                        0,
+                    )
+                )
+            val new = VideoAggregatePagingSource(port, SCOPE, listOf(LIBRARY_A, LIBRARY_B))
+            val updated =
+                new.load(PagingSource.LoadParams.Refresh(refreshKey, 3, false))
+                    as PagingSource.LoadResult.Page
+
+            assertEquals(listOf("second-1", "second-2", "second-3"), updated.data.map { it.name })
+            assertEquals(8L, updated.nextKey?.contentGeneration)
+            val earlier =
+                new.load(PagingSource.LoadParams.Prepend(requireNotNull(updated.prevKey), 2, false))
+                    as PagingSource.LoadResult.Page
+            assertEquals(listOf("first-0", "first-1", "second-0"), earlier.data.map { it.name })
+            assertEquals(null, earlier.prevKey)
+        }
 
     private fun refresh(loadSize: Int): PagingSource.LoadParams.Refresh<VideoAggregateCursor> =
         PagingSource.LoadParams.Refresh(

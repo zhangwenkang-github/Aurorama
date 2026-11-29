@@ -108,6 +108,27 @@ class VideoViewModelTest {
         }
 
     @Test
+    fun `playback invalidation keeps the flow for the same video libraries`() =
+        runTest(mainDispatcher.scheduler) {
+            var generation = 3L
+            val catalog = FakeVideoCatalog(SCOPE)
+            catalog.libraryResult = {
+                availableLibraries(SCOPE, listOf(library("A")), generation = generation)
+            }
+            val viewModel = installViewModel(newViewModel(catalog))
+            viewModel.load()
+            advanceUntilIdle()
+            val flow = viewModel.state.value.aggregateItems
+
+            generation = 4L
+            viewModel.load()
+            advanceUntilIdle()
+
+            assertSame(flow, viewModel.state.value.aggregateItems)
+            assertEquals(4L, viewModel.loadedCatalogMarker?.contentGeneration)
+        }
+
+    @Test
     fun `content generation advance invalidates libraries flow and loaded marker`() =
         runTest(mainDispatcher.scheduler) {
             var generation = 3L

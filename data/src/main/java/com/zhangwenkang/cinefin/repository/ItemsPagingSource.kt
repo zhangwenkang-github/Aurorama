@@ -6,6 +6,7 @@ import com.zhangwenkang.cinefin.models.FindroidItem
 import com.zhangwenkang.cinefin.models.SortBy
 import com.zhangwenkang.cinefin.models.SortOrder
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemFilter
 import timber.log.Timber
@@ -31,7 +32,11 @@ class ItemsPagingSource(
     }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FindroidItem> {
-        val position = params.key ?: 0
+        val boundary = params.key ?: 0
+        val position =
+            if (params is LoadParams.Prepend) (boundary - params.loadSize).coerceAtLeast(0)
+            else boundary
+        val loadSize = if (params is LoadParams.Prepend) boundary - position else params.loadSize
 
         Timber.d("Retrieving position: $position")
 
@@ -44,22 +49,23 @@ class ItemsPagingSource(
                     sortBy = sortBy,
                     sortOrder = sortOrder,
                     startIndex = position,
-                    limit = params.loadSize,
+                    limit = loadSize,
                     filters = filters,
                     genres = genres,
                     studios = studios,
                 )
             LoadResult.Page(
                 data = items,
-                prevKey = if (position == 0) null else position - params.loadSize,
-                nextKey = if (items.isEmpty()) null else position + params.loadSize,
+                prevKey = position.takeIf { it > 0 },
+                nextKey = (position + items.size).takeIf { items.size == loadSize },
             )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
         } catch (e: Exception) {
             LoadResult.Error(e)
         }
     }
 
-    override fun getRefreshKey(state: PagingState<Int, FindroidItem>): Int {
-        return 0
-    }
+    override fun getRefreshKey(state: PagingState<Int, FindroidItem>): Int? =
+        state.anchorPosition?.let { state.closestPageToPosition(it)?.prevKey }
 }

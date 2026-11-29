@@ -9,9 +9,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavBackStackEntry
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 
 /**
@@ -27,7 +29,7 @@ import kotlinx.coroutines.flow.first
  */
 internal class NavScrollMemory(private val maxEntries: Int = 24) {
     private val scrollOffsets = LinkedHashMap<String, Int>()
-    private val lazyPositions = LinkedHashMap<String, Pair<Int, Int>>()
+    private val lazyPositions = LinkedHashMap<String, LazyScrollPosition>()
 
     fun scrollOffset(key: String): Int = scrollOffsets[key] ?: 0
 
@@ -35,10 +37,10 @@ internal class NavScrollMemory(private val maxEntries: Int = 24) {
         touch(scrollOffsets, key, offset)
     }
 
-    fun lazyPosition(key: String): Pair<Int, Int>? = lazyPositions[key]
+    fun lazyPosition(key: String): LazyScrollPosition? = lazyPositions[key]
 
-    fun rememberLazyPosition(key: String, index: Int, offset: Int) {
-        touch(lazyPositions, key, index to offset)
+    fun rememberLazyPosition(key: String, position: LazyScrollPosition) {
+        touch(lazyPositions, key, position)
     }
 
     /** 仅供测试：清空记忆，避免用例之间互相影响。 */
@@ -56,6 +58,11 @@ internal class NavScrollMemory(private val maxEntries: Int = 24) {
             map.remove(oldest)
         }
     }
+}
+
+internal data class LazyScrollPosition(val index: Int, val offset: Int, val itemKey: Any? = null) {
+    fun restoreIndex(itemCount: Int, indexForItem: ((Any) -> Int?)?): Int? =
+        itemKey?.let { indexForItem?.invoke(it) } ?: index.takeIf { it < itemCount }
 }
 
 private val navScrollMemory = NavScrollMemory()
@@ -106,74 +113,86 @@ internal fun rememberScrollMemoryState(fallbackKey: String): ScrollState {
     return state
 }
 
-/** 带位置记忆的 [LazyListState]（详情页 LazyColumn 用）。 */
 @Composable
-internal fun rememberLazyScrollMemoryState(fallbackKey: String): LazyListState {
-    val key = rememberNavScrollKey(fallbackKey)
+internal fun rememberLazyScrollMemoryState(
+    fallbackKey: String,
+    indexForItem: ((Any) -> Int?)? = null,
+): LazyListState {
     val state = rememberLazyListState()
-
-    LaunchedEffect(key) {
-        val target = navScrollMemory.lazyPosition(key) ?: return@LaunchedEffect
-        if (target.first == 0 && target.second == 0) return@LaunchedEffect
-        snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > target.first }
-        if (
-            shouldRestoreLazyPosition(
-                currentIndex = state.firstVisibleItemIndex,
-                currentOffset = state.firstVisibleItemScrollOffset,
-                targetIndex = target.first,
-                targetOffset = target.second,
-            )
-        ) {
-            state.scrollToItem(target.first, target.second)
-        }
-    }
-    LaunchedEffect(key, state) {
-        snapshotFlow {
-            Triple(
-                state.firstVisibleItemIndex,
-                state.firstVisibleItemScrollOffset,
-                state.layoutInfo.totalItemsCount,
-            )
-        }
-            .collect { (index, offset, total) ->
-                if (total > 0) navScrollMemory.rememberLazyPosition(key, index, offset)
-            }
-    }
+    RememberLazyScrollPosition(
+        key = rememberNavScrollKey(fallbackKey),
+        indexForItem = indexForItem,
+        itemCount = { state.layoutInfo.totalItemsCount },
+        currentPosition = {
+            val index = state.firstVisibleItemIndex
+            state.layoutInfo.visibleItemsInfo
+                .firstOrNull { it.index == index }
+                ?.let { item ->
+                    LazyScrollPosition(index, state.firstVisibleItemScrollOffset, item.key)
+                }
+        },
+        isScrolling = { state.isScrollInProgress },
+        scrollToItem = state::scrollToItem,
+    )
     return state
 }
 
-/** 带位置记忆的 [LazyGridState]（库内容页网格用）。 */
 @Composable
-internal fun rememberLazyGridScrollMemoryState(fallbackKey: String): LazyGridState {
-    val key = rememberNavScrollKey(fallbackKey)
+internal fun rememberLazyGridScrollMemoryState(
+    fallbackKey: String,
+    indexForItem: ((Any) -> Int?)? = null,
+): LazyGridState {
     val state = rememberLazyGridState()
+    RememberLazyScrollPosition(
+        key = rememberNavScrollKey(fallbackKey),
+        indexForItem = indexForItem,
+        itemCount = { state.layoutInfo.totalItemsCount },
+        currentPosition = {
+            val index = state.firstVisibleItemIndex
+            state.layoutInfo.visibleItemsInfo
+                .firstOrNull { it.index == index }
+                ?.let { item ->
+                    LazyScrollPosition(index, state.firstVisibleItemScrollOffset, item.key)
+                }
+        },
+        isScrolling = { state.isScrollInProgress },
+        scrollToItem = state::scrollToItem,
+    )
+    return state
+}
+
+@Composable
+private fun RememberLazyScrollPosition(
+    key: String,
+    indexForItem: ((Any) -> Int?)?,
+    itemCount: () -> Int,
+    currentPosition: () -> LazyScrollPosition?,
+    isScrolling: () -> Boolean,
+    scrollToItem: suspend (Int, Int) -> Unit,
+) {
+    val saved = remember(key) { navScrollMemory.lazyPosition(key) }
+    val currentLookup = rememberUpdatedState(indexForItem)
 
     LaunchedEffect(key) {
-        val target = navScrollMemory.lazyPosition(key) ?: return@LaunchedEffect
-        if (target.first == 0 && target.second == 0) return@LaunchedEffect
-        snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > target.first }
+        if (saved == null || saved.index == 0 && saved.offset == 0) return@LaunchedEffect
+        val index = snapshotFlow {
+            saved.restoreIndex(itemCount(), currentLookup.value)
+        }.filterNotNull().first()
+        val current = currentPosition()
+        val keyMatched = saved.itemKey?.let { currentLookup.value?.invoke(it) } == index
         if (
-            shouldRestoreLazyPosition(
-                currentIndex = state.firstVisibleItemIndex,
-                currentOffset = state.firstVisibleItemScrollOffset,
-                targetIndex = target.first,
-                targetOffset = target.second,
-            )
+            current == null ||
+                (keyMatched &&
+                    !isScrolling() &&
+                    (current.index != index || current.offset != saved.offset)) ||
+                shouldRestoreLazyPosition(current.index, current.offset, index, saved.offset)
         ) {
-            state.scrollToItem(target.first, target.second)
+            scrollToItem(index, saved.offset)
         }
     }
-    LaunchedEffect(key, state) {
-        snapshotFlow {
-            Triple(
-                state.firstVisibleItemIndex,
-                state.firstVisibleItemScrollOffset,
-                state.layoutInfo.totalItemsCount,
-            )
-        }
-            .collect { (index, offset, total) ->
-                if (total > 0) navScrollMemory.rememberLazyPosition(key, index, offset)
-            }
+    LaunchedEffect(key) {
+        snapshotFlow { currentPosition() }
+            .filterNotNull()
+            .collect { navScrollMemory.rememberLazyPosition(key, it) }
     }
-    return state
 }

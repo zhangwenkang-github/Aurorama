@@ -38,6 +38,7 @@ import androidx.compose.ui.tooling.preview.PreviewScreenSizes
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
@@ -106,6 +107,7 @@ import com.zhangwenkang.cinefin.presentation.utils.rememberGridGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberLazyGridScrollMemoryState
 import com.zhangwenkang.cinefin.presentation.utils.rememberPageGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberSafePadding
+import com.zhangwenkang.cinefin.repository.UserDataEvents
 import com.zhangwenkang.cinefin.settings.domain.models.VideoDisplayMode
 import java.util.UUID
 import kotlinx.coroutines.launch
@@ -142,7 +144,11 @@ fun VideoScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(temporaryLibraryId) { viewModel.load(temporaryLibraryId) }
+    val playbackVersion by UserDataEvents.playbackVersion.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(temporaryLibraryId, playbackVersion) {
+        viewModel.load(temporaryLibraryId)
+        onPauseOrDispose {}
+    }
 
     // 临时库视图：返回键先退出临时库（回默认视频页），再按一次才离开（用户 2026-10-03 口径）。
     BackHandler(
@@ -708,7 +714,10 @@ private fun AggregatedVideoGrid(
         }
     var showPagingErrorDialog by rememberSaveable { mutableStateOf(false) }
     // W75 #5：聚合网格的滚动位置按导航条目记忆——打开条目详情再返回时保持原位置（不置顶）。
-    val gridState = rememberLazyGridScrollMemoryState("video-grid")
+    val gridState =
+        rememberLazyGridScrollMemoryState("video-grid") { key ->
+            pagingItems.itemSnapshotList.items.indexOfFirst { it.id == key }.takeIf { it >= 0 }
+        }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyVerticalGrid(

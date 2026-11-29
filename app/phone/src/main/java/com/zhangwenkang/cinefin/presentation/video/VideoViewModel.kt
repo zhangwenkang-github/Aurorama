@@ -3,6 +3,7 @@ package com.zhangwenkang.cinefin.presentation.video
 import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.paging.InvalidatingPagingSourceFactory
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
@@ -113,6 +114,10 @@ private constructor(
     val state = _state.asStateFlow()
     private var loadSerial = 0L
     private var loadedMarker: VideoLoadedMarker? = null
+    private var aggregateSource:
+        InvalidatingPagingSourceFactory<VideoAggregateCursor, FindroidItem>? =
+        null
+    private var activeTemporaryLibraryId: String? = null
 
     internal val loadedCatalogMarker: VideoLoadedMarker?
         get() = loadedMarker
@@ -142,7 +147,8 @@ private constructor(
         super.onCleared()
     }
 
-    fun load(temporaryLibraryId: String? = null, force: Boolean = false) {
+    fun load(temporaryLibraryId: String? = activeTemporaryLibraryId, force: Boolean = false) {
+        activeTemporaryLibraryId = temporaryLibraryId
         val requestSerial = ++loadSerial
         viewModelScope.launch {
             val scope = catalogReadPort.currentScope()
@@ -150,13 +156,17 @@ private constructor(
                 if (requestSerial == loadSerial) clearCatalog()
                 return@launch
             }
+            if (requestSerial != loadSerial) return@launch
             val current = _state.value
             val source = scope.librarySource()
             val sameTemporaryLibrary =
                 current.temporaryLibrary?.id?.toString() == temporaryLibraryId
             val request = VideoLoadRequest(serial = requestSerial, scope = scope)
             val scopeChanged = loadedMarker?.scope != scope
-            if (scopeChanged) loadedMarker = null
+            if (scopeChanged) {
+                loadedMarker = null
+                aggregateSource = null
+            }
             _state.value =
                 current.copy(
                     source = source,
@@ -164,7 +174,7 @@ private constructor(
                     libraries = if (scopeChanged) emptyList() else current.libraries,
                     selectedLibraryId = if (scopeChanged) null else current.selectedLibraryId,
                     temporaryLibrary = if (scopeChanged) null else current.temporaryLibrary,
-                    isLoading = true,
+                    isLoading = scopeChanged || !current.loaded,
                     loaded = if (scopeChanged) false else current.loaded,
                     error = null,
                     displayMode = readDisplayMode(),
@@ -220,8 +230,21 @@ private constructor(
                             )
                         val visibleLibraries =
                             temporaryLibrary?.let { listOf(it) } ?: selection.visible
+                        val previous = _state.value
+                        val aggregateItems =
+                            if (
+                                previous.loaded &&
+                                    sameTemporaryLibrary &&
+                                    previous.libraries.map { it.id } ==
+                                        visibleLibraries.map { it.id }
+                            ) {
+                                aggregateSource?.invalidate()
+                                previous.aggregateItems
+                            } else {
+                                aggregateFlow(scope, visibleLibraries)
+                            }
                         _state.value =
-                            _state.value.copy(
+                            previous.copy(
                                 allLibraries = libraries,
                                 libraries = visibleLibraries,
                                 selectedLibraryId = selection.selectedId,
@@ -229,7 +252,7 @@ private constructor(
                                 loaded = true,
                                 isLoading = false,
                                 error = null,
-                                aggregateItems = aggregateFlow(scope, visibleLibraries),
+                                aggregateItems = aggregateItems,
                                 loadedAtMs = nowMs,
                             )
                         loadedMarker =
@@ -304,16 +327,18 @@ private constructor(
         scope: CatalogScope,
         libraries: List<FindroidCollection>,
     ): Flow<PagingData<FindroidItem>> {
-        if (libraries.isEmpty()) return flowOf(PagingData.empty())
+        if (libraries.isEmpty()) {
+            aggregateSource = null
+            return flowOf(PagingData.empty())
+        }
+        val libraryIds = libraries.map { it.id }
+        val sourceFactory = InvalidatingPagingSourceFactory {
+            VideoAggregatePagingSource(catalogReadPort, scope, libraryIds)
+        }
+        aggregateSource = sourceFactory
         return Pager(
                 config = PagingConfig(pageSize = AGGREGATE_PAGE_SIZE, enablePlaceholders = false),
-                pagingSourceFactory = {
-                    VideoAggregatePagingSource(
-                        catalogReadPort = catalogReadPort,
-                        frozenScope = scope,
-                        libraryIds = libraries.map { it.id },
-                    )
-                },
+                pagingSourceFactory = sourceFactory,
             )
             .flow
             .cachedIn(viewModelScope)
@@ -321,6 +346,7 @@ private constructor(
 
     private fun clearCatalog() {
         loadedMarker = null
+        aggregateSource = null
         _state.value =
             _state.value.copy(
                 allLibraries = emptyList(),

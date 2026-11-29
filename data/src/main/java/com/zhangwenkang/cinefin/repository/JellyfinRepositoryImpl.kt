@@ -2080,11 +2080,11 @@ class JellyfinRepositoryImpl(
         playedPercentage: Int,
     ) {
         Timber.d("Sending stop $itemId")
-        // W69：播放结束会改变「继续观看 / 下一次」的成员与已看状态，失效元数据缓存，
-        // 下一次读各列表（首页走廊 / 库网格 / 详情）静默拿最新值。
-        invalidateMetadataCache()
         // W37：本地媒体库条目不打服务器（进度由播放器内存态承载）。
-        if (localLibrary.isLocalItem(itemId)) return
+        if (localLibrary.isLocalItem(itemId)) {
+            invalidateMetadataCache()
+            return
+        }
         withContext(Dispatchers.IO) {
             when {
                 playedPercentage < 10 -> {
@@ -2108,6 +2108,9 @@ class JellyfinRepositoryImpl(
                 database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
             }
         }
+        // 先提交观看状态，再让列表重验缓存，避免新一代缓存可能仍读到旧进度。
+        invalidateMetadataCache()
+        UserDataEvents.notifyPlaybackStopped()
     }
 
     override suspend fun postPlaybackProgress(

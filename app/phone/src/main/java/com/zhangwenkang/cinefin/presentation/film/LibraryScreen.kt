@@ -21,6 +21,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -112,6 +113,7 @@ import com.zhangwenkang.cinefin.presentation.utils.rememberLazyGridScrollMemoryS
 import com.zhangwenkang.cinefin.presentation.utils.rememberLazyScrollMemoryState
 import com.zhangwenkang.cinefin.presentation.utils.rememberPageGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberSafePadding
+import com.zhangwenkang.cinefin.repository.UserDataEvents
 import com.zhangwenkang.cinefin.utils.BookCoverRules
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -305,6 +307,14 @@ private fun LibraryScreenLayout(
     val items = pagedItems.collectAsLazyPagingItems()
     // W69：TTL 外重进页面时 ViewModel 只发静默重取信号——刷新保留已上屏的条目与海报，不闪空。
     LaunchedEffect(state.refreshSignal) { if (state.refreshSignal > 0) items.refresh() }
+    val playbackVersion by UserDataEvents.playbackVersion.collectAsStateWithLifecycle()
+    var handledPlaybackVersion by rememberSaveable { mutableIntStateOf(playbackVersion) }
+    LaunchedEffect(playbackVersion) {
+        if (handledPlaybackVersion != playbackVersion) {
+            handledPlaybackVersion = playbackVersion
+            items.refresh()
+        }
+    }
     // W69b：服务器图 404 / 取图失败 → 书籍卡回落本地生成（同一 BookCoverProvider 链路）。
     // W77-5：远端（未下载）PDF 不做生成，直接类型占位。
     val coverFallback: (FindroidItem) -> Unit = { item ->
@@ -400,8 +410,14 @@ private fun LibraryScreenLayout(
     val isTagTab = state.tab == LibraryTab.Genres || state.tab == LibraryTab.Studios
     val tabItems = state.tabItems
     // W75 #5：库内容列表 / 网格的滚动位置按导航条目记忆——打开条目详情再返回时保持原位置（不置顶）。
-    val libraryListState = rememberLazyScrollMemoryState("library-list:$libraryName")
-    val libraryGridState = rememberLazyGridScrollMemoryState("library-grid:$libraryName")
+    val itemIndex: (Any) -> Int? = { key ->
+        items.itemSnapshotList.items
+            .indexOfFirst { it.id == key }
+            .takeIf { it >= 0 }
+            ?.plus(if (headerContent == null) 0 else 1)
+    }
+    val libraryListState = rememberLazyScrollMemoryState("library-list:$libraryName", itemIndex)
+    val libraryGridState = rememberLazyGridScrollMemoryState("library-grid:$libraryName", itemIndex)
     val countText =
         if (state.tab == LibraryTab.Library) {
             libraryCountText(loadedCount = items.itemCount, totalCount = state.totalCount)

@@ -29,9 +29,17 @@ class NavScrollMemoryTest {
     @Test
     fun lazyPositionRoundTrips() {
         val memory = NavScrollMemory()
-        memory.rememberLazyPosition("entry:season", index = 7, offset = 128)
+        memory.rememberLazyPosition("entry:season", LazyScrollPosition(7, 128, "episode"))
 
-        assertEquals(7 to 128, memory.lazyPosition("entry:season"))
+        assertEquals(LazyScrollPosition(7, 128, "episode"), memory.lazyPosition("entry:season"))
+    }
+
+    @Test
+    fun savedItemKeyWinsOverIndexWhenThePagingWindowMoves() {
+        val position = LazyScrollPosition(45, 128, "episode")
+        assertEquals(6, position.restoreIndex(30) { key -> if (key == "episode") 6 else null })
+        assertEquals(45, position.restoreIndex(60) { null })
+        assertNull(position.restoreIndex(30) { null })
     }
 
     @Test
@@ -63,7 +71,7 @@ class NavScrollMemoryTest {
     fun clearDropsEverything() {
         val memory = NavScrollMemory()
         memory.rememberScrollOffset("entry:1", 5)
-        memory.rememberLazyPosition("entry:1", 1, 2)
+        memory.rememberLazyPosition("entry:1", LazyScrollPosition(1, 2))
         memory.clear()
 
         assertEquals(0, memory.scrollOffset("entry:1"))
