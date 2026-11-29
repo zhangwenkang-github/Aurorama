@@ -416,15 +416,14 @@ internal suspend fun awaitBookDownloadWithProgress(
     onProgress: (Float) -> Unit,
     awaitDownload: suspend () -> File,
 ): File = coroutineScope {
-    val watcher =
-        launch {
-            tasks
-                .map { items ->
-                    items.filter { it.itemId == itemId }.maxByOrNull { it.updatedAtEpochMillis }
-                }
-                .distinctUntilChanged()
-                .collect { task -> task?.let { onProgress(it.progress) } }
-        }
+    val watcher = launch {
+        tasks
+            .map { items ->
+                items.filter { it.itemId == itemId }.maxByOrNull { it.updatedAtEpochMillis }
+            }
+            .distinctUntilChanged()
+            .collect { task -> task?.let { onProgress(it.progress) } }
+    }
     try {
         awaitDownload()
     } catch (cancellation: CancellationException) {
@@ -433,9 +432,8 @@ internal suspend fun awaitBookDownloadWithProgress(
     } finally {
         watcher.cancel()
     }
-}.also {
-    onProgress(1f)
 }
+    .also { onProgress(1f) }
 
 /**
  * 打开书籍时远程进度查询的等待上限：超时回退本地进度（W64 打开耗时优化）。

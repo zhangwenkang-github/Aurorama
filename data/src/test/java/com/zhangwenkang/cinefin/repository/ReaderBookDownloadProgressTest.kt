@@ -88,18 +88,17 @@ class ReaderBookDownloadProgressTest {
         val sharedDownload = CompletableDeferred<File>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val waiting =
-                scope.async {
-                    awaitBookDownloadWithProgress(
-                        tasks = MutableStateFlow<List<BookDownloadTask>>(emptyList()),
-                        itemId = ITEM_ID,
-                        onProgress = {},
-                        awaitDownload = {
-                            started.complete(Unit)
-                            sharedDownload.await()
-                        },
-                    )
-                }
+            val waiting = scope.async {
+                awaitBookDownloadWithProgress(
+                    tasks = MutableStateFlow<List<BookDownloadTask>>(emptyList()),
+                    itemId = ITEM_ID,
+                    onProgress = {},
+                    awaitDownload = {
+                        started.complete(Unit)
+                        sharedDownload.await()
+                    },
+                )
+            }
             runBlocking { withTimeout(1_000) { started.await() } }
 
             waiting.cancel(CancellationException("页面已关闭"))

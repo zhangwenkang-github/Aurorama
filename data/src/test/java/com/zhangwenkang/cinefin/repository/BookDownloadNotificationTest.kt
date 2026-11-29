@@ -72,10 +72,7 @@ class BookDownloadNotificationTest {
             val manager = manager(sink, target, partial, scope, completedFileTransfer())
             manager.awaitRestored()
 
-            val downloaded =
-                withTimeout(2_000) {
-                    manager.awaitBookDownload(itemId, "海边的书")
-                }
+            val downloaded = withTimeout(2_000) { manager.awaitBookDownload(itemId, "海边的书") }
             val notified = withTimeout(2_000) { sink.completedSignal.await() }
 
             assertEquals(target, downloaded)
@@ -264,9 +261,8 @@ class BookDownloadNotificationTest {
         )
     }
 
-    private class RecordingNotificationSink(
-        private val completedFailure: Exception? = null,
-    ) : BookDownloadNotificationSink {
+    private class RecordingNotificationSink(private val completedFailure: Exception? = null) :
+        BookDownloadNotificationSink {
         val completed = CopyOnWriteArrayList<BookDownloadTask>()
         val failed = CopyOnWriteArrayList<BookDownloadTask>()
         val completedSignal = CompletableDeferred<BookDownloadTask>()
