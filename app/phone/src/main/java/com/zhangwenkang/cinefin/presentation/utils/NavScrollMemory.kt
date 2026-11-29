@@ -177,7 +177,9 @@ private fun RememberLazyScrollPosition(
         if (saved == null || saved.index == 0 && saved.offset == 0) return@LaunchedEffect
         val index = snapshotFlow {
             saved.restoreIndex(itemCount(), currentLookup.value)
-        }.filterNotNull().first()
+        }
+            .filterNotNull()
+            .first()
         val current = currentPosition()
         val keyMatched = saved.itemKey?.let { currentLookup.value?.invoke(it) } == index
         if (
