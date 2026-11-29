@@ -15,7 +15,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,7 +78,8 @@ class ReaderBookDownloadProgressTest {
             }
 
         assertTrue(error.message.orEmpty().contains("暂停或取消"))
-        assertSame(managerCancellation, error.cause)
+        // Coroutine stack-trace recovery may wrap the original IOException in a copy.
+        assertTrue(generateSequence(error.cause) { it.cause }.any { it === managerCancellation })
     }
 
     @Test
