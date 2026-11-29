@@ -306,13 +306,14 @@ class SeekStateReducerTest {
     }
 
     @Test
-    fun `late ready after deadline fails instead of confirming`() {
+    fun `late ready cannot confirm an already timed out request`() {
         val reducer = SeekStateReducer()
         begin(reducer, targetMs = 60_000L, issuedAtMs = 1_000L)
         reducer.onAccepted(
             SeekEngineEvidence(1L, 1L, identity, 60_100L, SeekEngineEvidenceKind.SEEK_ACCEPTED)
         )
 
+        reducer.onTick(nowElapsedMs = 5_000L)
         reducer.onCompletionEvidence(
             SeekEngineEvidence(1L, 1L, identity, 60_100L, SeekEngineEvidenceKind.PLAYBACK_READY),
             nowElapsedMs = 5_000L,

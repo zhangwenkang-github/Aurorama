@@ -10,6 +10,7 @@ import com.zhangwenkang.cinefin.player.local.domain.SeekEngine
 import com.zhangwenkang.cinefin.player.local.domain.SeekFailureReason
 import com.zhangwenkang.cinefin.player.local.domain.SeekState
 import java.lang.reflect.Proxy
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -202,6 +203,85 @@ class PlaybackSeekSinkTest {
         assertEquals(seeking.requestGeneration, confirmed.requestGeneration)
         assertEquals(2L, confirmed.sourceEpoch)
         assertEquals(60_100L, confirmed.positionMs)
+        assertTrue(player.playWhenReady)
+        assertTrue(player.calls.contains("play"))
+    }
+
+    @Test
+    fun `hls replacement preserves pause requested while the source is loading`() {
+        val now = 3_000L
+        val original =
+            directItem(
+                id = "item-pause",
+                sourceId = "source-pause",
+                uri = "https://media.example/video/master.m3u8?StartTimeTicks=0",
+                sessionStartMs = 0L,
+            )
+        val replacement =
+            directItem(
+                id = "item-pause",
+                sourceId = "source-pause",
+                uri = "https://media.example/video/master.m3u8?StartTimeTicks=600000000",
+                sessionStartMs = 60_000L,
+            )
+        val player =
+            FakePlayer(
+                mediaItem = original,
+                currentPositionMs = 1_000L,
+                bufferedPositionMs = 1_000L,
+            )
+        var currentUri = "https://media.example/video/master.m3u8?StartTimeTicks=0"
+        var currentIdentity =
+            com.zhangwenkang.cinefin.player.local.domain.seekMediaIdentityFor(
+                itemId = "item-pause",
+                mediaSourceId = "source-pause",
+                mediaSourceUri = currentUri,
+            )
+        val replacementResult = CompletableDeferred<SeekSessionReplacement>()
+        val bridge =
+            object : SeekSessionBridge {
+                override suspend fun rebuildForSeek(
+                    itemId: String,
+                    mediaSourceId: String,
+                    targetMs: Long,
+                ): SeekSessionReplacement {
+                    assertEquals("item-pause", itemId)
+                    assertEquals("source-pause", mediaSourceId)
+                    assertEquals(60_000L, targetMs)
+                    return replacementResult.await()
+                }
+
+                override fun onSessionReplaced(replacement: SeekSessionReplacement) = Unit
+            }
+        val sink =
+            PlaybackSeekSink(
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                engineProvider = { SeekEngine.EXOPLAYER },
+                clock = { now },
+                transcodeDebounceMs = 0L,
+                mediaIdentityProvider = { currentIdentity },
+                mediaSourceUriProvider = { currentUri },
+                sessionBridge = bridge,
+            )
+        sink.attach(player.player)
+
+        sink.submit(PlayerViewModel.SeekIntent.Absolute(60_000L))
+        assertTrue(sink.state is SeekState.Seeking)
+        assertFalse(player.calls.contains("replaceMediaItem"))
+        player.playWhenReady = false
+        currentUri = "https://media.example/video/master.m3u8?StartTimeTicks=600000000"
+        currentIdentity =
+            com.zhangwenkang.cinefin.player.local.domain.seekMediaIdentityFor(
+                itemId = "item-pause",
+                mediaSourceId = "source-pause",
+                mediaSourceUri = currentUri,
+            )
+        replacementResult.complete(SeekSessionReplacement(replacement, currentIdentity))
+
+        assertTrue(player.calls.contains("replaceMediaItem"))
+        assertEquals("pause", player.calls.lastOrNull { it == "play" || it == "pause" })
+        assertFalse(player.playWhenReady)
+        assertTrue(sink.state is SeekState.Seeking)
     }
 
     @Test
@@ -1055,6 +1135,7 @@ class PlaybackSeekSinkTest {
         var currentPositionMs: Long = 10_000L,
         var bufferedPositionMs: Long = 120_000L,
         queuedItems: List<MediaItem> = emptyList(),
+        var playWhenReady: Boolean = true,
     ) {
         val calls = mutableListOf<String>()
         private val listeners = mutableListOf<Player.Listener>()
@@ -1084,10 +1165,24 @@ class PlaybackSeekSinkTest {
                     "getCurrentPosition" -> currentPositionMs
                     "getBufferedPosition" -> bufferedPositionMs
                     "isPlaying" -> playbackState == Player.STATE_READY
-                    "getPlayWhenReady" -> true
+                    "getPlayWhenReady" -> playWhenReady
+                    "setPlayWhenReady" -> {
+                        playWhenReady = args!![0] as Boolean
+                        null
+                    }
                     "getSeekBackIncrement" -> 10_000L
                     "getSeekForwardIncrement" -> 10_000L
                     "isCommandAvailable" -> true
+                    "play" -> {
+                        calls += "play"
+                        playWhenReady = true
+                        null
+                    }
+                    "pause" -> {
+                        calls += "pause"
+                        playWhenReady = false
+                        null
+                    }
                     "seekTo" -> {
                         calls += if (method.parameterCount == 2) "seekToIndex" else "seekTo"
                         currentPositionMs = args!!.last() as Long

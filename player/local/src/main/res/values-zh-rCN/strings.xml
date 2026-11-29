@@ -207,7 +207,9 @@
     <string name="player_subtitle_native">原生</string>
     <string name="player_subtitle_native_only">仅原生</string>
     <string name="player_subtitle_secondary_only">仅次字幕</string>
-    <string name="player_subtitle_primary_not_injected">主字幕未注入或无法唯一映射，仅可分配为次字幕</string>
+    <string name="player_subtitle_recognizing">识别中…</string>
+    <string name="player_subtitle_secondary_only_note">未发现可绑定的内核主字幕轨；此字幕仅可用于次字幕</string>
+    <string name="player_subtitle_primary_not_injected">未发现可绑定的内核主字幕轨；此字幕仅可用于次字幕</string>
     <string name="player_subtitle_graphic_no_secondary">图形字幕不支持次字幕</string>
     <string name="player_subtitle_ass_primary_only">ASS 特效仅主字幕保留</string>
     <string name="player_subtitle_options">字幕选项</string>
@@ -226,6 +228,8 @@
     <string name="player_subtitle_secondary_download_failed">次字幕下载失败，未上屏；可重试、选择其他字幕或关闭次字幕。</string>
     <string name="player_subtitle_secondary_invalid_content">次字幕内容为空或无法解析，未上屏；可重试、选择其他字幕或关闭次字幕。</string>
     <string name="player_subtitle_primary_identity_unavailable">所选字幕无法唯一对应到一条内核字幕轨，因此未上屏；请选择其他字幕或使用自动选择。</string>
+    <string name="player_subtitle_primary_switch_failed">新主字幕加载失败，已保留原字幕与播放。</string>
+    <string name="player_subtitle_primary_switch_invalid_content">新主字幕内容为空或不受支持，已保留原字幕与播放。</string>
     <string name="player_subtitle_track_fallback">字幕 %1$d</string>
     <string name="player_subtitle_origin_sideload">侧载</string>
     <string name="player_subtitle_tag_embedded">内封</string>
@@ -296,10 +300,10 @@
     <string name="player_subtitle_graphic_hint">图形字幕由播放内核渲染，不支持延迟与双语</string>
     <string name="player_subtitle_sideload">侧载字幕</string>
     <string name="player_subtitle_import">导入字幕文件…</string>
-    <string name="player_subtitle_import_caption">支持 .srt / .ass / .vtt，只保存在本机</string>
+    <string name="player_subtitle_import_caption">按内容识别 SRT / ASS / WebVTT，只保存在本机</string>
     <string name="player_subtitle_remove_sideload">移除侧载字幕</string>
     <string name="player_subtitle_sideload_no_media">当前没有正在播放的条目</string>
-    <string name="player_subtitle_sideload_unsupported">不支持的字幕文件（请用 .srt / .ass / .vtt）</string>
+    <string name="player_subtitle_sideload_unsupported">文件内容不是受支持的 SRT / ASS / WebVTT 字幕</string>
     <string name="player_subtitle_import_failed">无法读取所选文件</string>
     <string name="player_subtitle_imported">已导入：%1$s</string>
     <string name="player_debug_title">内核信息</string>

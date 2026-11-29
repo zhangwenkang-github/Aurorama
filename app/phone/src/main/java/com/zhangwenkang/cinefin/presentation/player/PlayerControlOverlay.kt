@@ -64,6 +64,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -154,6 +155,7 @@ import com.zhangwenkang.cinefin.player.local.presentation.readKernelMediaInfo
 import com.zhangwenkang.cinefin.player.local.session.PLAYER_ERROR_STARTUP_SOURCE_FAILED
 import com.zhangwenkang.cinefin.player.local.session.PlayerErrorInfo
 import com.zhangwenkang.cinefin.player.local.subtitle.PlayerSubtitleController
+import com.zhangwenkang.cinefin.player.local.subtitle.SubtitlePrimarySwitchFailure
 import com.zhangwenkang.cinefin.player.local.subtitle.SubtitleSecondaryUnavailableReason
 import com.zhangwenkang.cinefin.player.local.syncplay.SyncPlaySessionCoordinator
 import com.zhangwenkang.cinefin.player.local.syncplay.SyncPlayTransportGate
@@ -4025,6 +4027,26 @@ private fun SubtitleTracksPage(
                         ),
                 )
             }
+            state.primarySwitchFailure?.let { reason ->
+                Text(
+                    text =
+                        when (reason) {
+                            SubtitlePrimarySwitchFailure.DownloadFailed ->
+                                stringResource(PlayerR.string.player_subtitle_primary_switch_failed)
+                            SubtitlePrimarySwitchFailure.InvalidContent ->
+                                stringResource(
+                                    PlayerR.string.player_subtitle_primary_switch_invalid_content
+                                )
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.error,
+                    modifier =
+                        Modifier.padding(
+                            horizontal = CinefinSpacing.Space5,
+                            vertical = CinefinSpacing.Space1,
+                        ),
+                )
+            }
             state.secondaryUnavailableReason?.let { reason ->
                 Column(
                     modifier =
@@ -4080,12 +4102,14 @@ private fun SubtitleTracksPage(
                 groups.forEach { group ->
                     PanelTitle(subtitleLanguageGroupLabel(group.language))
                     group.options.forEach { option ->
-                        SubtitleTrackRow(
-                            option = option,
-                            onAssignPrimary = onAssignPrimary,
-                            onAssignSecondary = onAssignSecondary,
-                            onRemoveSideloaded = onRemoveSideloaded,
-                        )
+                        key(option.identity) {
+                            SubtitleTrackRow(
+                                option = option,
+                                onAssignPrimary = onAssignPrimary,
+                                onAssignSecondary = onAssignSecondary,
+                                onRemoveSideloaded = onRemoveSideloaded,
+                            )
+                        }
                     }
                 }
             }
@@ -4275,6 +4299,7 @@ private fun SubtitleTrackRow(
 ) {
     val colors = LocalCinefinColors.current
     val shape = CinefinShapes.Card
+    val presentation = subtitleTrackRowPresentation(option)
     /*
      * 2.0.3（Bug 9b）分行布局：以前「轨道名 + 原生轨标 + 内封/外挂 tag + 落点徽标 + 移除键」挤在同一行、
      * 下面再堆主/次 chip 与说明，窄抽屉里文字与图标互相顶。现在固定四段：
@@ -4299,9 +4324,9 @@ private fun SubtitleTrackRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (!option.textAssignable) {
+            presentation.badgeRes?.let { badgeRes ->
                 Spacer(Modifier.width(CinefinSpacing.Space2))
-                SubtitleTextBadge(stringResource(PlayerR.string.player_subtitle_native_only))
+                SubtitleTextBadge(stringResource(badgeRes))
             }
             if (option.sideloaded) {
                 Spacer(Modifier.width(CinefinSpacing.Space1))
@@ -4328,7 +4353,7 @@ private fun SubtitleTrackRow(
             verticalArrangement = Arrangement.spacedBy(CinefinSpacing.Space1),
             modifier = Modifier.fillMaxWidth().padding(top = CinefinSpacing.Space1),
         ) {
-            if (option.textAssignable) {
+            if (presentation.showPrimary) {
                 option.primaryActionId?.let { primaryActionId ->
                     PanelChip(
                         label = stringResource(PlayerR.string.player_subtitle_assignment_primary),
@@ -4336,18 +4361,8 @@ private fun SubtitleTrackRow(
                         onClick = { onAssignPrimary(primaryActionId) },
                     )
                 }
-                    ?: SubtitleTextBadge(
-                        stringResource(PlayerR.string.player_subtitle_secondary_only)
-                    )
-                option.secondaryActionId?.let { secondaryActionId ->
-                    PanelChip(
-                        label = stringResource(PlayerR.string.player_subtitle_assignment_secondary),
-                        selected =
-                            option.assignment == PlayerViewModel.SubtitleAssignment.Secondary,
-                        onClick = { onAssignSecondary(secondaryActionId) },
-                    )
-                }
-            } else {
+            }
+            if (presentation.showNative) {
                 option.primaryActionId?.let { primaryActionId ->
                     PanelChip(
                         label = stringResource(PlayerR.string.player_subtitle_native),
@@ -4356,23 +4371,20 @@ private fun SubtitleTrackRow(
                     )
                 }
             }
+            if (presentation.showSecondary) {
+                option.secondaryActionId?.let { secondaryActionId ->
+                    PanelChip(
+                        label = stringResource(PlayerR.string.player_subtitle_assignment_secondary),
+                        selected =
+                            option.assignment == PlayerViewModel.SubtitleAssignment.Secondary,
+                        onClick = { onAssignSecondary(secondaryActionId) },
+                    )
+                }
+            }
         }
-        if (option.textAssignable && option.primaryActionId == null) {
+        presentation.noteRes?.let { noteRes ->
             Text(
-                text = stringResource(PlayerR.string.player_subtitle_primary_not_injected),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-        }
-        if (option.graphic) {
-            Text(
-                text = stringResource(PlayerR.string.player_subtitle_graphic_no_secondary),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-        } else if (!option.textAssignable) {
-            Text(
-                text = stringResource(PlayerR.string.player_subtitle_secondary_delivery_missing),
+                text = stringResource(noteRes),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )

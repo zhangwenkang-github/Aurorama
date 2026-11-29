@@ -92,14 +92,13 @@ import com.zhangwenkang.cinefin.player.local.session.SourceResolutionIntent
 import com.zhangwenkang.cinefin.player.local.session.StartupStateMachine
 import com.zhangwenkang.cinefin.player.local.session.WatchdogInput
 import com.zhangwenkang.cinefin.player.local.session.recoveryRetains
-import com.zhangwenkang.cinefin.player.local.subtitle.MpvSubtitleTrackMapping
-import com.zhangwenkang.cinefin.player.local.subtitle.MpvSubtitleTrackRef
 import com.zhangwenkang.cinefin.player.local.subtitle.PlayerSubtitleController
 import com.zhangwenkang.cinefin.player.local.subtitle.ScopedSubtitleSelection
 import com.zhangwenkang.cinefin.player.local.subtitle.SideloadedSubtitle
 import com.zhangwenkang.cinefin.player.local.subtitle.SideloadedSubtitleStore
 import com.zhangwenkang.cinefin.player.local.subtitle.SubtitleAppearancePreferences
 import com.zhangwenkang.cinefin.player.local.subtitle.SubtitleOverlayState
+import com.zhangwenkang.cinefin.player.local.subtitle.SubtitlePrimarySwitchFailure
 import com.zhangwenkang.cinefin.player.local.subtitle.SubtitleSecondaryUnavailableReason
 import com.zhangwenkang.cinefin.player.local.subtitle.SubtitleSelectionScope
 import com.zhangwenkang.cinefin.player.local.subtitle.isMpvPreferredSubtitleCodec
@@ -427,6 +426,13 @@ constructor(
         Native,
     }
 
+    enum class SubtitleTrackCapability {
+        Recognizing,
+        PrimaryAndSecondary,
+        SecondaryOnly,
+        NativeOnly,
+    }
+
     /** 交换主次不可用的原因（面板据此禁用并显示原因）。 */
     enum class SubtitleSwapBlock {
         NoPrimary,
@@ -442,8 +448,10 @@ constructor(
 
     /** 字幕面板里的一行轨道选项（两个内核共用同一套 UI） */
     data class SubtitleOption(
-        /** 行身份：ExoPlayer = 源序号；mpv = 原生 track id。 */
+        /** 兼容动作身份：稳定源优先用源序号；无法绑定源的 mpv 原生轨才用 sid。 */
         val id: Int,
+        /** 跨内核发现阶段共享的稳定行身份；字幕原生轨出现前后不改变。 */
+        val identity: String = "track:$id",
         val label: String,
         val language: String,
         val format: String,
@@ -459,6 +467,9 @@ constructor(
         /** 次路动作 id：Exo = 源序号；mpv = 可解析源序号；null = 不可分配。 */
         val secondaryActionId: Int? = null,
         val assignment: SubtitleAssignment? = null,
+        val capability: SubtitleTrackCapability = SubtitleTrackCapability.PrimaryAndSecondary,
+        /** 已选文本源正在下载 / 解析；能力本身不因此降级。 */
+        val recognizing: Boolean = false,
     )
 
     /**
@@ -482,6 +493,8 @@ constructor(
         val primaryUnavailableReason: SubtitlePrimaryUnavailableReason? = null,
         /** 当前 / 最近一次次字幕请求因图形或缺少 DeliveryUrl 被拒绝的明确原因。 */
         val secondaryUnavailableReason: SubtitleSecondaryUnavailableReason? = null,
+        /** 主字幕切换失败时保留原轨，并给出可见原因供重试或改选。 */
+        val primarySwitchFailure: SubtitlePrimarySwitchFailure? = null,
         /** 仅当主、次都是不同文本轨且动作 id 可解析时为 null。 */
         val swapBlockedReason: SubtitleSwapBlock? = SubtitleSwapBlock.NoPrimary,
         /** ASS/SSA 落在次字幕时的文本降级提示。 */
@@ -2419,7 +2432,7 @@ constructor(
             publishSubtitlePanelState()
             return
         }
-        subtitleController.selectPrimary(id)
+        subtitleController.selectPrimaryPreservingCurrent(id)
         applySubtitleRoutingOnly()
     }
 
@@ -2560,15 +2573,26 @@ constructor(
             sideloads = runCatching { sideloadStore.list(mediaId) }.getOrDefault(emptyList())
             Timber.d("侧载字幕导入：%s（语言=%s）", record.displayName, record.language)
             if (playerBackend == PLAYER_BACKEND_MPV) {
-                (activePlayer as? MPVPlayer)?.addSubtitleFile(record.path, select = true)
+                val sourceIndex =
+                    sideloads
+                        .indexOfFirst { it.path == record.path }
+                        .takeIf { it >= 0 }
+                        ?.plus(SideloadedSubtitleStore.INDEX_BASE)
+                (activePlayer as? MPVPlayer)?.addSubtitleFile(
+                    record.path,
+                    select = true,
+                    sourceIndex = sourceIndex,
+                )
             } else {
                 val item = currentPlaybackItem()
                 applySubtitlePipelineForMedia(mediaId, pipelineSourcesFor(mediaId, item))
                 val index =
-                    SideloadedSubtitleStore.INDEX_BASE +
-                        sideloads.indexOfFirst { it.path == record.path }
-                if (index >= SideloadedSubtitleStore.INDEX_BASE) {
-                    subtitleController.selectPrimary(index)
+                    sideloads
+                        .indexOfFirst { it.path == record.path }
+                        .takeIf { it >= 0 }
+                        ?.plus(SideloadedSubtitleStore.INDEX_BASE)
+                if (index != null) {
+                    subtitleController.selectPrimaryPreservingCurrent(index)
                 }
                 applySubtitleRoutingOnly()
             }
@@ -2777,7 +2801,14 @@ constructor(
         // 「已提交 sub-add、track-list 还没回来」也算已注入，避免重复注入（真机踩到过 3 份）
         val missing = sideloads.filter { !mpv.isSubtitleFileAttached(it.path) }
         if (missing.isEmpty()) return
-        missing.forEach { record -> mpv.addSubtitleFile(record.path, select = false) }
+        missing.forEach { record ->
+            val sourceIndex =
+                sideloads
+                    .indexOfFirst { it.path == record.path }
+                    .takeIf { it >= 0 }
+                    ?.plus(SideloadedSubtitleStore.INDEX_BASE)
+            mpv.addSubtitleFile(record.path, select = false, sourceIndex = sourceIndex)
+        }
         Timber.d(
             "mpv 侧载字幕注入：%d 条（媒体 %s）",
             missing.size,
@@ -2873,6 +2904,7 @@ constructor(
                     state.secondaryIndex,
                     state.primaryManaged,
                     state.primaryLoading,
+                    state.primarySwitchIndex,
                     state.primaryRenderFailed,
                     nativeSubtitleUnavailableReason,
                     selected?.index,
@@ -2897,23 +2929,6 @@ constructor(
         )
     }
 
-    private data class MpvNativeSubtitleTrack(
-        val id: Int,
-        val label: String,
-        val language: String,
-        val codec: String,
-        val selected: Boolean,
-        val sideloaded: Boolean,
-    )
-
-    private fun MpvNativeSubtitleTrack.toRef(): MpvSubtitleTrackRef =
-        MpvSubtitleTrackRef(
-            id = id,
-            label = label,
-            language = language.takeIf { it.isNotBlank() },
-            codec = codec,
-        )
-
     /** 刷新字幕面板状态：两个内核在这里汇总成同一份 UI 数据 */
     private fun publishSubtitlePanelState(
         state: SubtitleOverlayState = subtitleController.overlayState.value
@@ -2922,85 +2937,37 @@ constructor(
         val appearance = readSubtitleAppearance()
 
         if (playerBackend == PLAYER_BACKEND_MPV) {
+            val mpv = player as? MPVPlayer
             val currentSid = currentMpvPrimaryTrackId()
+            val nativeTracks = nativeSubtitleTracks()
+            val sourceIndexBySid = stableMpvSubtitleSourceIndexes(nativeTracks)
             // 用同步 `sid` 反推，避免 track-list 回调前面板仍按旧选中轨过滤次字幕候选。
-            val primarySourceIndex = currentSid?.let(::sourceIndexForMpvSubtitleId)
+            val primarySourceIndex = currentSid?.let(sourceIndexBySid::get)
             // 映射不到主字幕源时无法排除同源：只要原生主字幕仍选中，就整体禁用次字幕候选。
             val secondarySelectable = primarySourceIndex != null || currentSid == null
-            val nativeTracks = nativeSubtitleTracks()
-            val sourceIndexBySid = nativeTracks.associate { track ->
-                track.id to sourceIndexForMpvSubtitleId(track.id)
+            val pendingSourceIndices = buildSet {
+                addAll(mpv?.pendingSubtitleSourceIndices().orEmpty())
+                if (mpv == null || !mpv.hasObservedTrackList()) {
+                    addAll(state.sources.filter { it.isTextBased }.map { it.index })
+                }
+                if (mpv != null) {
+                    sideloads.forEachIndexed { position, record ->
+                        if (mpv.isSubtitleFileAttached(record.path)) {
+                            add(SideloadedSubtitleStore.INDEX_BASE + position)
+                        }
+                    }
+                }
             }
-            // 侧载路径映射也在这份集合里：native 行与纯源行共用同一判重口径。
-            val representedSourceIndices = sourceIndexBySid.values.filterNotNull().toSet()
             val tracks =
-                nativeTracks.map { track ->
-                    val mappedSourceIndex = sourceIndexBySid[track.id]
-                    val source = subtitleSource(mappedSourceIndex, state.sources)
-                    val textAssignable = source?.isTextBased == true
-                    val secondarySourceIndex =
-                        if (track.sideloaded) {
-                            // 侧载已由文件路径精确映射；通用标题 / 语言映射不参与。
-                            mappedSourceIndex.takeIf { textAssignable }
-                        } else {
-                            MpvSubtitleTrackMapping.secondarySourceIndexForTrack(
-                                track.toRef(),
-                                state.sources,
-                            )
-                        }
-                    val isPrimary = currentSid != null && track.id == currentSid
-                    val isSecondary =
-                        !isPrimary &&
-                            mappedSourceIndex != null &&
-                            mappedSourceIndex == state.secondaryIndex
-                    SubtitleOption(
-                        id = track.id,
-                        label = track.label,
-                        language = source?.language?.takeIf { it.isNotBlank() } ?: track.language,
-                        format = source?.formatLabel.orEmpty(),
-                        origin =
-                            when {
-                                track.sideloaded -> SubtitleOrigin.Sideloaded
-                                source?.isExternal == true -> SubtitleOrigin.External
-                                else -> SubtitleOrigin.Embedded
-                            },
-                        textAssignable = textAssignable,
-                        graphic = source?.isGraphic == true,
-                        sideloaded = track.sideloaded,
-                        primaryActionId = track.id,
-                        secondaryActionId = secondarySourceIndex.takeIf { secondarySelectable },
-                        assignment =
-                            when {
-                                isPrimary && textAssignable -> SubtitleAssignment.Primary
-                                isPrimary -> SubtitleAssignment.Native
-                                isSecondary -> SubtitleAssignment.Secondary
-                                else -> null
-                            },
-                    )
-                } +
-                    MpvSubtitleTrackMapping.unmappedTextSources(
-                            representedSourceIndices,
-                            state.sources,
-                        )
-                        .map { source ->
-                            SubtitleOption(
-                                id = source.index,
-                                label = source.title,
-                                language = source.language,
-                                format = source.formatLabel,
-                                origin = subtitleOriginOf(source),
-                                textAssignable = true,
-                                graphic = false,
-                                sideloaded = source.index >= SideloadedSubtitleStore.INDEX_BASE,
-                                // 未注入 mpv 的纯源没有可写的 sid：只允许放次路。
-                                primaryActionId = null,
-                                secondaryActionId = source.index.takeIf { secondarySelectable },
-                                assignment =
-                                    SubtitleAssignment.Secondary.takeIf {
-                                        source.index == state.secondaryIndex
-                                    },
-                            )
-                        }
+                buildMpvSubtitleOptions(
+                    nativeTracks = nativeTracks,
+                    sources = state.sources,
+                    currentSid = currentSid,
+                    secondaryIndex = state.secondaryIndex,
+                    secondarySelectable = secondarySelectable,
+                    pendingSourceIndices = pendingSourceIndices,
+                    failedSourceIndices = mpv?.failedSubtitleSourceIndices().orEmpty(),
+                )
             val primarySource = subtitleSource(primarySourceIndex, state.sources)
             val secondarySource = subtitleSource(state.secondaryIndex, state.sources)
             val swapBlockedReason =
@@ -3024,6 +2991,7 @@ constructor(
                     loading = state.loading,
                     secondaryAssignmentBlocked = !secondarySelectable,
                     secondaryUnavailableReason = state.secondaryUnavailableReason,
+                    primarySwitchFailure = state.primarySwitchFailure,
                     swapBlockedReason = swapBlockedReason,
                     assSecondaryHint = secondarySource.isAssSecondary(),
                 )
@@ -3043,30 +3011,7 @@ constructor(
             }
         _subtitlePanelState.value =
             SubtitlePanelState(
-                tracks =
-                    state.sources.map { source ->
-                        val primary = source.index == state.primaryIndex
-                        SubtitleOption(
-                            id = source.index,
-                            label = source.title,
-                            language = source.language,
-                            format = source.formatLabel,
-                            origin = subtitleOriginOf(source),
-                            textAssignable = source.isTextBased,
-                            graphic = source.isGraphic,
-                            sideloaded = source.index >= SideloadedSubtitleStore.INDEX_BASE,
-                            primaryActionId = source.index,
-                            secondaryActionId = source.index.takeIf { source.isTextBased },
-                            assignment =
-                                when {
-                                    primary && source.isTextBased -> SubtitleAssignment.Primary
-                                    primary -> SubtitleAssignment.Native
-                                    source.index == state.secondaryIndex && source.isTextBased ->
-                                        SubtitleAssignment.Secondary
-                                    else -> null
-                                },
-                        )
-                    },
+                tracks = buildExoSubtitleOptions(state),
                 delayMs = delayMs,
                 appearance = appearance,
                 managed = state.primaryManaged,
@@ -3074,6 +3019,7 @@ constructor(
                 loading = state.loading,
                 primaryUnavailableReason = nativeSubtitleUnavailableReason,
                 secondaryUnavailableReason = state.secondaryUnavailableReason,
+                primarySwitchFailure = state.primarySwitchFailure,
                 swapBlockedReason = swapBlockedReason,
                 assSecondaryHint = secondarySource.isAssSecondary(),
                 // VIDEO-11：ASS/SSA 与图形字幕在 Exo 路径能力有限，面板顶部给可切换 mpv 的非阻断提示。
@@ -3087,84 +3033,81 @@ constructor(
         sources: List<PlayerSubtitleSource> = subtitleController.overlayState.value.sources,
     ): PlayerSubtitleSource? = index?.let { value -> sources.firstOrNull { it.index == value } }
 
-    private fun subtitleOriginOf(source: PlayerSubtitleSource): SubtitleOrigin =
-        when {
-            source.index >= SideloadedSubtitleStore.INDEX_BASE -> SubtitleOrigin.Sideloaded
-            source.isExternal -> SubtitleOrigin.External
-            else -> SubtitleOrigin.Embedded
-        }
-
     private fun PlayerSubtitleSource?.isAssSecondary(): Boolean {
         if (this?.isTextBased != true) return false
         return codec.lowercase() in setOf("ass", "ssa")
     }
 
-    /** mpv 字幕轨列表：Format.id 就是 mpv 的 sid */
-    private fun nativeSubtitleTracks(
-        sideloadTrackIds: Set<Int> = mpvSideloadTrackIds()
-    ): List<MpvNativeSubtitleTrack> =
+    /** mpv 字幕轨列表：sid 只负责动作，源身份来自 external-filename / ff-index。 */
+    private fun nativeSubtitleTracks(): List<NativeSubtitleTrackUi> {
+        val mpv = player as? MPVPlayer ?: return fallbackNativeSubtitleTracks()
+        val groupsBySid =
+            player.currentTracks.groups
+                .filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+                .mapNotNull { group ->
+                    val format = group.mediaTrackGroup.getFormat(0)
+                    format.id?.toIntOrNull()?.let { it to (group to format) }
+                }
+                .toMap()
+        val entries = mpv.subtitleTrackEntries()
+        if (entries.isEmpty()) return fallbackNativeSubtitleTracks()
+        return entries.mapNotNull { entry ->
+            val (group, format) = groupsBySid[entry.id] ?: return@mapNotNull null
+            val sourceIndex = mpv.subtitleSourceIndexForTrack(entry.id)
+            NativeSubtitleTrackUi(
+                id = entry.id,
+                sourceIndex = sourceIndex,
+                label =
+                    entry.title?.takeIf { it.isNotBlank() }
+                        ?: format.label?.takeIf { it.isNotBlank() }
+                        ?: format.language?.takeIf { it.isNotBlank() }
+                        ?: application.getString(R.string.player_subtitle_track_fallback, entry.id),
+                language = entry.language ?: format.language.orEmpty(),
+                codec =
+                    entry.codec?.takeIf { it.isNotBlank() }
+                        ?: format.codecs?.takeIf { it.isNotBlank() }
+                        ?: format.sampleMimeType?.takeIf {
+                            it.isNotBlank() && !it.endsWith("/null")
+                        }
+                        ?: "",
+                selected = group.isSelected,
+                sideloaded = sourceIndex?.let { it >= SideloadedSubtitleStore.INDEX_BASE } == true,
+            )
+        }
+    }
+
+    private fun fallbackNativeSubtitleTracks(): List<NativeSubtitleTrackUi> =
         player.currentTracks.groups
             .filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
             .mapNotNull { group ->
                 val format = group.mediaTrackGroup.getFormat(0)
                 val id = format.id?.toIntOrNull() ?: return@mapNotNull null
-                MpvNativeSubtitleTrack(
+                NativeSubtitleTrackUi(
                     id = id,
+                    sourceIndex = null,
                     label =
                         format.label?.takeIf { it.isNotBlank() }
                             ?: format.language?.takeIf { it.isNotBlank() }
                             ?: application.getString(R.string.player_subtitle_track_fallback, id),
                     language = format.language.orEmpty(),
-                    codec =
-                        format.codecs?.takeIf { it.isNotBlank() }
-                            ?: format.sampleMimeType?.takeIf {
-                                it.isNotBlank() && !it.endsWith("/null")
-                            }
-                            ?: "",
+                    codec = format.codecs.orEmpty(),
                     selected = group.isSelected,
-                    sideloaded = id in sideloadTrackIds,
+                    sideloaded = false,
                 )
             }
 
-    private fun mpvSideloadTrackIds(): Set<Int> {
-        val mpv = player as? MPVPlayer ?: return emptySet()
-        return sideloads.mapNotNull { record -> mpv.subtitleTrackIdForPath(record.path) }.toSet()
-    }
-
-    /**
-     * mpv 原生 track id → Jellyfin 字幕源序号。
-     *
-     * 面板主字幕仍使用 mpv 的 sid；次字幕改由 Compose 加载文件，需要把 sid 映射回 [PlayerSubtitleSource]。 顺序为类型约束下“标题 + 语言 →
-     * 唯一标题 → 唯一语言 → 同序号兜底”；侧载先按文件路径精确反查。
-     */
+    /** mpv 原生 track id → Jellyfin 字幕源序号；只接受 external-filename / ff-index 的稳定映射。 */
     private fun sourceIndexForMpvSubtitleId(id: Int?): Int? {
         if (id == null) return null
-        val track = nativeSubtitleTracks().firstOrNull { it.id == id } ?: return null
-        val sideloadPath = (player as? MPVPlayer)?.subtitleTrackPath(id)
-        if (sideloadPath != null) {
-            val position = sideloads.indexOfFirst { it.path == sideloadPath }
-            if (position >= 0) return SideloadedSubtitleStore.INDEX_BASE + position
-        }
-        val sources = subtitleController.overlayState.value.sources
-        return MpvSubtitleTrackMapping.sourceIndexForTrack(
-            track.toRef(),
-            sources,
-        )
+        return stableMpvSubtitleSourceIndexes(nativeSubtitleTracks())[id]
     }
 
-    /** 次字幕源序号 → mpv 原生 sid（侧载按文件路径精确反查）。 */
+    /** 次字幕源序号 → mpv 原生 sid。 */
     private fun mpvTrackIdForSourceIndex(sourceIndex: Int): Int? {
-        val mpv = player as? MPVPlayer ?: return null
-        if (sourceIndex >= SideloadedSubtitleStore.INDEX_BASE) {
-            val record = sideloads.getOrNull(sourceIndex - SideloadedSubtitleStore.INDEX_BASE)
-            return record?.let { mpv.subtitleTrackIdForPath(it.path) }
-        }
-        return MpvSubtitleTrackMapping.trackForSource(
-                sourceIndex = sourceIndex,
-                tracks = nativeSubtitleTracks().map { it.toRef() },
-                sources = subtitleController.overlayState.value.sources,
-            )
-            ?.id
+        return stableMpvSubtitleSourceIndexes(nativeSubtitleTracks())
+            .entries
+            .singleOrNull { it.value == sourceIndex }
+            ?.key
     }
 
     // Prefer the synchronous mpv sid; fall back to the selected native track snapshot.

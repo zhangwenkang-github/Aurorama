@@ -15,25 +15,12 @@ data class SideloadedSubtitle(
     /** 从文件名推断出的语言标签（识别不出来时为空串） */
     val language: String,
     val path: String,
+    /** 导入时按真实字幕内容识别出的编码，不从扩展名推断。 */
+    val codec: String,
 ) {
     /** 文件扩展名（小写，不含点） */
     val extension: String
         get() = fileName.substringAfterLast('.', "").lowercase()
-
-    /** 交给 `PlayerSubtitleSource.codec` 的编码名（与 Jellyfin 的字幕编码命名对齐） */
-    val codec: String
-        get() = codecOf(extension)
-
-    companion object {
-        fun codecOf(extension: String): String =
-            when (extension.lowercase()) {
-                "ass" -> "ass"
-                "ssa" -> "ssa"
-                "vtt",
-                "webvtt" -> "webvtt"
-                else -> "subrip"
-            }
-    }
 }
 
 /**
@@ -46,9 +33,6 @@ data class SideloadedSubtitle(
 class SideloadedSubtitleStore(private val rootDir: File) {
 
     companion object {
-        /** 需求支持 .srt / .ass / .vtt；ssa 与 ass 同族顺手支持 */
-        val SUPPORTED_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt")
-
         /**
          * 侧载字幕在 `PlayerSubtitleSource.index` 上的起始值。
          *
@@ -63,16 +47,16 @@ class SideloadedSubtitleStore(private val rootDir: File) {
             .orEmpty()
             .filter { it.isFile && it.length() > 0L }
             .sortedBy { it.name.lowercase() }
-            .map { file -> toRecord(mediaId, file) }
+            .mapNotNull { file -> runCatching { toRecord(mediaId, file) }.getOrNull() }
     }
         .getOrDefault(emptyList())
 
-    /** 导入一份字幕；扩展名不支持或内容为空时返回 null（调用方据此提示用户） */
+    /** 导入一份字幕；无法按真实内容识别为 SRT / ASS / VTT 时返回 null。 */
     fun import(mediaId: String, displayName: String, bytes: ByteArray): SideloadedSubtitle? {
         if (bytes.isEmpty()) return null
-        val safeName = sanitize(displayName)
-        val extension = safeName.substringAfterLast('.', "").lowercase()
-        if (extension !in SUPPORTED_EXTENSIONS) return null
+        val content = bytes.toString(Charsets.UTF_8)
+        val codec = SubtitleParser.detectCodec(content) ?: return null
+        val safeName = canonicalFileName(sanitize(displayName), codec)
         val dir = directory(mediaId)
         if (!dir.exists() && !dir.mkdirs()) return null
         var target = File(dir, safeName)
@@ -94,14 +78,28 @@ class SideloadedSubtitleStore(private val rootDir: File) {
 
     private fun directory(mediaId: String): File = File(rootDir, sanitizeSegment(mediaId))
 
-    private fun toRecord(mediaId: String, file: File) =
-        SideloadedSubtitle(
+    private fun toRecord(mediaId: String, file: File): SideloadedSubtitle {
+        val codec = SubtitleParser.detectCodec(file.readText()) ?: error("无法识别字幕内容")
+        return SideloadedSubtitle(
             mediaId = mediaId,
             fileName = file.name,
             displayName = file.name,
             language = LanguageMatcher.fromFileName(file.name).orEmpty(),
             path = file.absolutePath,
+            codec = codec,
         )
+    }
+
+    private fun canonicalFileName(name: String, codec: String): String {
+        val extension =
+            when (codec) {
+                "ass",
+                "ssa" -> "ass"
+                "webvtt" -> "vtt"
+                else -> "srt"
+            }
+        return "${name.substringBeforeLast('.', name)}.$extension"
+    }
 
     private fun sanitize(name: String): String {
         val trimmed = name.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")

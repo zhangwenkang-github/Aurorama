@@ -785,7 +785,6 @@ internal constructor(
             )
             return
         }
-        val wasPlaying = player.playWhenReady
         transcodeRestartLease = lease
         transcodeRestartJob = scope.launch {
             try {
@@ -823,12 +822,15 @@ internal constructor(
                     )
                     return@launch
                 }
+                // The rebuild suspends; use the transport intent that is current at the mutation
+                // point instead of replaying the value captured before the network wait.
+                val playWhenReady = livePlayer.playWhenReady
                 publish()
                 bridge.onSessionReplaced(replacement)
                 livePlayer.replaceMediaItem(index, replacement.mediaItem)
                 livePlayer.seekTo(index, targetMs)
                 livePlayer.prepare()
-                if (wasPlaying) livePlayer.play() else livePlayer.pause()
+                if (playWhenReady) livePlayer.play() else livePlayer.pause()
                 activeTarget =
                     activeTarget
                         ?.takeIf { it.requestGeneration == lease.requestGeneration }

@@ -2,6 +2,7 @@ package com.zhangwenkang.cinefin.player.local.mpv
 
 import com.zhangwenkang.cinefin.player.core.playback.EngineTrack
 import com.zhangwenkang.cinefin.player.core.playback.EngineTrackType
+import java.io.File
 import org.json.JSONArray
 
 /**
@@ -19,6 +20,10 @@ internal data class MpvTrackEntry(
     val isExternal: Boolean,
     val isDefault: Boolean,
     val isForced: Boolean,
+    /** `track-list/N/external-filename`：外部轨的真实文件或 URL 身份。 */
+    val externalFilename: String? = null,
+    /** `track-list/N/ff-index`：容器内嵌轨的 demux 流序号。 */
+    val ffIndex: Int? = null,
 )
 
 /** mpv 轨道类型 → 引擎轨道类型（不做默认兜底：解析阶段已按 type 字段过滤）。 */
@@ -74,8 +79,46 @@ internal fun parseMpvTrackList(trackListJson: String?): List<MpvTrackEntry> {
                     isExternal = track.optBoolean("external"),
                     isDefault = track.optBoolean("default"),
                     isForced = track.optBoolean("forced"),
+                    externalFilename =
+                        track.optString("external-filename").takeIf { it.isNotBlank() },
+                    ffIndex = track.optInt("ff-index", -1).takeIf { it >= 0 },
                 )
             }
         }
         .getOrDefault(emptyList())
+}
+
+internal fun registeredExternalSubtitleSourceIndex(
+    filename: String,
+    registeredSources: Map<String, Int>,
+): Int? {
+    registeredSources[filename]?.let {
+        return it
+    }
+    val identity = canonicalSubtitleFileIdentity(filename)
+    return registeredSources.entries
+        .filter { canonicalSubtitleFileIdentity(it.key) == identity }
+        .map { it.value }
+        .distinct()
+        .singleOrNull()
+}
+
+/** 外部轨文件身份的稳定比较键；HTTP 查询参数（鉴权值）不参与身份。 */
+internal fun canonicalSubtitleFileIdentity(raw: String): String {
+    val value = raw.trim()
+    if (value.startsWith("content:", ignoreCase = true)) return value
+    return runCatching {
+        val uri = java.net.URI(value)
+        if (uri.isAbsolute) {
+            buildString {
+                append(uri.scheme?.lowercase().orEmpty())
+                append("://")
+                append(uri.rawAuthority?.lowercase().orEmpty())
+                append(uri.normalize().rawPath.orEmpty())
+            }
+        } else {
+            File(value).canonicalFile.toURI().normalize().toString()
+        }
+    }
+        .getOrElse { value }
 }

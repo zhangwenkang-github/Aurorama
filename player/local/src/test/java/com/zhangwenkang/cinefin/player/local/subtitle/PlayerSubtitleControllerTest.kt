@@ -537,6 +537,73 @@ class PlayerSubtitleControllerTest {
     }
 
     @Test
+    fun `主字幕切换失败保留原主字幕与路由`() = runBlocking {
+        val brokenStarted = CompletableDeferred<Unit>()
+        val releaseBroken = CompletableDeferred<Unit>()
+        val valid =
+            """
+            1
+            00:00:01,000 --> 00:00:03,000
+            原主字幕
+            """
+                .trimIndent()
+        val broken = source(index = 8, title = "损坏", language = "en", codec = "subrip")
+        val scope = CoroutineScope(Job())
+        val controller =
+            PlayerSubtitleController(
+                scope,
+                AppPreferences(FakeSharedPreferences()),
+            ) { selected ->
+                if (selected.index == broken.index) {
+                    brokenStarted.complete(Unit)
+                    releaseBroken.await()
+                    ""
+                } else {
+                    valid
+                }
+            }
+        try {
+            controller.reset(
+                "media-primary-preserve",
+                sources + broken,
+                defaultPrimaryIndex = sources.first().index,
+                autoSecondary = false,
+            )
+            val original =
+                withTimeout(5_000) {
+                    controller.overlayState.first {
+                        it.primaryIndex == sources.first().index && it.primaryManaged
+                    }
+                }
+
+            controller.selectPrimaryPreservingCurrent(broken.index)
+            withTimeout(5_000) { brokenStarted.await() }
+            val pending =
+                withTimeout(5_000) {
+                    controller.overlayState.first {
+                        it.primarySwitchIndex == broken.index && it.primaryLoading
+                    }
+                }
+            assertEquals(original.primaryIndex, pending.primaryIndex)
+            assertEquals(original.primaryCues, pending.primaryCues)
+
+            releaseBroken.complete(Unit)
+            val failed =
+                withTimeout(5_000) {
+                    controller.overlayState.first {
+                        it.primarySwitchFailure == SubtitlePrimarySwitchFailure.InvalidContent
+                    }
+                }
+            assertEquals(original.primaryIndex, failed.primaryIndex)
+            assertEquals(original.primaryCues, failed.primaryCues)
+            assertTrue(failed.primaryManaged)
+            assertEquals(SubtitleRouting.Managed, resolveSubtitleRouting(failed))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `持久次轨不存在时保留有效主轨并给出过期原因`() {
         val preferences = AppPreferences(FakeSharedPreferences())
         val itemScope = scope()

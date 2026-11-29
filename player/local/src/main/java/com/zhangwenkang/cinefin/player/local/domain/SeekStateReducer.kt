@@ -184,10 +184,6 @@ class SeekStateReducer {
 
     fun onCompletionEvidence(evidence: SeekEngineEvidence, nowElapsedMs: Long) {
         val seeking = state as? SeekState.Seeking ?: return
-        if (nowElapsedMs >= seeking.requestedAtMs + seeking.policy.completionTimeoutMs) {
-            onTick(nowElapsedMs)
-            return
-        }
         if (
             seeking.acceptedPositionMs == null ||
                 !seeking.matches(evidence) ||
@@ -206,6 +202,9 @@ class SeekStateReducer {
             )
             return
         }
+        // A matching READY outranks wall-clock expiry when the deadline job has not retired the
+        // dispatch yet; otherwise the same callback would first complete the dispatch and then
+        // leave the request Failed with no second READY event to self-heal it.
         state =
             SeekState.Confirmed(
                 targetMs = seeking.targetMs,

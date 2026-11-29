@@ -81,4 +81,70 @@ class MpvTrackMappingTest {
         assertEquals(emptyList<MpvTrackEntry>(), parseMpvTrackList(""))
         assertEquals(emptyList<MpvTrackEntry>(), parseMpvTrackList("[]"))
     }
+
+    @Test
+    fun `真实 track-list 暴露跨层稳定身份字段`() {
+        val tracks =
+            parseMpvTrackList(
+                """
+                [
+                  {
+                    "id": 2,
+                    "type": "sub",
+                    "title": "简体中文",
+                    "lang": "zh",
+                    "codec": "ass",
+                    "external": false,
+                    "ff-index": 4
+                  },
+                  {
+                    "id": 7,
+                    "type": "sub",
+                    "title": "简日双语",
+                    "lang": "zh",
+                    "codec": "ass",
+                    "external": true,
+                    "external-filename": "https://server/Subtitles/5/Stream.ass"
+                  }
+                ]
+                """
+                    .trimIndent()
+            )
+
+        assertEquals(4, tracks[0].ffIndex)
+        assertNull(tracks[0].externalFilename)
+        assertEquals("https://server/Subtitles/5/Stream.ass", tracks[1].externalFilename)
+        assertNull(tracks[1].ffIndex)
+    }
+
+    @Test
+    fun `外部字幕路径作为播放器注册身份优先于标题`() {
+        val external =
+            MpvTrackEntry(
+                id = 7,
+                type = EngineTrackType.SUBTITLE,
+                language = "zh",
+                title = "标题可以变化",
+                codec = "ass",
+                isExternal = true,
+                isDefault = false,
+                isForced = false,
+                externalFilename = "https://server/Subtitles/5/Stream.ass",
+                ffIndex = null,
+            )
+
+        assertEquals("https://server/Subtitles/5/Stream.ass", external.externalFilename)
+    }
+
+    @Test
+    fun `外部注册路径只接受唯一规范身份并允许鉴权参数更新`() {
+        val track = "https://server/Subtitles/5/Stream.ass"
+        assertEquals(5, registeredExternalSubtitleSourceIndex(track, mapOf("$track?first" to 5)))
+        assertNull(
+            registeredExternalSubtitleSourceIndex(
+                track,
+                mapOf("$track?first" to 5, "$track?second" to 6),
+            )
+        )
+    }
 }

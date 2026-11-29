@@ -68,6 +68,48 @@ class SeekPlayerEventListenerTest {
     }
 
     @Test
+    fun `ready callback at deadline confirms before timeout retires the dispatch`() {
+        val coordinator = SeekRequestCoordinator()
+        coordinator.observeSource(identity)
+        val generation =
+            coordinator.beginRequest(
+                targetMs = 60_000L,
+                durationMs = 120_000L,
+                issuedAtMs = 1_000L,
+                policy = policy,
+            )
+        coordinator.onDispatched(
+            requestGeneration = generation,
+            engine = SeekEngine.EXOPLAYER,
+            expectedMediaIdentity = identity,
+            nowElapsedMs = 1_000L,
+        )
+        var playbackState = Player.STATE_BUFFERING
+        var positionMs = 60_000L
+        val listener =
+            SeekPlayerEventListener(
+                coordinator = coordinator,
+                engine = { SeekEngine.EXOPLAYER },
+                mediaIdentity = { identity },
+                readyPositionMs = { if (playbackState == Player.STATE_READY) positionMs else null },
+                nowElapsedMs = { 5_000L },
+            )
+
+        listener.onPositionDiscontinuity(
+            positionInfo(positionMs = 60_000L),
+            positionInfo(positionMs = 60_000L),
+            Player.DISCONTINUITY_REASON_SEEK,
+        )
+        playbackState = Player.STATE_READY
+        positionMs = 60_050L
+        listener.onPlaybackStateChanged(Player.STATE_READY)
+
+        val confirmed = coordinator.state as SeekState.Confirmed
+        assertEquals(generation, confirmed.requestGeneration)
+        assertEquals(60_050L, confirmed.positionMs)
+    }
+
+    @Test
     fun `real mpv listener uses one accepted event and position checked restart`() {
         val coordinator = SeekRequestCoordinator()
         coordinator.observeSource(identity)

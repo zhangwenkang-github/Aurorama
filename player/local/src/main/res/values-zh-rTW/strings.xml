@@ -96,7 +96,9 @@
     <string name="player_subtitle_native">原生</string>
     <string name="player_subtitle_native_only">僅原生</string>
     <string name="player_subtitle_secondary_only">僅次字幕</string>
-    <string name="player_subtitle_primary_not_injected">主字幕未注入或無法唯一對應，僅可分配為次字幕</string>
+    <string name="player_subtitle_recognizing">識別中…</string>
+    <string name="player_subtitle_secondary_only_note">未找到可綁定的核心主字幕軌；此字幕僅可用於次字幕</string>
+    <string name="player_subtitle_primary_not_injected">未找到可綁定的核心主字幕軌；此字幕僅可用於次字幕</string>
     <string name="player_subtitle_graphic_no_secondary">圖形字幕不支援次字幕</string>
     <string name="player_subtitle_ass_primary_only">ASS 特效僅主字幕保留</string>
     <string name="player_subtitle_options">字幕選項</string>
@@ -115,6 +117,8 @@
     <string name="player_subtitle_secondary_download_failed">次字幕下載失敗，未顯示；可重試、選擇其他字幕或關閉次字幕。</string>
     <string name="player_subtitle_secondary_invalid_content">次字幕內容為空或無法解析，未顯示；可重試、選擇其他字幕或關閉次字幕。</string>
     <string name="player_subtitle_primary_identity_unavailable">所選字幕無法唯一對應到一條核心字幕軌，因此未顯示；請選擇其他字幕或使用自動選擇。</string>
+    <string name="player_subtitle_primary_switch_failed">新主字幕載入失敗，已保留原字幕與播放。</string>
+    <string name="player_subtitle_primary_switch_invalid_content">新主字幕內容為空或不受支援，已保留原字幕與播放。</string>
     <string name="player_subtitle_track_fallback">字幕 %1$d</string>
     <string name="player_subtitle_origin_sideload">側載</string>
     <string name="player_subtitle_tag_embedded">內封</string>
@@ -123,6 +127,8 @@
     <string name="player_subtitle_language_unknown">未標註語言</string>
     <string name="player_subtitle_graphic_backend_hint">圖形字幕在目前核心可能無法正常顯示，建議切換到 mpv 核心</string>
     <string name="player_subtitle_graphic_backend_switch">切換核心</string>
+    <string name="player_subtitle_import_caption">依內容識別 SRT / ASS / WebVTT，只儲存在本機</string>
+    <string name="player_subtitle_sideload_unsupported">檔案內容不是受支援的 SRT / ASS / WebVTT 字幕</string>
 
     <!-- W4-T8e：SyncPlay 入口面板 / 狀態膠囊 / 異常與攔截提示（VIDEO-32 最小態） -->
     <string name="player_sync_label">同步觀看</string>

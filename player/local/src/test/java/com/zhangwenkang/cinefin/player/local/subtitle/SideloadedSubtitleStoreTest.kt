@@ -37,23 +37,50 @@ class SideloadedSubtitleStoreTest {
     }
 
     @Test
-    fun `ASS 与 VTT 的编码映射`() {
+    fun `ASS 与 VTT 的编码由真实内容识别`() {
         val store = store()
 
-        val ass = store.import("media-1", "特效.ass", srt("[Script Info]\n"))
+        val ass =
+            store.import(
+                "media-1",
+                "特效.txt",
+                srt(
+                    """
+                    [Script Info]
+                    ScriptType: v4.00+
+
+                    [Events]
+                    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+                    Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,你好
+                    """
+                        .trimIndent()
+                ),
+            )
         val vtt = store.import("media-1", "WebVTT.vtt", srt("WEBVTT\n"))
 
         assertEquals("ass", ass?.codec)
+        assertTrue(ass?.path?.endsWith(".ass") == true)
         assertEquals("webvtt", vtt?.codec)
     }
 
     @Test
-    fun `不支持的扩展名与空内容被拒绝`() {
+    fun `扩展名不能证明支持且错误内容被拒绝`() {
         val store = store()
 
-        assertNull(store.import("media-1", "字幕.txt", srt()))
+        assertNull(store.import("media-1", "伪装.srt", srt("这不是字幕")))
         assertNull(store.import("media-1", "字幕.srt", ByteArray(0)))
         assertEquals(0, store.list("media-1").size)
+    }
+
+    @Test
+    fun `有效内容不因扩展名未知被拒绝`() {
+        val store = store()
+
+        val record = store.import("media-1", "字幕.txt", srt())
+
+        assertNotNull(record)
+        assertEquals("subrip", record!!.codec)
+        assertTrue(record.path.endsWith(".srt"))
     }
 
     @Test
@@ -67,8 +94,8 @@ class SideloadedSubtitleStoreTest {
         assertNotNull(second)
         assertFalse(first!!.path == second!!.path)
         assertEquals(2, store.list("media-1").size)
-        assertEquals("first", File(first.path).readText().trim())
-        assertEquals("second", File(second.path).readText().trim())
+        assertTrue(srt("first").contentEquals(File(first.path).readBytes()))
+        assertTrue(srt("second").contentEquals(File(second.path).readBytes()))
     }
 
     @Test

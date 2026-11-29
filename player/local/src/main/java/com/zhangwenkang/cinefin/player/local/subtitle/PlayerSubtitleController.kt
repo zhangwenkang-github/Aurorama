@@ -30,6 +30,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
+enum class SubtitlePrimarySwitchFailure {
+    DownloadFailed,
+    InvalidContent,
+}
+
 /** 字幕面板与自研渲染层共用的状态 */
 data class SubtitleOverlayState(
     /** 当前媒体的全部字幕源（面板的轨道列表） */
@@ -78,6 +83,10 @@ data class SubtitleOverlayState(
     val secondaryManaged: Boolean = false,
     /** 最近一次选择 / 恢复不能落到次字幕的明确原因 */
     val secondaryUnavailableReason: SubtitleSecondaryUnavailableReason? = null,
+    /** 用户切主字幕失败；失败时 [primaryIndex] 与内容仍是切换前的有效轨。 */
+    val primarySwitchFailure: SubtitlePrimarySwitchFailure? = null,
+    /** 正在识别的新主字幕源；当前主字幕在成功前保持不变。 */
+    val primarySwitchIndex: Int? = null,
     /** 正在下载 / 解析字幕 */
     val loading: Boolean = false,
     /** 主字幕正在加载：路由层据此在「加载中」就禁用内核文字轨，避免闪一下原生字幕 */
@@ -143,6 +152,8 @@ class PlayerSubtitleController(
     private var primaryLoadStartedForIndex: Int? = null
     private var secondaryManaged = false
     private var secondaryUnavailableReason: SubtitleSecondaryUnavailableReason? = null
+    private var primarySwitchFailure: SubtitlePrimarySwitchFailure? = null
+    private var pendingPrimarySwitchIndex: Int? = null
     private var primaryLoading = false
     private var secondaryLoading = false
     private val loading: Boolean
@@ -214,6 +225,8 @@ class PlayerSubtitleController(
         primaryLoadStartedForIndex = null
         secondaryManaged = false
         secondaryUnavailableReason = null
+        primarySwitchFailure = null
+        pendingPrimarySwitchIndex = null
         primaryLoading = false
         secondaryLoading = false
         disabledByUser = false
@@ -243,6 +256,8 @@ class PlayerSubtitleController(
 
     /** 手动选主字幕；null = 关闭 */
     fun selectPrimary(index: Int?) {
+        primarySwitchFailure = null
+        pendingPrimarySwitchIndex = null
         if (index != null) {
             val source = sources.firstOrNull { it.index == index } ?: return
             if (source.isTextBased) {
@@ -264,6 +279,72 @@ class PlayerSubtitleController(
         applySecondary(null, persist = false)
         rememberManualSelection()
         publish()
+    }
+
+    /**
+     * 用户切主字幕的事务式入口：新源下载并解析成功后才替换当前主字幕。
+     *
+     * 失败只发布 [SubtitleOverlayState.primarySwitchFailure]，保留原主字幕内容和播放路由。
+     */
+    fun selectPrimaryPreservingCurrent(index: Int?) {
+        if (index == null) {
+            selectPrimary(null)
+            return
+        }
+        val source = sources.firstOrNull { it.index == index } ?: return
+        if (primaryIndex == index) {
+            primaryLoadJob?.cancel()
+            primaryLoadJob = null
+            primaryLoadStartedForIndex = null
+            pendingPrimarySwitchIndex = null
+            primaryLoading = false
+            primarySwitchFailure = null
+            publish()
+            return
+        }
+        if (!source.isTextBased) {
+            selectPrimary(index)
+            return
+        }
+
+        primaryLoadJob?.cancel()
+        primaryLoadStartedForIndex = null
+        pendingPrimarySwitchIndex = index
+        primarySwitchFailure = null
+        primaryLoading = true
+        publish()
+        primaryLoadJob =
+            loadSubtitle(source, isPrimary = true) { loaded ->
+                primaryLoading = false
+                if (pendingPrimarySwitchIndex != source.index) return@loadSubtitle
+                pendingPrimarySwitchIndex = null
+                val failure =
+                    when {
+                        loaded.failure == SubtitleSecondaryUnavailableReason.DownloadFailed ->
+                            SubtitlePrimarySwitchFailure.DownloadFailed
+                        loaded.failure != null ||
+                            (loaded.cues.isEmpty() && loaded.assScript == null) ->
+                            SubtitlePrimarySwitchFailure.InvalidContent
+                        else -> null
+                    }
+                if (failure != null) {
+                    primarySwitchFailure = failure
+                    publish()
+                    return@loadSubtitle
+                }
+                if (secondaryIndex == source.index) {
+                    applySecondary(null, persist = false)
+                }
+                disabledByUser = false
+                primaryIndex = source.index
+                primaryCues = loaded.cues
+                primaryAssScript = loaded.assScript
+                primaryManaged = true
+                primaryRenderFailed = false
+                rememberLanguage(appPreferences.preferredSubtitleLanguages, source, false)
+                rememberManualSelection()
+                publish()
+            }
     }
 
     /** 手动选次字幕；null = 关闭 */
@@ -425,6 +506,8 @@ class PlayerSubtitleController(
         index: Int?,
         rememberManual: Boolean = false,
     ) {
+        pendingPrimarySwitchIndex = null
+        primarySwitchFailure = null
         if (primaryIndex == index) {
             if (rememberManual) rememberManualSelection()
             return
@@ -643,6 +726,8 @@ class PlayerSubtitleController(
         index: Int?,
         persist: Boolean,
     ) {
+        pendingPrimarySwitchIndex = null
+        primarySwitchFailure = null
         primaryIndex = index
         primaryLoadJob?.cancel()
         primaryLoadJob = null
@@ -830,7 +915,7 @@ class PlayerSubtitleController(
         content: String,
         codec: String,
     ): String? =
-        when (codec.lowercase()) {
+        when (SubtitleParser.detectCodec(content) ?: codec.lowercase()) {
             "ass",
             "ssa" -> AssSubtitleScript.normalize(content)
             else -> null
@@ -856,6 +941,8 @@ class PlayerSubtitleController(
                 nativePrimaryActive = nativePrimaryActive,
                 secondaryManaged = secondaryManaged,
                 secondaryUnavailableReason = secondaryUnavailableReason,
+                primarySwitchFailure = primarySwitchFailure,
+                primarySwitchIndex = pendingPrimarySwitchIndex,
                 loading = loading,
                 primaryLoading = primaryLoading,
                 disabledByUser = disabledByUser,

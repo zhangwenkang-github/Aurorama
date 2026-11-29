@@ -44,6 +44,7 @@ import com.zhangwenkang.cinefin.player.core.domain.models.PlayerMediaInfo
 import com.zhangwenkang.cinefin.player.core.domain.models.PlayerSubtitleSource
 import com.zhangwenkang.cinefin.player.core.domain.models.SubtitleLayout
 import com.zhangwenkang.cinefin.player.core.domain.models.SubtitleStyle
+import com.zhangwenkang.cinefin.player.core.playback.EngineTrackType
 import com.zhangwenkang.cinefin.player.local.domain.PlayerToneMapping
 import com.zhangwenkang.cinefin.player.local.domain.VideoMirrorMode
 import com.zhangwenkang.cinefin.player.local.domain.cropScale
@@ -518,11 +519,17 @@ class MPVPlayer(
     private var initialSeekTo: Long = 0L
     private var oldMediaItem: MediaItem? = null
     private var pendingServerSubtitles: List<PlayerSubtitleSource>? = null
+    private val queuedServerSubtitleIndices = CopyOnWriteArraySet<Int>()
+    private val pendingServerSubtitleIndices = CopyOnWriteArraySet<Int>()
+    private val failedSubtitleSources = CopyOnWriteArraySet<Int>()
     private val appContext: Context = context.applicationContext
     /** W5-T10 L7：`content://` 外挂字幕在 sub-add 前落临时副本（libmpv 打不开内容 URI）。 */
     private var contentSubtitleResolver: MpvContentSubtitleResolver? = null
     private val externalSubtitleTrackIds = ConcurrentHashMap<String, Int>()
+    private val externalSubtitleSourceIndices = ConcurrentHashMap<String, Int>()
     private val pendingSideloadedSubtitleAdds = CopyOnWriteArraySet<String>()
+    private var latestSubtitleTrackEntries: List<MpvTrackEntry> = emptyList()
+    private var observedTrackList = false
     private var subtitleAutoSelect: Boolean = true
     private var appliedSubtitleStyle: SubtitleStyle = SubtitleStyle()
     private var appliedSubtitleLayout: SubtitleLayout = SubtitleLayout()
@@ -547,12 +554,16 @@ class MPVPlayer(
             if (epoch != sourceEpoch.get()) return@post
             when (property) {
                 "track-list" -> {
+                    val entries = parseMpvTrackList(value)
+                    observedTrackList = true
+                    latestSubtitleTrackEntries = entries.filter {
+                        it.type == EngineTrackType.SUBTITLE
+                    }
                     val newTracks = getTracks(value)
                     currentTracks = newTracks
                     updateExternalSubtitleTracks(value)
-                    listeners.sendEvent(EVENT_TRACKS_CHANGED) { listener ->
-                        listener.onTracksChanged(currentTracks)
-                    }
+                    reconcilePendingServerSubtitleDiscoveries()
+                    notifyTracksChanged()
                 }
             }
         }
@@ -1369,6 +1380,29 @@ class MPVPlayer(
     }
         .getOrNull()
 
+    internal fun subtitleTrackEntries(): List<MpvTrackEntry> = latestSubtitleTrackEntries
+
+    internal fun hasObservedTrackList(): Boolean = observedTrackList
+
+    internal fun pendingSubtitleSourceIndices(): Set<Int> =
+        queuedServerSubtitleIndices + pendingServerSubtitleIndices
+
+    internal fun failedSubtitleSourceIndices(): Set<Int> = failedSubtitleSources
+
+    internal fun subtitleSourceIndexForTrack(trackId: Int): Int? {
+        val externalPath = externalSubtitleTrackIds.entries.firstOrNull { it.value == trackId }?.key
+        if (externalPath != null) {
+            registeredExternalSubtitleSourceIndex(externalPath, externalSubtitleSourceIndices)
+                ?.let {
+                    return it
+                }
+        }
+        return latestSubtitleTrackEntries
+            .firstOrNull { it.id == trackId }
+            ?.takeUnless { it.isExternal }
+            ?.ffIndex
+    }
+
     private fun trackPropertyOf(trackType: MPVTrackType): String =
         when (trackType) {
             MPVTrackType.VIDEO -> "vid"
@@ -1476,6 +1510,7 @@ class MPVPlayer(
     fun addSubtitleFile(
         path: String,
         select: Boolean,
+        sourceIndex: Int? = null,
     ) {
         if (released) return
         if (
@@ -1483,7 +1518,18 @@ class MPVPlayer(
         ) {
             return
         }
-        postCommand(arrayOf("sub-add", path, if (select) "select" else "auto"))
+        val epoch = sourceEpoch.get()
+        sourceIndex?.let { externalSubtitleSourceIndices[path] = it }
+        postCommand(arrayOf("sub-add", path, if (select) "select" else "auto")) { success ->
+            if (!success) {
+                handler.post {
+                    if (epoch != sourceEpoch.get()) return@post
+                    pendingSideloadedSubtitleAdds -= path
+                    sourceIndex?.let { failedSubtitleSources += it }
+                    notifyTracksChanged()
+                }
+            }
+        }
     }
 
     fun isSubtitleFileAttached(path: String): Boolean =
@@ -1526,20 +1572,79 @@ class MPVPlayer(
 
     private fun maybeAddServerSubtitles() {
         val pending = pendingServerSubtitles ?: return
+        val epoch = sourceEpoch.get()
         pendingServerSubtitles = null
-        val injectable = selectServerSubtitlesToInject(pending)
+        queuedServerSubtitleIndices.clear()
+        failedSubtitleSources.clear()
+        val discoveredTracks = runCatching {
+            val raw = mpvLib.getPropertyString("track-list")
+            if (raw.isNullOrBlank()) {
+                latestSubtitleTrackEntries
+            } else {
+                parseMpvTrackList(raw).filter { it.type == EngineTrackType.SUBTITLE }
+            }
+        }
+            .getOrDefault(latestSubtitleTrackEntries)
+        latestSubtitleTrackEntries = discoveredTracks
+        observedTrackList = true
+        val injectable =
+            selectServerSubtitlesToInject(
+                sources = pending,
+                tracks = discoveredTracks,
+                sourceIndexByExternalFilename = externalSubtitleSourceIndices,
+            )
         if (injectable.isEmpty()) return
-        val hasInternal = runCatching {
-            hasInternalSubtitleTrack(parseMpvSubtitleTracks(mpvLib.getPropertyString("track-list")))
-        }
-            .getOrDefault(false)
-        if (hasInternal) {
-            return
-        }
         injectable.forEach { source ->
-            postCommand(arrayOf("sub-add", source.uri, "auto", source.title, source.language))
+            val path = resolveSubtitlePath(source.uri)
+            if (path == null) {
+                failedSubtitleSources += source.index
+                return@forEach
+            }
+            externalSubtitleSourceIndices[path] = source.index
+            pendingServerSubtitleIndices += source.index
+            val accepted =
+                postCommand(arrayOf("sub-add", path, "auto", source.title, source.language)) {
+                    success ->
+                    if (!success) {
+                        handler.post {
+                            if (epoch != sourceEpoch.get()) return@post
+                            pendingServerSubtitleIndices -= source.index
+                            failedSubtitleSources += source.index
+                            notifyTracksChanged()
+                        }
+                    }
+                }
+            if (!accepted) {
+                pendingServerSubtitleIndices -= source.index
+                failedSubtitleSources += source.index
+            }
         }
         postCommand(arrayOf("set", "sid", if (subtitleAutoSelect) "auto" else "no"))
+    }
+
+    private fun reconcilePendingServerSubtitleDiscoveries() {
+        latestSubtitleTrackEntries.forEach { track ->
+            if (track.isExternal) {
+                val path = track.externalFilename ?: return@forEach
+                registeredExternalSubtitleSourceIndex(path, externalSubtitleSourceIndices)?.let {
+                    pendingServerSubtitleIndices -= it
+                    queuedServerSubtitleIndices -= it
+                    failedSubtitleSources -= it
+                }
+            } else {
+                track.ffIndex?.let {
+                    pendingServerSubtitleIndices -= it
+                    queuedServerSubtitleIndices -= it
+                    failedSubtitleSources -= it
+                }
+            }
+        }
+    }
+
+    private fun notifyTracksChanged() {
+        listeners.sendEvent(EVENT_TRACKS_CHANGED) { listener ->
+            listener.onTracksChanged(currentTracks)
+        }
     }
 
     private fun MediaItem.serverSubtitleSources(): List<PlayerSubtitleSource> {
@@ -1993,7 +2098,14 @@ class MPVPlayer(
         currentDurationMs = null
         currentTracks = Tracks.EMPTY
         externalSubtitleTrackIds.clear()
+        externalSubtitleSourceIndices.clear()
         pendingSideloadedSubtitleAdds.clear()
+        queuedServerSubtitleIndices.clear()
+        pendingServerSubtitleIndices.clear()
+        failedSubtitleSources.clear()
+        pendingServerSubtitles = null
+        latestSubtitleTrackEntries = emptyList()
+        observedTrackList = false
         playbackParameters = PlaybackParameters.DEFAULT
     }
 
@@ -2140,21 +2252,10 @@ class MPVPlayer(
             markIntentionalEndFile()
             resetInternalState()
             pendingServerSubtitles = mediaItem.serverSubtitleSources()
-            val subtitleCommands =
-                mediaItem.localConfiguration?.subtitleConfigurations.orEmpty().mapNotNull { subtitle
-                    ->
-                    // W5-T10 L7：SAF content:// 字幕先落带扩展名的临时副本，mpv 只认真实文件路径
-                    val path =
-                        resolveSubtitlePath(subtitle.uri.toString()) ?: return@mapNotNull null
-                    arrayOf(
-                        "sub-add",
-                        path,
-                        "auto",
-                        subtitle.label.orEmpty(),
-                        subtitle.language.orEmpty(),
-                    )
-                }
-            replaceInitialCommands(subtitleCommands, mediaUri(mediaItem).toString(), index)
+            queuedServerSubtitleIndices +=
+                pendingServerSubtitles.orEmpty().filter { it.isTextBased }.map { it.index }
+            // 字幕统一在 FILE_LOADED 看到真实 track-list 后再注入，避免容器内嵌轨与 sub-add 重复。
+            replaceInitialCommands(emptyList(), mediaUri(mediaItem).toString(), index)
             if (postSelection && currentMediaItemIndex != index) {
                 postSourceStartCommand(
                     arrayOf("playlist-play-index", "$index"),
@@ -2560,8 +2661,29 @@ class MPVPlayer(
 }
 
 internal fun selectServerSubtitlesToInject(
-    sources: List<PlayerSubtitleSource>
-): List<PlayerSubtitleSource> = sources.filter { it.isTextBased && !it.isExternal }
+    sources: List<PlayerSubtitleSource>,
+    tracks: List<MpvTrackEntry> = emptyList(),
+    sourceIndexByExternalFilename: Map<String, Int> = emptyMap(),
+): List<PlayerSubtitleSource> =
+    sources
+        .filter { it.isTextBased }
+        .distinctBy { it.index }
+        .filterNot { source ->
+            tracks.any { track ->
+                when {
+                    !track.isExternal -> track.ffIndex == source.index
+                    else ->
+                        track.externalFilename?.let { filename ->
+                            registeredExternalSubtitleSourceIndex(
+                                filename,
+                                sourceIndexByExternalFilename,
+                            ) == source.index ||
+                                canonicalSubtitleFileIdentity(filename) ==
+                                    canonicalSubtitleFileIdentity(source.uri)
+                        } == true
+                }
+            }
+        }
 
 internal data class MpvSubtitleTrackInfo(
     val external: Boolean,

@@ -206,7 +206,9 @@
     <string name="player_subtitle_native">Native</string>
     <string name="player_subtitle_native_only">Native only</string>
     <string name="player_subtitle_secondary_only">Secondary only</string>
-    <string name="player_subtitle_primary_not_injected">Primary track is unavailable or ambiguous; secondary only</string>
+    <string name="player_subtitle_recognizing">Recognizing…</string>
+    <string name="player_subtitle_secondary_only_note">No bindable native primary track was found; this subtitle can be used only as the secondary track</string>
+    <string name="player_subtitle_primary_not_injected">No bindable native primary track was found; this subtitle can be used only as the secondary track</string>
     <string name="player_subtitle_graphic_no_secondary">Graphic subtitles cannot be assigned as secondary</string>
     <string name="player_subtitle_ass_primary_only">ASS effects are kept for the primary subtitle only</string>
     <string name="player_subtitle_options">Subtitle options</string>
@@ -225,6 +227,8 @@
     <string name="player_subtitle_secondary_download_failed">Secondary subtitle download failed and is not displayed. Retry, choose another track, or turn secondary subtitles off.</string>
     <string name="player_subtitle_secondary_invalid_content">Secondary subtitle content is empty or cannot be parsed and is not displayed. Retry, choose another track, or turn secondary subtitles off.</string>
     <string name="player_subtitle_primary_identity_unavailable">The selected subtitle cannot be matched to one native track, so it was not rendered. Choose another subtitle or use Auto select.</string>
+    <string name="player_subtitle_primary_switch_failed">The new primary subtitle could not be loaded. The previous subtitle and playback were kept.</string>
+    <string name="player_subtitle_primary_switch_invalid_content">The new primary subtitle is empty or unsupported. The previous subtitle and playback were kept.</string>
     <string name="player_subtitle_track_fallback">Subtitle %1$d</string>
     <string name="player_subtitle_origin_sideload">Sideloaded</string>
     <string name="player_subtitle_tag_embedded">Embedded</string>
@@ -297,10 +301,10 @@
     <string name="player_subtitle_unavailable">No adjustable subtitle found</string>
     <string name="player_subtitle_sideload">Sideloaded subtitles</string>
     <string name="player_subtitle_import">Import subtitle file…</string>
-    <string name="player_subtitle_import_caption">Supports .srt / .ass / .vtt; saved on this device only</string>
+    <string name="player_subtitle_import_caption">Recognizes SRT, ASS, or WebVTT content; saved on this device only</string>
     <string name="player_subtitle_remove_sideload">Remove sideloaded subtitle</string>
     <string name="player_subtitle_sideload_no_media">No playing item to attach the subtitle to</string>
-    <string name="player_subtitle_sideload_unsupported">Unsupported subtitle file (use .srt / .ass / .vtt)</string>
+    <string name="player_subtitle_sideload_unsupported">The file content is not a supported SRT, ASS, or WebVTT subtitle</string>
     <string name="player_subtitle_import_failed">Could not read the selected file</string>
     <string name="player_subtitle_imported">Imported: %1$s</string>
     <string name="player_debug_title">Core info</string>

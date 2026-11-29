@@ -43,6 +43,9 @@ object SubtitleParser {
      */
     private val ASS_TAG_REGEX = Regex("""[{][^}]*[}]""")
 
+    private val ASS_CONTENT_REGEX =
+        Regex("""(?im)^\s*Dialogue:\s*|^\s*\[Script Info]\s*$|^\s*\[Events]\s*$""")
+
     /** ASS 默认字段顺序（没有 Format 行时用） */
     private val ASS_DEFAULT_FIELDS =
         listOf(
@@ -66,10 +69,11 @@ object SubtitleParser {
     fun parse(
         content: String,
         codec: String = "",
-    ): List<SubtitleCue> =
-        try {
+    ): List<SubtitleCue> {
+        val effectiveCodec = detectCodec(content) ?: codec.lowercase()
+        return try {
             val cues =
-                when (codec.lowercase()) {
+                when (effectiveCodec) {
                     "ass",
                     "ssa" -> parseAss(content)
                     else -> parseTimeRanges(content)
@@ -79,6 +83,23 @@ object SubtitleParser {
             Timber.w(e, "字幕解析失败（codec=%s）", codec)
             emptyList()
         }
+    }
+
+    /**
+     * 由字幕内容判断实际格式。
+     *
+     * Jellyfin 的 codec 字段和侧载文件扩展名都可能与文件内容不一致；主次能力必须以解析器真正能读懂的内容为准。
+     */
+    fun detectCodec(content: String): String? {
+        val normalized = content.removePrefix("\uFEFF").trimStart()
+        if (normalized.isBlank()) return null
+        return when {
+            ASS_CONTENT_REGEX.containsMatchIn(normalized) -> "ass"
+            normalized.startsWith("WEBVTT", ignoreCase = true) -> "webvtt"
+            TIME_RANGE_REGEX.containsMatchIn(normalized) -> "subrip"
+            else -> null
+        }
+    }
 
     /**
      * SRT / WebVTT 通用解析：逐行找时间行，时间行之后到空行为止的内容即字幕文本。

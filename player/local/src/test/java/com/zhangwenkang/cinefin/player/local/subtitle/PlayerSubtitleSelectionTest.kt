@@ -335,39 +335,37 @@ class PlayerSubtitleSelectionTest {
     }
 
     @Test
-    fun `mpv 映射先标题语言、再唯一标题语言，最后同序号兜底`() {
+    fun `mpv 映射只接受协议稳定身份`() {
         val sources = summerGhostSources()
-        val exact =
+        val external =
             MpvSubtitleTrackRef(
                 id = 90,
-                label = "繁日雙語",
-                language = sources[2].language,
+                label = "标题故意不同",
+                language = "und",
                 codec = "ass",
+                sourceIndex = 5,
             )
-        val byTitle = MpvSubtitleTrackRef(id = 91, label = "简日双语", language = "jpn", codec = "ass")
-        val byLanguage =
+        val embedded = MpvSubtitleTrackRef(id = 91, codec = "ass", ffIndex = 3)
+        val heuristicOnly =
             MpvSubtitleTrackRef(
-                id = 92,
-                label = null,
-                language = sources[0].language,
+                id = 4,
+                label = "简日双语",
+                language = sources[1].language,
                 codec = "ass",
             )
-        val bySameIndex =
-            MpvSubtitleTrackRef(id = 4, label = "无匹配", language = "eng", codec = "ass")
 
-        assertEquals(5, MpvSubtitleTrackMapping.sourceIndexForTrack(exact, sources))
-        assertEquals(4, MpvSubtitleTrackMapping.sourceIndexForTrack(byTitle, sources))
-        assertEquals(3, MpvSubtitleTrackMapping.sourceIndexForTrack(byLanguage, sources))
-        assertEquals(4, MpvSubtitleTrackMapping.sourceIndexForTrack(bySameIndex, sources))
+        assertEquals(5, MpvSubtitleTrackMapping.sourceIndexForTrack(external, sources))
+        assertEquals(3, MpvSubtitleTrackMapping.sourceIndexForTrack(embedded, sources))
+        assertNull(MpvSubtitleTrackMapping.sourceIndexForTrack(heuristicOnly, sources))
         assertEquals(
             90,
-            MpvSubtitleTrackMapping.trackForSource(5, listOf(exact, byTitle), sources)?.id,
+            MpvSubtitleTrackMapping.trackForSource(5, listOf(external, embedded), sources)?.id,
         )
-        assertNull(MpvSubtitleTrackMapping.trackForSource(99, listOf(exact, byTitle), sources))
+        assertNull(MpvSubtitleTrackMapping.trackForSource(99, listOf(external, embedded), sources))
     }
 
     @Test
-    fun `mpv sid 与源序号碰撞时优先按标题语言区分`() {
+    fun `mpv sid 与源序号碰撞时不得按标题语言改绑`() {
         val sources =
             listOf(
                 source(index = 3, title = "English", language = "en").copy(codec = "subrip"),
@@ -381,12 +379,11 @@ class PlayerSubtitleSelectionTest {
                 codec = "ass",
             )
 
-        // 旧实现会先命中 index=3 的英文源；新实现必须命中标题 / 语言对应的 4。
-        assertEquals(4, MpvSubtitleTrackMapping.sourceIndexForTrack(track, sources))
+        assertNull(MpvSubtitleTrackMapping.sourceIndexForTrack(track, sources))
     }
 
     @Test
-    fun `mpv 标题重复且语言不再唯一时返回歧义`() {
+    fun `mpv 稳定身份缺失时即使标题唯一也不映射`() {
         val sources =
             listOf(
                 source(index = 1, title = "Commentary", language = "en").copy(codec = "ass"),
@@ -420,7 +417,13 @@ class PlayerSubtitleSelectionTest {
                     .copy(),
             )
         val graphicTrack =
-            MpvSubtitleTrackRef(id = 5, label = "中文图形", language = "zho", codec = "pgs")
+            MpvSubtitleTrackRef(
+                id = 5,
+                label = "中文图形",
+                language = "zho",
+                codec = "pgs",
+                ffIndex = 9,
+            )
         val unknownGraphic =
             MpvSubtitleTrackRef(id = 5, label = "无匹配", language = "und", codec = "pgs")
 
@@ -439,12 +442,14 @@ class PlayerSubtitleSelectionTest {
                     label = "日本語",
                     language = sources[0].language,
                     codec = "ass",
+                    ffIndex = 3,
                 ),
                 MpvSubtitleTrackRef(
                     id = 4,
                     label = "简日双语",
                     language = sources[1].language,
                     codec = "ass",
+                    ffIndex = 4,
                 ),
             )
         val primarySource = MpvSubtitleTrackMapping.sourceIndexForTrack(tracks[0], sources)
@@ -471,6 +476,7 @@ class PlayerSubtitleSelectionTest {
                 label = "简日双语",
                 language = sources[1].language,
                 codec = "ass",
+                ffIndex = 4,
             )
         val duplicateB =
             MpvSubtitleTrackRef(
@@ -478,6 +484,7 @@ class PlayerSubtitleSelectionTest {
                 label = "简日双语",
                 language = sources[1].language,
                 codec = "ass",
+                ffIndex = 4,
             )
 
         assertNull(
@@ -573,7 +580,7 @@ class PlayerSubtitleSelectionTest {
         assertFalse(graphic.isTextBased)
         assertNull(
             MpvSubtitleTrackMapping.secondarySourceIndexForTrack(
-                MpvSubtitleTrackRef(id = 9, codec = "pgs"),
+                MpvSubtitleTrackRef(id = 9, codec = "pgs", ffIndex = 9),
                 listOf(graphic),
             )
         )
