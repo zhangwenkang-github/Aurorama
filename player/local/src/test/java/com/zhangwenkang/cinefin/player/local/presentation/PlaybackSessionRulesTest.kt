@@ -2476,6 +2476,70 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `draining source completion cannot publish playlist mutations into replacement start`() {
+        val player = allocatedMpvPlayerForStartFile(epoch = 443L)
+        setField(player, "isPlayerReady", false)
+        setField(player, "sourceEpochReady", true)
+        setField(player, "timeline", Timeline.EMPTY)
+        setField(player, "commandsClosed", AtomicBoolean(false))
+        val commands = mutableListOf<List<String>>()
+        val nativeQueue = ArrayDeque<CapturedCommand>()
+        installCommandExecutor(player) { captured ->
+            commands += captured.arguments
+            nativeQueue.addLast(captured)
+        }
+        val callbacks = captureEventCallbacks(player)
+        player.setMediaItems(
+            mutableListOf(
+                mediaItem("episode-one", "https://media.example/draining-one"),
+                mediaItem("episode-two", "https://media.example/draining-two"),
+                mediaItem("episode-three", "https://media.example/draining-three"),
+            ),
+            1,
+            114_272L,
+        )
+        while (nativeQueue.isNotEmpty()) nativeQueue.removeFirst().complete()
+        commands.clear()
+        player.prepare()
+        val oldGeneration = sourceActionGeneration(player)
+        val oldLoad = nativeQueue.removeFirst()
+        assertEquals(loadFileCommand("https://media.example/draining-two"), oldLoad.arguments)
+
+        // Pad: the recovery deadline queued stop before the 705ms loadfile returned.
+        assertTrue(runNextRecovery(player))
+        assertEquals(listOf("stop"), nativeQueue.first().arguments)
+        oldLoad.complete()
+        assertTrue(
+            "draining loadfile must not enqueue old insert-at or append commands: $commands",
+            commands.none { it.getOrNull(2) in listOf("insert-at", "append") },
+        )
+        nativeQueue.removeFirst().complete()
+        val replacementGeneration = sourceActionGeneration(player)
+        assertTrue(replacementGeneration != oldGeneration)
+        nativeQueue.removeFirst().complete()
+        assertEquals(1, commands.count { it.getOrNull(2) == "insert-at" })
+        assertEquals(1, commands.count { it.getOrNull(2) == "append" })
+        while (nativeQueue.isNotEmpty()) nativeQueue.removeFirst().complete()
+
+        deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+        while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        val epoch = player.currentSourceEpoch()
+        assertTrue(anchorThroughPlaybackRestartTransition(player, epoch, 114_272L))
+        player.eventProperty("playlist-current-pos", 0L)
+        while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        assertEquals("episode-two", itemAt(player, player.currentMediaItemIndex).mediaId)
+        assertEquals(114_272L, sourcePosition(player).positionMs)
+        assertEquals(114_272L, getField(player, "initialSeekTo"))
+        player.eventProperty("playlist-current-pos", 1L)
+        while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        assertEquals(epoch, player.currentSourceEpoch())
+        player.eventProperty("playlist-current-pos", 2L)
+        while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        assertEquals("episode-three", itemAt(player, player.currentMediaItemIndex).mediaId)
+        assertTrue(player.currentSourceEpoch() > epoch)
+    }
+
+    @Test
     fun `fresh mpv playlist keeps E2 resume position when tail append interleaves index zero`() {
         val player = allocatedMpvPlayerForStartFile(epoch = 289L)
         captureCommands(player)

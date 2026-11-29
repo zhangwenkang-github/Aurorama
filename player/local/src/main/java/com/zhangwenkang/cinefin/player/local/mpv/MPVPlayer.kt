@@ -1160,7 +1160,8 @@ class MPVPlayer(
         var drain = false
         var followUps: List<Array<String>>? = null
         synchronized(initialCommands) {
-            if (sourceStartInFlight !== attempt) return
+            // Recovery may queue stop before loadfile returns; its playlist will be discarded.
+            if (sourceStartInFlight !== attempt || attempt.drainInFlight) return
             attempt.commandEntered = false
             if (success || attempt.startObserved) {
                 attempt.commandDispatched = true
