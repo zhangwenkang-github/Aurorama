@@ -24,6 +24,7 @@ struct MPVInstance {
     std::condition_variable source_event_barrier_condition;
     uint64_t source_event_barrier_request{0};
     uint64_t source_event_barrier_completed{0};
+    bool hold_events_after_reply{false};
     std::atomic<uint64_t> next_source_event_barrier_request{1};
     int64_t active_playlist_entry_id = 0;
     int64_t active_source_generation = 0;

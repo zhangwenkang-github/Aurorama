@@ -92,7 +92,11 @@ jni_func(void, nativeDestroy, jlong instance) {
         return;
     }
 
-    mpv_instance->event_thread_request_exit = true;
+    {
+        std::lock_guard<std::mutex> lock(mpv_instance->source_event_barrier_mutex);
+        mpv_instance->event_thread_request_exit = true;
+        mpv_instance->source_event_barrier_condition.notify_all();
+    }
     mpv_wakeup(mpv_instance->mpv);
 
     if (mpv_instance->event_thread_id != 0) {
@@ -186,7 +190,14 @@ jni_func(void, nativeEndSourceEventBarrier, jlong instance) {
 
 static bool await_source_event_barrier(
         MPVInstance *instance,
-        uint64_t barrier_request) {
+        bool hold_events_after_reply) {
+    const uint64_t barrier_request = instance->next_source_event_barrier_request.fetch_add(1);
+    {
+        std::lock_guard<std::mutex> lock(instance->source_event_barrier_mutex);
+        instance->source_event_barrier_request = barrier_request;
+        instance->source_event_barrier_completed = 0;
+        instance->hold_events_after_reply = hold_events_after_reply;
+    }
     const int queued = mpv_get_property_async(
         instance->mpv,
         barrier_request,
@@ -199,23 +210,16 @@ static bool await_source_event_barrier(
     instance->source_event_barrier_condition.wait(
         lock,
         [instance, barrier_request] {
-            return instance->source_event_barrier_completed == barrier_request;
+            return instance->source_event_barrier_completed == barrier_request ||
+                   instance->event_thread_request_exit.load();
         });
-    return true;
+    return !instance->event_thread_request_exit.load();
 }
 
 jni_func(jlongArray, nativeCommandForSource, jlong instance, jobjectArray jarray) {
     auto mpv_instance = reinterpret_cast<MPVInstance*>(instance);
     if (!mpv_instance->mpv)
         return nullptr;
-
-    const uint64_t barrier_request =
-        mpv_instance->next_source_event_barrier_request.fetch_add(1);
-    {
-        std::lock_guard<std::mutex> lock(mpv_instance->source_event_barrier_mutex);
-        mpv_instance->source_event_barrier_request = barrier_request;
-        mpv_instance->source_event_barrier_completed = 0;
-    }
 
     const char *arguments[128] = { nullptr };
     jstring stringRefs[128] = { nullptr };
@@ -228,8 +232,15 @@ jni_func(jlongArray, nativeCommandForSource, jlong instance, jobjectArray jarray
         arguments[i] = env->GetStringUTFChars(stringRefs[i], nullptr);
     }
 
+    // A new loadfile entry has a unique ID. Drain old events before creating it.
+    // Replaying an existing index can reuse an ID and still needs a post-command fence.
+    const bool replace = len >= 3 && strcmp(arguments[0], "loadfile") == 0 &&
+                         strcmp(arguments[2], "replace") == 0;
+    const bool ready = !replace || await_source_event_barrier(mpv_instance, true);
     mpv_node result = { 0 };
-    const int command_result = mpv_command_ret(mpv_instance->mpv, arguments, &result);
+    const int command_result = ready
+        ? mpv_command_ret(mpv_instance->mpv, arguments, &result)
+        : MPV_ERROR_COMMAND;
     int64_t playlist_entry_id =
         command_result < 0 ? -1 : playlist_entry_id_from_result(&result);
 
@@ -243,7 +254,7 @@ jni_func(jlongArray, nativeCommandForSource, jlong instance, jobjectArray jarray
             env->DeleteLocalRef(stringRefs[i]);
         }
     }
-    if (!await_source_event_barrier(mpv_instance, barrier_request))
+    if (!ready || (!replace && !await_source_event_barrier(mpv_instance, false)))
         return nullptr;
     const int64_t native_generation_after_command =
         mpv_instance->next_native_generation.load();

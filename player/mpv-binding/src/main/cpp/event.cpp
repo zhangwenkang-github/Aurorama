@@ -21,10 +21,11 @@ void end_source_event_barrier(MPVInstance *instance) {
     instance->source_event_barrier_request = 0;
     instance->source_event_barrier_completed = 0;
     instance->source_event_barrier_active.store(false);
+    instance->source_event_barrier_condition.notify_all();
 }
 
 bool complete_source_event_barrier(MPVInstance *instance, uint64_t reply_userdata) {
-    std::lock_guard<std::mutex> lock(instance->source_event_barrier_mutex);
+    std::unique_lock<std::mutex> lock(instance->source_event_barrier_mutex);
     if (
         instance->source_event_barrier_request == 0 ||
         reply_userdata != instance->source_event_barrier_request
@@ -33,6 +34,14 @@ bool complete_source_event_barrier(MPVInstance *instance, uint64_t reply_userdat
     }
     instance->source_event_barrier_completed = reply_userdata;
     instance->source_event_barrier_condition.notify_all();
+    // A replace creates a new entry. Leave its events in the mpv queue until
+    // the command returns that entry's ID and the Java gate has been armed.
+    if (instance->hold_events_after_reply) {
+        instance->source_event_barrier_condition.wait(lock, [instance, reply_userdata] {
+            return instance->source_event_barrier_request != reply_userdata ||
+                   instance->event_thread_request_exit.load();
+        });
+    }
     return true;
 }
 

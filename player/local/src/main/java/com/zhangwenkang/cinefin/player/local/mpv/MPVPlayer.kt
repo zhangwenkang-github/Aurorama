@@ -302,37 +302,6 @@ class MPVPlayer(
          */
         mpvLib.setPropertyString("hdr-compute-peak", "yes")
         mpvLib.setPropertyString("target-peak", "auto")
-        mpvLib.addObserver(this)
-        data class Property(val name: String, val format: Int)
-        arrayOf(
-                Property("track-list", MpvFormat.MPV_FORMAT_STRING),
-                Property("paused-for-cache", MpvFormat.MPV_FORMAT_FLAG),
-                Property("eof-reached", MpvFormat.MPV_FORMAT_FLAG),
-                Property("seekable", MpvFormat.MPV_FORMAT_FLAG),
-                Property("time-pos", MpvFormat.MPV_FORMAT_INT64),
-                Property("duration", MpvFormat.MPV_FORMAT_INT64),
-                Property("demuxer-cache-time", MpvFormat.MPV_FORMAT_INT64),
-                Property("speed", MpvFormat.MPV_FORMAT_DOUBLE),
-                Property("playlist-count", MpvFormat.MPV_FORMAT_INT64),
-                Property("playlist-current-pos", MpvFormat.MPV_FORMAT_INT64),
-            )
-            .forEach { (name, format) -> mpvLib.observeProperty(name, format) }
-        val audioSessionId = audioManager.generateAudioSessionId()
-        if (audioSessionId != AudioManager.ERROR) {
-            mpvLib.setPropertyInt("audiotrack-session-id", audioSessionId)
-            mpvLib.setPropertyInt("aaudio-session-id", audioSessionId)
-        }
-        if (handleAudioFocus) {
-            audioFocusRequest =
-                AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(audioAttributes)
-                    .setOnAudioFocusChangeListener(this)
-                    .build()
-            val res = AudioManagerCompat.requestAudioFocus(audioManager, audioFocusRequest)
-            if (res != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                mpvLib.setPropertyBoolean("pause", true)
-            }
-        }
     }
 
     private var commandExecutor: (Array<String>, (Boolean) -> Unit) -> Unit = { command, done ->
@@ -2622,6 +2591,41 @@ class MPVPlayer(
                 mpvLib.detachSurface()
             }
         }
+
+    // 原生观察者和音频焦点在注册时即可回调。先完成所有实例字段初始化，再发布 this。
+    init {
+        mpvLib.addObserver(this)
+        data class Property(val name: String, val format: Int)
+        arrayOf(
+                Property("track-list", MpvFormat.MPV_FORMAT_STRING),
+                Property("paused-for-cache", MpvFormat.MPV_FORMAT_FLAG),
+                Property("eof-reached", MpvFormat.MPV_FORMAT_FLAG),
+                Property("seekable", MpvFormat.MPV_FORMAT_FLAG),
+                Property("time-pos", MpvFormat.MPV_FORMAT_INT64),
+                Property("duration", MpvFormat.MPV_FORMAT_INT64),
+                Property("demuxer-cache-time", MpvFormat.MPV_FORMAT_INT64),
+                Property("speed", MpvFormat.MPV_FORMAT_DOUBLE),
+                Property("playlist-count", MpvFormat.MPV_FORMAT_INT64),
+                Property("playlist-current-pos", MpvFormat.MPV_FORMAT_INT64),
+            )
+            .forEach { (name, format) -> mpvLib.observeProperty(name, format) }
+        val audioSessionId = audioManager.generateAudioSessionId()
+        if (audioSessionId != AudioManager.ERROR) {
+            mpvLib.setPropertyInt("audiotrack-session-id", audioSessionId)
+            mpvLib.setPropertyInt("aaudio-session-id", audioSessionId)
+        }
+        if (handleAudioFocus) {
+            audioFocusRequest =
+                AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(audioAttributes)
+                    .setOnAudioFocusChangeListener(this)
+                    .build()
+            val res = AudioManagerCompat.requestAudioFocus(audioManager, audioFocusRequest)
+            if (res != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                mpvLib.setPropertyBoolean("pause", true)
+            }
+        }
+    }
 
     companion object {
         private const val AUDIO_FOCUS_DUCKING = 0.5f
