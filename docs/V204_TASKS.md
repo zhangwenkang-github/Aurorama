@@ -1,6 +1,6 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-11-30，用户因额度要求收口）**。源码 `8d3e2a6c` 已提交：建队命令延至当前 START/FILE_LOADED 归属后单次发布，保护归属前索引回调及替代加载映射。最终红测1/1行为失败，播放会话101项及相关模块1486项全绿；格式、正式构建、JNI8/41通过。双包已归档并覆盖两机，设备哈希匹配。K60 HLS E2@219000ms真实错误卡单击改mpv后保持E2，但仍缓冲，未确认恢复位置；自动码率回合自行恢复，未执行切核。Pad修复包未起播，双机连续三次及A/C/E原缺口未完成，未发布。23:44已force-stop两机并确认无App媒体会话。事实与证据见下方「2026-11-30 START归属发布返修」；本次交接不作后续方案裁定。
+> **状态（2026-12-01）**。当前源码 `c4225165` 修复 Pad 的 mpv 构造期原生崩溃及新条目 START 在慢 HLS 请求期间丢失。1486 项单测、格式、正式双包和 JNI 已过。Pad E2 实播 00:34→00:44。K60 新包停在 E2 详情，下一卡验证真实非零错误卡切核。见[本轮证据](#2026-12-01-mpv-初始化与慢-hls)和[接续提示词](#下会话开工提示词)。
 
 ## 任务
 
@@ -112,14 +112,22 @@
 - 通过构建、格式检查、相关模块单测和 JNI 发布契约。候选为 2.0.4（11），校验证书、ABI 和 SHA-256。
 - 走查与证据按 [AGENTS.md](../AGENTS.md) 执行。旧版记录见 [2.0.3 台账](V203_TASKS.md)。上传与发布按 [发布计划](RELEASE_PLAN.md) 执行。
 
+## 2026-12-01 mpv 初始化与慢 HLS
+
+- **Pad 启动崩溃**。8d3e2a6c 正式包从《冰海战记》E2 详情点播放，00:13:34 原生线程 SIGABRT。系统 exit-info 为 APP CRASH(NATIVE)。R8 映射把最先抛出的 monitor-enter 空指针定位到 MPVPlayer.kt:630 的 synchronized(initialCommands)。旧构造字节码先 addObserver（1005），后写 initialCommands（1522）；新构造先写锁（1156）和 surfaceHolder（1336），再注册观察者（1348）。音频焦点注册一并延后。
+- **K60 慢 HLS**。旧 8d3 正式包 Exo / 480p·720kbps 的 E2 零位自然错误卡，日志见 SocketTimeoutException。单击改用 mpv 后媒体会话 BUFFERING/-1；16.022 秒内计 65 次 HTTP 读取主动中断和 65 次结束，另一窗口 156 行打开清单日志均为同一主机/路径指纹。已主动停播。不同统计窗口不能拼作同一请求计数。
+- **JNI 修复与对照**。c4225165 将新建条目的 loadfile replace 改为命令前排空旧事件，将新事件留在 libmpv 队列，待 Java 取得 entry ID 并完成归属登记再交付。复播既有索引仍用命令后屏障，250ms 参数未变。QA 的 probe.ps1、MPVLib.java、probe.jar 使用 APK 原生库和设备回环 HTTP；接收请求后扣住清单，检验 FILE_LOADED 前的同 entry、新 generation START。Pad 旧包红，新库连续三次绿；归档正式包在 K60 也绿。此夹具并非完整 App 非零切核验收。
+- **新包现场**。Pad mpv/自动从 E2 详情正常起播一轮，UI 1080P、00:34→00:44，总长 24:26。媒体会话 position=-1，最近的原生崩溃记录仍为旧包。正常返回详情后已 force-stop。K60 新包 Exo / 480p·720kbps，E2 详情遇临时读错，点一次重试恢复；已停在详情，播放入口可见，本包本轮未点 K60 播放。
+- **门禁与产物**。全仓 ktfmtCheck、player/local 717、player/core 112、app/phone 657 项单测零失败/错误/跳过。正式构建、JNI 8/41 通过。通过 universal 开关补打双包并验签、ABI、SHA-256 和旧诊断标记；设备内哈希与归档吻合。图谱已增量更新，既有解析提示仍在。QA：F:\Develop\code_data\qa\v204-mpv-init-1201。产物：F:\Develop\code_data\release-assets\2.0.4\c4225165\manifest.json。两机完整非零错误卡切核、连续三次及 A/C/E 遗留待验。无 push、tag、Release。
+
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：你是当任主负责人。工作区F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支codex/v2.0.4；本交接仅列事实，后续判断由新会话负责。协作及红线见AGENTS.md，不使用聊天visualizations目录。
-2. 文档入口：AGENTS.md；docs/PROJECT_PLAN.md当前焦点；docs/V204_TASKS.md顶部及「2026-11-30 START归属发布返修」；共享Engramory索引F:\Develop\codex_work\Documents\engramory-memory\MEMORY.md。
-3. 源码现状：修复提交8d3e2a6c，仅MPVPlayer及PlaybackSessionRulesTest。建队改为已归属START/FILE_LOADED后单次发布，归属前索引入口保护，每次replace重设映射。未改250ms/TTS。HEAD以git log为准。
-4. 已有验证：QA F:\Develop\code_data\qa\v204-start-1130\result.md；red-final.xml对照9084为1/1行为失败；green-session-final.xml101项绿；gates.log正式门禁4m28s通过，717+112+657=1486项零失败/错误/跳过，格式/正式构建/JNI8/41通过。图谱已更新，有既有解析提示。
-5. 真机事实：K60 HLS E2@219000ms真实错误卡单击改mpv后保持E2，但仍缓冲，未确认实际位置或实播。自动码率零位错误卡在点击前自行消失，未切核；Exo后实播。最后正常非零232508ms起播至304457ms，无错误卡。Pad修复包未起播。双机连续三次及A/C/E原缺口未完成，未宣称整体验收通过。
-6. 产物与设备：双包F:\Develop\code_data\release-assets\2.0.4\8d3e2a6c\manifest.json，两机覆盖且fixed-device-hashes.json匹配；签名/ABI/归档哈希/无诊断标记通过。K60最后本会话设置Exo/自动；Pad mpv/自动。23:44:54 K60末态ERROR/position0/metadata空/队列0，13:05至23:44无连续取证；23:44:55两机已force-stop、无App会话。无push/tag/Release。
-7. 其他现状：DeepSeek本轮CLI实际deepseek-flash/provider deepseek，已终止，无本轮SSE，未交付root-cause.md；日志deepseek-agent.log。共享记忆未新增，check/doctor通过22行/1.7KB。旧9084/b886日志与次数未充作8d3证据。新会话任务与方案尚未裁定。
+1. 角色与工作区：你是当任主负责人。实际工作树 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支 codex/v2.0.4。沿用 AGENTS.md，节约主会话额度。
+2. 开工读序：工作树 AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md「2026-12-01 mpv 初始化与慢 HLS」→ 共享 Engramory 索引。QA 在 F:\Develop\code_data\qa\v204-mpv-init-1201。
+3. 已验：源码 c4225165；正式双包已覆盖并复算。Pad 旧包崩溃的构造顺序已纠正，新包 E2 普通 mpv 起播 00:34→00:44。真机慢清单夹具旧红新绿，1486 项门禁通过。
+4. 本会话只领 B 的错误卡切核验收。首步用 UI 树确认 K60 仍在《剑》E2 详情，App 设置 Exo / 480p·720kbps，Pad 已停止。正常点播放并核实非零起点；真实错误卡出现后仅点一次改用 mpv。采切前、切后同集同位及两个实际推进点。未出现目标路径就如实登记；如再次卡住，先比较同一清单是否仍被反复取消及首个上游错误，再决定源码。双机同账号同片错开。
+5. 分工：设备操作及过滤日志可交一个 DeepSeek，主会话复核。各阶段用实际内容、UI 时间和媒体会话交叉验证；Pad 的媒体会话可能报告 position=-1。已有夹具和门禁按提交复用。
+6. 门禁与红线见 AGENTS.md。新包尚无完整的非零错误卡切核样本，双机各连续三次与 A/C/E 仍缺。无本次发布授权。
+7. 交接：按 AGENTS.md 更新台账。当前上下文再无复用价值或已完成较多任务时，主动备好提示词并创建接续会话。
 ```
