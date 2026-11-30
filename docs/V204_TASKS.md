@@ -1,6 +1,6 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-11-30，按用户要求停止并交接）**。新增切核位置修复 `b886d6fa`：保留未就绪 Exo 的待播放位置，1483 项相关单测、格式、正式构建及 JNI 契约均过；新双包已归档，两机覆盖并核对设备内哈希。Pad 在旧修复包仍出现 E2@793452ms 错误卡切 mpv 回零；新包 Exo 非零续播/跳转成功但未再出现目标错误卡，不能计切核通过。阅读器临时诊断约1.05秒到Ready，旧长加载本轮未复现、正文未作视觉核验。A 新增93项载入后锚点疑点。两机已恢复mpv/自动码率并停止。发布条件未满足。
+> **状态（2026-11-30，本轮收口，B 真机仍失败）**。最终源码9084c433通过1485项单测、格式、正式构建及JNI；两机已覆盖并匹配设备内哈希。但Pad E2@275742ms真实错误卡单击改mpv后标题/媒体会话仍变E1（UI04:35/28:26），目标验收不通过，不能宣称已修复。现有两个边界夹具均红绿通过，下一步转查accepted与已归属START之间的建队发布边界。两机9084正式包/mpv/自动码率、已停止、无App会话；无诊断包，无发布。
 
 ## 任务
 
@@ -85,6 +85,16 @@
 - **E 跨层时间线** · `F:\Develop\code_data\qa\v204-reader-timeline-1130\report.md` / `reader-stages.log`。旧正式包无Timber调试树，SDK item GET只有开始记录。临时正式签名诊断包实测attention：01:09:18.823打开，.825命中2215244字节本地文件（无新下载）；UserData .828→19.180，item GET 19.180→19.445；19.450开始文档解析，19.456识别PDF，19.870完成15页，19.871 UI Ready（约1048ms）。UI随后显示第14/15页。未作正文视觉核验，不计正文退出次数；旧长加载本轮未复现、根因未定，不据此修下载/PDF/TTS。诊断源码/包已撤出正式候选，Pad最终是b886d6fa。
 - **执行异常与设备收尾** · 读取证代理发生SSE idle timeout后保留 `v204-reader-timeline-1130-agent.log`，停止进程由主会话接手；B代理交付K60证据后转Pad阶段3分钟无新执行，主会话停止并接管，未声称其本轮已报SSE。未反复重派。07:06两机force-stop且媒体会话不再列出App；两机mpv/自动码率。所有截图均未使用。无push/tag/Release；共享记忆无新增（事实已在源码/台账/QA），检查结果见收口报告。
 
+## 2026-11-30 迟到完成回调返修
+
+- **真实失败与边界** · QA `F:\Develop\code_data\qa\v204-resume-1130\result.md`。开工复算两机b886d6fa；Pad Exo/自动码率正常UI E2@114272ms自然错误卡，单击改mpv后标题/媒体会话成E1，不能把01:54当mpv确认位置。独立诊断包复现两代loadfile(E2)各47条建队命令，PROP0→PROP1清pending→新START_FILE→PROP0逻辑提交E1→FILE_LOADED→restart0/114281ms；未采原生path，不能断言真实播放E1文件。诊断源码及包均已撤出最终候选。
+- **返修与纠正** · 中间48150f40通过1484项门禁但Pad同入口仍错映射E1；只防drainInFlight不足，不能计修复通过。生产recoveryScheduler与loadfile共用commandHandler，250ms检查可能等耗时命令返回后才执行；早先“已执行drain后才完成”只是一个夹具交错，非原生时刻证据。最终9084c433保留该守卫，并在成功完成时失效旧deadline generation、重挂START_FILE观察窗口；250ms数值与有界重试不变，复用现有机制。
+- **有效红绿和门禁** · drain-red-final.xml为1项/1行为失败，drain-green-final.xml为99项绿；续修deadline-red.xml为1项/1行为失败（loadfile成功/建队后旧期限仍发stop），deadline-green.xml为100项绿，均含START_FILE/restart/114272ms锚定及正常E3转移。deadline-gates.log BUILD SUCCESSFUL in 4m50s，全仓ktfmtCheck、player:local716+player:core112+app:phone657=1485项（失败/错误/跳过0）、assembleLibreRelease和JNI8/41均过。图谱再次AST更新，既有解析/无符号/社区命名提示仍在。
+- **最终双包** · `F:\Develop\code_data\release-assets\2.0.4\9084c433\manifest.json`。ARM64 SHA d4162c0b8696db1cecf767c87e9f8344e3be820618a351f0932afd487ebdaea4；universal a4c3bec38cfd3b39e3be39c7d562fbe9314d6a42599388ce879e338b0d1b4be4。签名v2/单签名者/原证书、ABI、归档复算及DEX无诊断标记均过；K60/Pad已覆盖各自包并复核设备内哈希（9084-device-hashes.json）。
+- **新包真机仍失败** · Pad第一轮Exo正常非零实播123203→144220ms/active item1，UI02:41→02:58、有字幕台词，无错误卡，不计切核。08:12:47正常退出再播E2，08:13:58为BUFFERING275742ms/active item1，随后真实错误卡；08:14:16仅点一次改mpv，08:14:25媒体会话已E1，08:14:55 UI E1/04:35/28:26。9084c433仍不通过，门禁/夹具不能替代该失败。K60本轮只升级和偏好核对，未起播；双机连续三次尚缺。两机随后核对mpv/自动码率并force-stop，final-device-state.json证明无App会话。
+- **下轮架构取证** · 先补最新9084的命令/期限动作理由、action/native/playlist-entry ID及脱敏源身份映射；旧native-diagnostic.log来自b886加日志，不能充作新包时间线。现有完成回调在accepted后即发布follow-ups，而START可能尚未被MpvSourceEventGate接纳。扩现有pre-arm production seam到E2非零三项队列，观察被拦首代与重挂替代代的建队发布，锚定START/restart/正常跨集；是否绑定到已归属START/FILE_LOADED须据新红测和现场裁定，此项仍是假设。
+- **A限定证据** · 本轮b886d6fa首轮E2实播5867→14875ms后，库内冰海战记[2064,728][2198,818]及同排三项逐像素保持，只新增一次。SDK日志真实发出startIndex0/limit90及startIndex90/limit30请求，未采响应，不能算分页完成。后续混有早期滑动/旧坐标误入其他节目的一轮不作回归裁决。A93项锚点、C失败保轨、E旧长加载/正文等原缺口均未销项。
+
 ## 发布条件
 
 - A、B、C 各需旧版任一真机的故障证据，或可重放的真实协议及回调数据。候选版在 Pad 和 K60 对核心复现路径各连续三次通过。
@@ -94,11 +104,11 @@
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：你是当任主负责人，定位/实现优先派DeepSeek，主会话复核文字证据。工作区 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支codex/v2.0.4；不要沿用聊天环境的visualizations目录。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md当前焦点 → 本台账顶部及「2026-11-30新包续验与阅读定位」→共享Engramory索引。
-3. 现状：HEAD以git log为准。B源码b886d6fa，1483项单测/格式/正式构建/JNI契约全过；双包release-assets/2.0.4/b886d6fa/manifest.json。K60 ARM64、Pad universal均已覆盖并匹配设备内哈希，两机mpv/自动码率，已force-stop、无App媒体会话。上轮按用户要求停止后交接；本提示词供新会话接续使用。
-4. 首个动作：读 F:\Develop\code_data\qa\v204-b-device-1130\result.md。30a50fb2的Pad E2@793452错误卡切mpv保同集但回零；b886d6fa保留未就绪Exo待播放位置，红11项/3失败、绿13项通过。新包Pad Exo357293→实际跳转798208ms成功、无错误卡，仍缺非零错误卡切核同集同位及双机连续三次。开始续验时先查安装包/当前续播点，错开同片做有限自然起播；不要人为破坏服务、不无限等错误、不重做已过fixture；新增交错仍要START_FILE与restart锚定。
-5. 后续取证：A新疑点见QA pad-prep-target.xml与20261130-013107-fixed-pad-prep-settings-return.xml，93项载入后冰海锚点附近变星之梦，先纯E2往返隔离、对齐真实分页。C见QA v204-pause-audit-1130/result.md，旧09:13含显式seek/中心toggle干扰，真实失败保轨仍缺。E见QA v204-reader-timeline-1130/report.md，attention本地命中2215244字节、15页PDF约1.05秒Ready，正文未视觉核验、旧长加载根因未定；不盲修TTS。B其余直放/HLS/跳转/真正片尾仍缺。
-6. 设计与门禁：以本台账D、V202_DESIGN.md、颜色图标清单和AGENTS.md为准。两机同账号错开同片；只算真实推进/实轨/正文，不把UI目标当内核确认、不在中心播放键唤控件。最后取证01:34后的无观察窗口不计片尾。发布未授权。
-7. 交接：按AGENTS.md回写焦点/本台账和可粘贴提示词。DeepSeek本轮再现SSE idle timeout，日志已保留，勿反复启动。门禁QA v204-b-device-1130/snapshot-gates.log，测试汇总snapshot-test-summary.json；图谱已更新，有既有解析警告。不要将临时reader-diagnostic包当正式候选。
+1. 角色与工作区：你是当任主负责人，定位/实现优先派DeepSeek，主会话复核文字证据。F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支codex/v2.0.4；不要沿用聊天环境visualizations目录。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md当前焦点 → 本台账顶部及「2026-11-30迟到完成回调返修」→共享Engramory索引。
+3. 现状：HEAD以git log为准。最终源码9084c433，1485项单测/格式/正式构建/JNI8/41通过；双包release-assets/2.0.4/9084c433/manifest.json，两机已覆盖并核对设备内哈希。b886d6fa与48150f40均有真机错映射E1，不得借其通过次数。
+4. 首个动作：读F:\Develop\code_data\qa\v204-resume-1130\result.md最新结果与9084-device-hashes.json，核对当前安装包/续播点。9084新包已在E2@275742ms真实错误卡切mpv后逻辑变E1，验收失败；双机连续三次仍缺；有限自然起播、错开同片，不人为破坏服务或无限等错误，不重复旧fixture。新增交错仍须START_FILE和restart锚定。
+5. 根因与剩余：诊断抓到两代loadfile重复建队及0→1→新START→0；同命令线程中过期期限可在loadfile成功后才运行。最终补丁从成功完成点重挂START窗口，deadline红1/1、绿100项；新包第二轮真实错误卡仍失败，不能宣称已修复。下一卡先取9084命令/期限/action/native/entry身份时间线，扩pre-arm production seam核查accepted前后与已归属START之间的建队发布，绑定START/restart后再裁定改动；旧b886诊断日志不能代替新包。A/C/E原缺口继续，不盲修TTS。
+6. 设计与门禁：沿用本台账D、V202_DESIGN.md、颜色图标清单及AGENTS.md。只算真实推进/实轨/正文，不把UI目标当内核确认，不在中心播放键唤控件。最终门禁deadline-gates.log、deadline-test-summary.json；图谱已更新，有既有解析警告。不要把临时诊断包当候选。发布未授权。
+7. 交接：按AGENTS.md回写焦点/本台账和可粘贴提示词。沿交接已知DeepSeek SSE故障未反复重派；后续先核对现状，失败留日志，勿改派同模型。两机9084正式包/mpv/自动码率、已force-stop且无App媒体会话，最后失败观察08:14:55。共享记忆未新增（事实已在台账/QA），check/doctor通过22行/1.7KB。
 ```
