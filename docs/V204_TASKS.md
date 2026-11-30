@@ -1,6 +1,6 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-11-30，本轮收口，B 真机仍失败）**。最终源码9084c433通过1485项单测、格式、正式构建及JNI；两机已覆盖并匹配设备内哈希。但Pad E2@275742ms真实错误卡单击改mpv后标题/媒体会话仍变E1（UI04:35/28:26），目标验收不通过，不能宣称已修复。现有两个边界夹具均红绿通过，下一步转查accepted与已归属START之间的建队发布边界。两机9084正式包/mpv/自动码率、已停止、无App会话；无诊断包，无发布。
+> **状态（2026-11-30，用户因额度要求收口）**。源码 `8d3e2a6c` 已提交：建队命令延至当前 START/FILE_LOADED 归属后单次发布，保护归属前索引回调及替代加载映射。最终红测1/1行为失败，播放会话101项及相关模块1486项全绿；格式、正式构建、JNI8/41通过。双包已归档并覆盖两机，设备哈希匹配。K60 HLS E2@219000ms真实错误卡单击改mpv后保持E2，但仍缓冲，未确认恢复位置；自动码率回合自行恢复，未执行切核。Pad修复包未起播，双机连续三次及A/C/E原缺口未完成，未发布。23:44已force-stop两机并确认无App媒体会话。事实与证据见下方「2026-11-30 START归属发布返修」；本次交接不作后续方案裁定。
 
 ## 任务
 
@@ -95,6 +95,17 @@
 - **下轮架构取证** · 先补最新9084的命令/期限动作理由、action/native/playlist-entry ID及脱敏源身份映射；旧native-diagnostic.log来自b886加日志，不能充作新包时间线。现有完成回调在accepted后即发布follow-ups，而START可能尚未被MpvSourceEventGate接纳。扩现有pre-arm production seam到E2非零三项队列，观察被拦首代与重挂替代代的建队发布，锚定START/restart/正常跨集；是否绑定到已归属START/FILE_LOADED须据新红测和现场裁定，此项仍是假设。
 - **A限定证据** · 本轮b886d6fa首轮E2实播5867→14875ms后，库内冰海战记[2064,728][2198,818]及同排三项逐像素保持，只新增一次。SDK日志真实发出startIndex0/limit90及startIndex90/limit30请求，未采响应，不能算分页完成。后续混有早期滑动/旧坐标误入其他节目的一轮不作回归裁决。A93项锚点、C失败保轨、E旧长加载/正文等原缺口均未销项。
 
+## 2026-11-30 START归属发布返修
+
+- **工作区与实现** · `F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama`，分支`codex/v2.0.4`，源码提交`8d3e2a6c`。最终仅改MPVPlayer.kt及PlaybackSessionRulesTest.kt。follow-ups从accepted完成回调移到已归属START/FILE_LOADED后单次发布；归属前索引在入口捕获并拒绝；每次replace重设映射保护。250ms值未改，TTS未改。DeepSeek独立CLI实际provider=deepseek/model=deepseek-flash，产出测试；主会话终止代理后接手，未发生本轮SSE、未交付最终root-cause.md。日志`deepseek-agent.log`。
+- **9084原生证据范围** · QA根目录`F:\Develop\code_data\qa\v204-start-1130`。`native-timeline.log`来自9084仅加日志包，不是8d3修复包。Pad正常mpv新会话E2@123671ms：首代entry1/native1 START deliver=0，accepted仍未归属；完成后250ms排空，第二代entry2/native2归属START；FILE_LOADED后restart先0，再123.707秒/nativePos1。起初单项队列followups=0，后续真实追加为48项；本条不是错误卡切核47条重复建队现场。旧b886重复建队现场仍为旧证据。临时诊断源码和安装包已撤出最终候选。
+- **红绿与门禁** · `red-final.xml`以最终确定性production seam对照9084源码，1项/1行为失败，包含两代提前建队、owned START后临时0误提交E1、275742ms位置丢失；走完START/restart和E3转移后汇总裁定。`green-session-final.xml`101项零失败。`gates.log`4m28s成功，`test-summary.json`：player/local717+player/core112+app/phone657=1486，失败/错误/跳过0；全仓ktfmtCheck、assembleLibreRelease、JNI8callbacks/41methods通过。graphify更新26831节点/81772边，既有5文件解析、57文件无符号及社区命名提示保留。
+- **正式双包与安装** · `F:\Develop\code_data\release-assets\2.0.4\8d3e2a6c\manifest.json`。ARM64 SHA256 `611652844ce59cfc2807b8e8496c3db2452039f28b603ceb17ae32851f2cc8b7`；universal `4563cb8e9e5a64082eaa9335cb96098f801d4e642ab4a29db204e62e88256231`。签名v2/单签名者/原证书、ABI、归档复算通过，DEX/native无新诊断标记；`fixed-device-hashes.json`证明两机安装匹配。无push/tag/Release。
+- **修复包K60 HLS错误卡** · 12:52:38 Exo/480p720kbps正常E2续播219000ms；12:53:43真实错误卡，12:53:49会话ERROR/Source error、48项、E2/index1。约12:54:32仅点一次改mpv；12:54:37及12:54:56标题/会话仍E2，但PAUSED→BUFFERING、position=-1，未确认同位恢复或实播，不计完整通过。随后退出。低码率入口由正常App设置选择，未人为破坏服务。
+- **修复包K60自动码率** · 恢复自动并选Exo。12:59:53零位正常起播，13:00:33曾有错误卡；工具点前按钮已消失，未执行切核，Exo自然恢复25927→39391ms。正常手势定位134535ms后实播至215506ms。重进E2详情，13:04:19非零232508ms续播，有限观察10轮无切核按钮，13:05:36会话PLAYING304457ms、E2/index1、48项，`k60-last-instant-switch.log`。这些不计错误卡切核通过。动漫临时集合曾切列表/标题升序，随后新路由回到网格；未作A验收。
+- **设备与停止现场** · Pad在修复包上未起播，偏好最后核对为mpv/自动；K60最后由本会话设置为Exo/自动。用户额度收口时已无观察脚本或DeepSeek进程。23:44:54停止前K60会话为ERROR/Source error、position0、metadata空、队列0；13:05至23:44之间没有连续取证，不能据末态推断发生原因。23:44:55两机force-stop后无App媒体会话，见`*-handoff-stopped.txt`。两机仍8d3正式包，无诊断包。
+- **未验证事实** · 8d3在Pad的真实播放/错误卡切核未验；K60完整非零同集同位切核尚无通过证据；双机连续三次和A/C/E原缺口未销。9084及更早包的失败/通过次数不计入8d3。无本轮正文视觉验收，无截图。共享记忆未写入：状态及证据已在仓库和QA；check/doctor通过22行/1.7KB，既有长笔记提示保留。
+
 ## 发布条件
 
 - A、B、C 各需旧版任一真机的故障证据，或可重放的真实协议及回调数据。候选版在 Pad 和 K60 对核心复现路径各连续三次通过。
@@ -104,11 +115,11 @@
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：你是当任主负责人，定位/实现优先派DeepSeek，主会话复核文字证据。F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支codex/v2.0.4；不要沿用聊天环境visualizations目录。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md当前焦点 → 本台账顶部及「2026-11-30迟到完成回调返修」→共享Engramory索引。
-3. 现状：HEAD以git log为准。最终源码9084c433，1485项单测/格式/正式构建/JNI8/41通过；双包release-assets/2.0.4/9084c433/manifest.json，两机已覆盖并核对设备内哈希。b886d6fa与48150f40均有真机错映射E1，不得借其通过次数。
-4. 首个动作：读F:\Develop\code_data\qa\v204-resume-1130\result.md最新结果与9084-device-hashes.json，核对当前安装包/续播点。9084新包已在E2@275742ms真实错误卡切mpv后逻辑变E1，验收失败；双机连续三次仍缺；有限自然起播、错开同片，不人为破坏服务或无限等错误，不重复旧fixture。新增交错仍须START_FILE和restart锚定。
-5. 根因与剩余：诊断抓到两代loadfile重复建队及0→1→新START→0；同命令线程中过期期限可在loadfile成功后才运行。最终补丁从成功完成点重挂START窗口，deadline红1/1、绿100项；新包第二轮真实错误卡仍失败，不能宣称已修复。下一卡先取9084命令/期限/action/native/entry身份时间线，扩pre-arm production seam核查accepted前后与已归属START之间的建队发布，绑定START/restart后再裁定改动；旧b886诊断日志不能代替新包。A/C/E原缺口继续，不盲修TTS。
-6. 设计与门禁：沿用本台账D、V202_DESIGN.md、颜色图标清单及AGENTS.md。只算真实推进/实轨/正文，不把UI目标当内核确认，不在中心播放键唤控件。最终门禁deadline-gates.log、deadline-test-summary.json；图谱已更新，有既有解析警告。不要把临时诊断包当候选。发布未授权。
-7. 交接：按AGENTS.md回写焦点/本台账和可粘贴提示词。沿交接已知DeepSeek SSE故障未反复重派；后续先核对现状，失败留日志，勿改派同模型。两机9084正式包/mpv/自动码率、已force-stop且无App媒体会话，最后失败观察08:14:55。共享记忆未新增（事实已在台账/QA），check/doctor通过22行/1.7KB。
+1. 角色与工作区：你是当任主负责人。工作区F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支codex/v2.0.4；本交接仅列事实，后续判断由新会话负责。协作及红线见AGENTS.md，不使用聊天visualizations目录。
+2. 文档入口：AGENTS.md；docs/PROJECT_PLAN.md当前焦点；docs/V204_TASKS.md顶部及「2026-11-30 START归属发布返修」；共享Engramory索引F:\Develop\codex_work\Documents\engramory-memory\MEMORY.md。
+3. 源码现状：修复提交8d3e2a6c，仅MPVPlayer及PlaybackSessionRulesTest。建队改为已归属START/FILE_LOADED后单次发布，归属前索引入口保护，每次replace重设映射。未改250ms/TTS。HEAD以git log为准。
+4. 已有验证：QA F:\Develop\code_data\qa\v204-start-1130\result.md；red-final.xml对照9084为1/1行为失败；green-session-final.xml101项绿；gates.log正式门禁4m28s通过，717+112+657=1486项零失败/错误/跳过，格式/正式构建/JNI8/41通过。图谱已更新，有既有解析提示。
+5. 真机事实：K60 HLS E2@219000ms真实错误卡单击改mpv后保持E2，但仍缓冲，未确认实际位置或实播。自动码率零位错误卡在点击前自行消失，未切核；Exo后实播。最后正常非零232508ms起播至304457ms，无错误卡。Pad修复包未起播。双机连续三次及A/C/E原缺口未完成，未宣称整体验收通过。
+6. 产物与设备：双包F:\Develop\code_data\release-assets\2.0.4\8d3e2a6c\manifest.json，两机覆盖且fixed-device-hashes.json匹配；签名/ABI/归档哈希/无诊断标记通过。K60最后本会话设置Exo/自动；Pad mpv/自动。23:44:54 K60末态ERROR/position0/metadata空/队列0，13:05至23:44无连续取证；23:44:55两机已force-stop、无App会话。无push/tag/Release。
+7. 其他现状：DeepSeek本轮CLI实际deepseek-flash/provider deepseek，已终止，无本轮SSE，未交付root-cause.md；日志deepseek-agent.log。共享记忆未新增，check/doctor通过22行/1.7KB。旧9084/b886日志与次数未充作8d3证据。新会话任务与方案尚未裁定。
 ```
