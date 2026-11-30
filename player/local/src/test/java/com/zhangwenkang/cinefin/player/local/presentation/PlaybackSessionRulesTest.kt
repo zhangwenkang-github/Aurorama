@@ -2476,6 +2476,63 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `source completion rearms start deadline before expired command thread check runs`() {
+        val player = allocatedMpvPlayerForStartFile(epoch = 449L)
+        setField(player, "isPlayerReady", false)
+        setField(player, "sourceEpochReady", true)
+        setField(player, "timeline", Timeline.EMPTY)
+        setField(player, "commandsClosed", AtomicBoolean(false))
+        val commands = mutableListOf<List<String>>()
+        val nativeQueue = ArrayDeque<CapturedCommand>()
+        installCommandExecutor(player) { captured ->
+            commands += captured.arguments
+            nativeQueue.addLast(captured)
+        }
+        val callbacks = captureEventCallbacks(player)
+        player.setMediaItems(
+            mutableListOf(
+                mediaItem("episode-one", "https://media.example/deadline-one"),
+                mediaItem("episode-two", "https://media.example/deadline-two"),
+                mediaItem("episode-three", "https://media.example/deadline-three"),
+            ),
+            1,
+            114_272L,
+        )
+        while (nativeQueue.isNotEmpty()) nativeQueue.removeFirst().complete()
+        commands.clear()
+        player.prepare()
+        val generation = sourceActionGeneration(player)
+        // The command handler cannot run its expired timer until this loadfile returns.
+        nativeQueue.removeFirst().complete()
+        assertTrue(runNextRecovery(player))
+        assertTrue(
+            "expired pre-completion timer must not stop accepted source: $commands",
+            commands.none { it.firstOrNull() == "stop" },
+        )
+        assertEquals(generation, sourceActionGeneration(player))
+        assertEquals(1, commands.count { it.getOrNull(2) == "insert-at" })
+        assertEquals(1, commands.count { it.getOrNull(2) == "append" })
+        while (nativeQueue.isNotEmpty()) nativeQueue.removeFirst().complete()
+        deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+        while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        val epoch = player.currentSourceEpoch()
+        assertTrue(anchorThroughPlaybackRestartTransition(player, epoch, 114_272L))
+        assertTrue(runNextRecovery(player))
+        assertTrue(commands.none { it.firstOrNull() == "stop" })
+        player.eventProperty("playlist-current-pos", 0L)
+        while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        assertEquals("episode-two", itemAt(player, player.currentMediaItemIndex).mediaId)
+        assertEquals(114_272L, sourcePosition(player).positionMs)
+        player.eventProperty("playlist-current-pos", 1L)
+        while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        assertEquals(epoch, player.currentSourceEpoch())
+        player.eventProperty("playlist-current-pos", 2L)
+        while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        assertEquals("episode-three", itemAt(player, player.currentMediaItemIndex).mediaId)
+        assertTrue(player.currentSourceEpoch() > epoch)
+    }
+
+    @Test
     fun `draining source completion cannot publish playlist mutations into replacement start`() {
         val player = allocatedMpvPlayerForStartFile(epoch = 443L)
         setField(player, "isPlayerReady", false)

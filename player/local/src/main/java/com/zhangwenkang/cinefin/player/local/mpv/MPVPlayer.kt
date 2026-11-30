@@ -1158,6 +1158,7 @@ class MPVPlayer(
 
     private fun onSourceCommandComplete(attempt: SourceStartAttempt, success: Boolean) {
         var drain = false
+        var rearmStartDeadline = false
         var followUps: List<Array<String>>? = null
         synchronized(initialCommands) {
             // Recovery may queue stop before loadfile returns; its playlist will be discarded.
@@ -1165,6 +1166,11 @@ class MPVPlayer(
             attempt.commandEntered = false
             if (success || attempt.startObserved) {
                 attempt.commandDispatched = true
+                if (!attempt.startObserved) {
+                    // The same command thread may have blocked past the pre-dispatch deadline.
+                    attempt.deadlineGeneration++
+                    rearmStartDeadline = true
+                }
                 if (attempt.followUpCommands.isNotEmpty()) {
                     followUps = attempt.followUpCommands
                 }
@@ -1173,6 +1179,7 @@ class MPVPlayer(
             }
         }
         followUps?.forEach(::postCommand)
+        if (rearmStartDeadline) scheduleSourceRecovery(attempt)
         if (drain) beginSourceDrain(attempt)
     }
 
