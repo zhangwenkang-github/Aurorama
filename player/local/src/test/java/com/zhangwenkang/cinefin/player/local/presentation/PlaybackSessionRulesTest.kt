@@ -2371,6 +2371,144 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `pre-arm E2 nonzero three item completion keeps follow-ups until owned START and E3 transition`() {
+        val firstUri = "https://media.example/e1-followup"
+        val targetUri = "https://media.example/e2-followup"
+        val nextUri = "https://media.example/e3-followup"
+        val backend = PreArmE2SourceCommandBackend()
+        val mpv = MPVLib(1L, backend)
+        backend.attach(mpv)
+        val player = allocatedMpvPlayerForStartFile(epoch = 457L)
+        setField(player, "isPlayerReady", false)
+        setField(player, "sourceEpochReady", true)
+        setField(player, "timeline", Timeline.EMPTY)
+        val commands = installProductionSourceSeam(player, mpv)
+        val callbacks = captureEventCallbacks(player)
+        mpv.addObserver(player)
+        val episodes =
+            mutableListOf(
+                mediaItem("episode-one", firstUri),
+                mediaItem("episode-two", targetUri),
+                mediaItem("episode-three", nextUri),
+            )
+        player.setMediaItems(episodes, 1, 275_742L)
+        commands.clear()
+
+        fun followUps(): List<List<String>> = commands.filter {
+            it.firstOrNull() == "loadfile" && it.getOrNull(2) in setOf("insert-at", "append")
+        }
+
+        fun replaceLoads(): Int = commands.count {
+            it.firstOrNull() == "loadfile" && it.getOrNull(2) == "replace"
+        }
+
+        fun reportPosition(index: Long) {
+            player.eventProperty("playlist-current-pos", index)
+            callbacks.forEach(Runnable::run)
+            callbacks.clear()
+        }
+
+        player.prepare()
+        backend.staleThread?.join(2_000L)
+        val gate = checkNotNull(getField(mpv, "sourceEvents"))
+        assertEquals(
+            "the blocked START must not be owned by the first generation",
+            false,
+            getField(gate, "startObserved"),
+        )
+        assertEquals(1, replaceLoads())
+        val firstGeneration = sourceActionGeneration(player)
+        val afterFirstAccepted = followUps()
+        reportPosition(0L)
+        reportPosition(1L)
+
+        var steps = 0
+        while (replaceLoads() < 2 && steps < 8 && runNextRecovery(player)) {
+            steps++
+        }
+        assertEquals(
+            "the blocked pre-arm START must drive a bounded same-entry rearm: steps=$steps commands=$commands",
+            2,
+            replaceLoads(),
+        )
+        assertNotEquals(firstGeneration, sourceActionGeneration(player))
+        val afterReplacementAccepted = followUps()
+        // This pre-START index is deliberately processed after START has been resolved.
+        player.eventProperty("playlist-current-pos", 1L)
+
+        backend.emitStart(mpv)
+        callbacks.forEach(Runnable::run)
+        callbacks.clear()
+        val ownedEpoch = player.currentSourceEpoch()
+        assertTrue(
+            "the replacement generation must own its START before follow-ups are evaluated",
+            getField(gate, "startObserved") as Boolean,
+        )
+        val afterOwnedStart = followUps()
+
+        assertTrue(anchorThroughPlaybackRestartTransition(player, ownedEpoch, 275_742L))
+        assertEquals("episode-two", itemAt(player, player.currentMediaItemIndex).mediaId)
+        assertEquals(275_742L, sourcePosition(player).positionMs)
+        assertEquals(275_742L, getField(player, "initialSeekTo"))
+
+        repeat(4) { runNextRecovery(player) }
+        reportPosition(0L)
+        val itemAfterOwnedStartPositionZero = itemAt(player, player.currentMediaItemIndex).mediaId
+        val positionAfterOwnedStartPositionZero = sourcePosition(player).positionMs
+
+        reportPosition(1L)
+        assertEquals("episode-two", itemAt(player, player.currentMediaItemIndex).mediaId)
+        assertTrue(
+            anchorThroughPlaybackRestartTransition(
+                player,
+                player.currentSourceEpoch(),
+                275_742L,
+            )
+        )
+
+        reportPosition(2L)
+        assertEquals("episode-three", itemAt(player, player.currentMediaItemIndex).mediaId)
+        assertTrue(player.currentSourceEpoch() > ownedEpoch)
+
+        val expectedFollowUps =
+            listOf(
+                listOf("loadfile", firstUri, "insert-at", "0"),
+                listOf("loadfile", nextUri, "append"),
+            )
+        val failures = buildList {
+            if (afterFirstAccepted.isNotEmpty()) {
+                add(
+                    "first accepted generation published follow-ups before an owned START: $afterFirstAccepted"
+                )
+            }
+            if (afterReplacementAccepted.isNotEmpty()) {
+                add(
+                    "bounded rearm published follow-ups before its owned START: $afterReplacementAccepted"
+                )
+            }
+            if (afterOwnedStart != expectedFollowUps) {
+                add(
+                    "owned START must publish the E2 playlist reconstruction exactly once: $afterOwnedStart"
+                )
+            }
+            if (itemAfterOwnedStartPositionZero != "episode-two") {
+                add(
+                    "the owned E2 START must not let the first temporary native position commit ${itemAfterOwnedStartPositionZero}"
+                )
+            }
+            if (positionAfterOwnedStartPositionZero != 275_742L) {
+                add(
+                    "E2 resumed at 275742ms lost its position after temporary native index zero: ${positionAfterOwnedStartPositionZero}"
+                )
+            }
+        }
+        assertTrue(
+            "pre-arm E2 completion ordering failed: ${failures.joinToString("; ")}",
+            failures.isEmpty(),
+        )
+    }
+
+    @Test
     fun `nonzero initial window loads target first then rebuilds playlist order`() {
         val first =
             mediaItemWithSubtitle(
@@ -2410,6 +2548,9 @@ class PlaybackSessionRulesTest {
             0,
             commands.count { it == loadFileCommand("https://media.example/window-zero") },
         )
+        assertTrue("未归属 START 前不得发布建队命令", commands.none { it.getOrNull(2) == "insert-at" })
+        deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+        callbacks.forEach(Runnable::run)
         assertEquals(
             "目标之前的条目按序号插入，目标之后的条目按序追加: $commands",
             listOf(
@@ -2455,6 +2596,8 @@ class PlaybackSessionRulesTest {
             )
         player.setMediaItems(episodes, 1, 329_000L)
         player.prepare()
+        deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+        while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
         val initialEpoch = sourcePosition(player).sourceEpoch
 
         fun reportPosition(index: Long) {
@@ -2510,11 +2653,14 @@ class PlaybackSessionRulesTest {
             commands.none { it.firstOrNull() == "stop" },
         )
         assertEquals(generation, sourceActionGeneration(player))
-        assertEquals(1, commands.count { it.getOrNull(2) == "insert-at" })
-        assertEquals(1, commands.count { it.getOrNull(2) == "append" })
+        assertEquals(0, commands.count { it.getOrNull(2) == "insert-at" })
+        assertEquals(0, commands.count { it.getOrNull(2) == "append" })
         while (nativeQueue.isNotEmpty()) nativeQueue.removeFirst().complete()
         deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
         while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        assertEquals(1, commands.count { it.getOrNull(2) == "insert-at" })
+        assertEquals(1, commands.count { it.getOrNull(2) == "append" })
+        while (nativeQueue.isNotEmpty()) nativeQueue.removeFirst().complete()
         val epoch = player.currentSourceEpoch()
         assertTrue(anchorThroughPlaybackRestartTransition(player, epoch, 114_272L))
         assertTrue(runNextRecovery(player))
@@ -2574,12 +2720,15 @@ class PlaybackSessionRulesTest {
         val replacementGeneration = sourceActionGeneration(player)
         assertTrue(replacementGeneration != oldGeneration)
         nativeQueue.removeFirst().complete()
-        assertEquals(1, commands.count { it.getOrNull(2) == "insert-at" })
-        assertEquals(1, commands.count { it.getOrNull(2) == "append" })
+        assertEquals(0, commands.count { it.getOrNull(2) == "insert-at" })
+        assertEquals(0, commands.count { it.getOrNull(2) == "append" })
         while (nativeQueue.isNotEmpty()) nativeQueue.removeFirst().complete()
 
         deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
         while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        assertEquals(1, commands.count { it.getOrNull(2) == "insert-at" })
+        assertEquals(1, commands.count { it.getOrNull(2) == "append" })
+        while (nativeQueue.isNotEmpty()) nativeQueue.removeFirst().complete()
         val epoch = player.currentSourceEpoch()
         assertTrue(anchorThroughPlaybackRestartTransition(player, epoch, 114_272L))
         player.eventProperty("playlist-current-pos", 0L)
@@ -4118,6 +4267,58 @@ class PlaybackSessionRulesTest {
         }
     }
 
+    private class PreArmE2SourceCommandBackend : ImmediateSourceCommandBackend() {
+        private lateinit var mpv: MPVLib
+        private var blockNextStart = true
+
+        var staleThread: Thread? = null
+            private set
+
+        fun attach(mpv: MPVLib) {
+            this.mpv = mpv
+        }
+
+        override fun commandForSource(
+            instance: Long,
+            command: Array<String>,
+        ): MpvSourceCommandNativeResult {
+            if (!blockNextStart) return super.commandForSource(instance, command)
+            blockNextStart = false
+            val ingressField =
+                MPVLib::class.java.getDeclaredField("sourceEventIngressGeneration").apply {
+                    isAccessible = true
+                }
+            val ingressGeneration = ingressField.get(mpv) as AtomicLong
+            val beforeIngress = ingressGeneration.get()
+            val generation = nativeGeneration.incrementAndGet()
+            val eventStarted = CountDownLatch(1)
+            staleThread =
+                Thread({
+                        eventStarted.countDown()
+                        mpv.eventWithIdentity(
+                            MpvEvent.MPV_EVENT_START_FILE,
+                            SAME_ENTRY_ID,
+                            generation,
+                        )
+                    })
+                    .also(Thread::start)
+            assertTrue("pre-arm event thread must start", eventStarted.await(2, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (ingressGeneration.get() == beforeIngress && System.nanoTime() < deadline) {
+                Thread.yield()
+            }
+            assertEquals(
+                "the pre-arm START must enter production event ingress before command acceptance",
+                beforeIngress + 1,
+                ingressGeneration.get(),
+            )
+            return MpvSourceCommandNativeResult(
+                playlistEntryId = SAME_ENTRY_ID,
+                nativeGenerationAfterCommand = nativeGeneration.get(),
+            )
+        }
+    }
+
     private class GateArmRaceBackend : ImmediateSourceCommandBackend() {
         private var commandLatch = CountDownLatch(1)
         private val commandRelease = CountDownLatch(1)
@@ -4267,6 +4468,8 @@ class PlaybackSessionRulesTest {
             MPVPlayer::class.java.declaredMethods.single {
                 it.name.startsWith("eventProperty\$lambda\$") &&
                     it.parameterTypes.any { type -> type == Boolean::class.javaPrimitiveType } &&
+                    it.parameterTypes.count { type -> type == Long::class.javaPrimitiveType } ==
+                        1 &&
                     it.parameterTypes.any { type -> type == String::class.java }
             }
         invokeStaticCallback(method, player, property, value, epoch)

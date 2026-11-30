@@ -496,6 +496,7 @@ class MPVPlayer(
         val bootstrap: Boolean = false,
         val followUpCommands: List<Array<String>> = emptyList(),
         var startObserved: Boolean = false,
+        var playlistCommandsClaimed: Boolean = false,
         var commandEntered: Boolean = false,
         var commandDispatched: Boolean = false,
         var commandAttempts: Int = 0,
@@ -507,6 +508,7 @@ class MPVPlayer(
     private data class SourceEventResolution(
         val epoch: Long,
         val claim: List<Array<String>>? = null,
+        val playlistCommands: List<Array<String>> = emptyList(),
         val nextAttempt: SourceStartAttempt? = null,
         val replay: Boolean = false,
         val ignoreBody: Boolean = false,
@@ -621,8 +623,17 @@ class MPVPlayer(
     override fun eventProperty(property: String, value: Long) {
         if (!sourceEpochReady) return
         val epoch = sourceEpoch.get()
+        // Indices observed before this build owns START refer to the temporary native playlist.
+        // Capture at ingress so a queued callback cannot clear the remap after START is delivered.
+        val unownedPlaylistIndex =
+            property == "playlist-current-pos" &&
+                synchronized(initialCommands) {
+                    sourceStartInFlight?.let {
+                        it.followUpCommands.isNotEmpty() && !it.startObserved
+                    } == true
+                }
         eventPoster post@{
-            if (epoch != sourceEpoch.get()) return@post
+            if (epoch != sourceEpoch.get() || unownedPlaylistIndex) return@post
             when (property) {
                 "time-pos" -> updateEnginePosition(epoch, value * C.MILLIS_PER_SECOND)
                 "duration" -> {
@@ -714,9 +725,14 @@ class MPVPlayer(
     private fun handleEvent(eventId: Int, resolution: SourceEventResolution?) {
         val initialCommands = resolution?.claim
         val publishInitialCommands = AtomicBoolean(initialCommands != null)
+        val playlistCommands = resolution?.playlistCommands.orEmpty()
+        val publishPlaylistCommands = AtomicBoolean(playlistCommands.isNotEmpty())
         val epoch = resolution?.epoch ?: sourceEpoch.get()
         eventPoster post@{
             if (resolution?.ignoreBody != true && !released && epoch == sourceEpoch.get()) {
+                if (publishPlaylistCommands.compareAndSet(true, false)) {
+                    playlistCommands.forEach(::postCommand)
+                }
                 if (
                     (eventId == MpvEvent.MPV_EVENT_START_FILE ||
                         eventId == MpvEvent.MPV_EVENT_FILE_LOADED) && !isPlayerReady
@@ -844,14 +860,24 @@ class MPVPlayer(
                 } else {
                     null
                 }
+            // Native acceptance is not source ownership. A pre-arm START may be discarded and
+            // recovery can replace the playlist, so publish reconstruction only for an owned start.
+            val playlistCommands =
+                if (!attempt.playlistCommandsClaimed) {
+                    attempt.playlistCommandsClaimed = true
+                    attempt.followUpCommands
+                } else {
+                    emptyList()
+                }
             if (eventId == MpvEvent.MPV_EVENT_FILE_LOADED) {
                 SourceEventResolution(
                     attempt.epoch,
                     claim,
+                    playlistCommands,
                     nextAttempt = dropSourceStartLocked(attempt),
                 )
             } else {
-                SourceEventResolution(attempt.epoch, claim)
+                SourceEventResolution(attempt.epoch, claim, playlistCommands)
             }
         }
 
@@ -1148,6 +1174,12 @@ class MPVPlayer(
                 if (sourceStartInFlight !== attempt) return@synchronized null
                 attempt.commandEntered = true
                 attempt.commandAttempts++
+                if (
+                    attempt.command.firstOrNull() == MpvPrepareCommands.LOADFILE &&
+                        attempt.command.getOrNull(2) == MpvPrepareCommands.REPLACE
+                ) {
+                    pendingPlaylistRemap = attempt.sourceIndex > 0
+                }
                 attempt.command.copyOf()
             } ?: return
         scheduleSourceRecovery(attempt)
@@ -1159,7 +1191,6 @@ class MPVPlayer(
     private fun onSourceCommandComplete(attempt: SourceStartAttempt, success: Boolean) {
         var drain = false
         var rearmStartDeadline = false
-        var followUps: List<Array<String>>? = null
         synchronized(initialCommands) {
             // Recovery may queue stop before loadfile returns; its playlist will be discarded.
             if (sourceStartInFlight !== attempt || attempt.drainInFlight) return
@@ -1171,14 +1202,10 @@ class MPVPlayer(
                     attempt.deadlineGeneration++
                     rearmStartDeadline = true
                 }
-                if (attempt.followUpCommands.isNotEmpty()) {
-                    followUps = attempt.followUpCommands
-                }
             } else if (attempt.commandAttempts >= SOURCE_RECOVERY_LIMIT) {
                 drain = true
             }
         }
-        followUps?.forEach(::postCommand)
         if (rearmStartDeadline) scheduleSourceRecovery(attempt)
         if (drain) beginSourceDrain(attempt)
     }
