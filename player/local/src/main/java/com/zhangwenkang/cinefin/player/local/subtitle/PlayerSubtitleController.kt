@@ -193,7 +193,7 @@ class PlayerSubtitleController(
      *
      * [mediaId] 用于隔离解析缓存——不同集的字幕源序号可能重复（每集都有「字幕 3」）， 只按序号缓存会把上一集的字幕串到下一集。
      */
-    fun reset(
+    internal fun reset(
         mediaId: String,
         sources: List<PlayerSubtitleSource>,
         selectionScope: SubtitleSelectionScope? = null,
@@ -201,6 +201,8 @@ class PlayerSubtitleController(
         defaultPrimaryIndex: Int? = null,
         /** mpv 继续由原生 `sid` 自动选主字幕；次字幕只在用户选择 / 手动记忆时加载。 */
         autoSecondary: Boolean = true,
+        /** 同一次播放内切内核前的运行时选择；优先于持久化与自动选择，但不会写入手动记忆。 */
+        capturedSelection: SubtitleSelectionSnapshot? = null,
     ) {
         primaryLoadJob?.cancel()
         secondaryLoadJob?.cancel()
@@ -233,7 +235,7 @@ class PlayerSubtitleController(
         manualSelectionActive = false
         migrateLegacySelectionIfMatching()
         /* W86-B：有效单片覆盖先于全局模式 / 语言；没有记录或序号在当前清单失效才自动选择。 */
-        val restored =
+        val persisted =
             this.selectionScope?.let { scope ->
                 PlayerSubtitleSelection.restoreScoped(
                     selection = readScopedSelection(scope),
@@ -241,11 +243,18 @@ class PlayerSubtitleController(
                     sources = sources,
                 )
             }
+        val captured = PlayerSubtitleSelection.restoreCaptured(capturedSelection, sources)
+        val restored = captured ?: persisted
+        manualSelectionActive =
+            persisted != null &&
+                (captured == null ||
+                    (captured.primaryIndex == persisted.primaryIndex &&
+                        captured.secondaryIndex == persisted.secondaryIndex &&
+                        captured.disabledByUser == persisted.disabledByUser))
         if (restored == null) {
             autoSelect(autoSecondary = autoSecondary)
             defaultPrimaryIndex?.let(::applyDefaultPrimary)
         } else {
-            manualSelectionActive = true
             disabledByUser = restored.disabledByUser
             applyPrimary(restored.primaryIndex, persist = false)
             applySecondary(restored.secondaryIndex, persist = false)

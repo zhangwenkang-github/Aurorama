@@ -23,27 +23,14 @@ data class BackendSwitchRecoveryPlan(
 )
 
 /**
- * 内核自愈事件（2.0.3-F1 P3-6）。
- *
- * 持久化内核在本机建不出来、[PlayerHolder] 自动回落到 ExoPlayer 并复位偏好时发出：宿主据此用既有的 内核切换提示条告知用户（不静默改写用户选择）。
- *
- * @param id 单调递增序号：播放页用"已提示过的最大 id"去重，播放页重建后也能补提示一次。
- */
-data class BackendSelfHeal(
-    val id: Long,
-    val failedBackend: String,
-    val recoveredBackend: String,
-)
-
-/**
  * 新建目标内核实例失败时的自愈目标。
  *
  * 持久化的 `pref_player_backend` 落在某个内核上而该内核在本机建不出来（libmpv 初始化失败、vo 配置坏档等）时，
  * 继续按偏好重建只会让**每一次**起播都失败——整机进入"任何条目都播不了"的死锁。这里给出可回落的备选内核： 只允许回落到 ExoPlayer（系统内置，不依赖本地原生库）；ExoPlayer
  * 本身失败时返回 null，由调用方原样抛出。
  */
-fun backendFallbackAfterCreateFailure(requested: String): String? =
-    if (requested != PlayerHolder.BACKEND_EXOPLAYER) PlayerHolder.BACKEND_EXOPLAYER else null
+internal fun backendFallbackAfterCreateFailure(requested: String, enabled: Boolean): String? =
+    if (enabled && requested == PlayerHolder.BACKEND_MPV) PlayerHolder.BACKEND_EXOPLAYER else null
 
 /**
  * 切换失败后是否允许走整页重启兜底。

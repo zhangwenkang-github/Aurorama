@@ -143,6 +143,86 @@ class PlayerSubtitleSelectionTest {
     }
 
     @Test
+    fun `运行时快照按源身份恢复且缺失主源时不猜字段`() {
+        val sources = summerGhostSources()
+        val restored =
+            PlayerSubtitleSelection.restoreCaptured(
+                SubtitleSelectionSnapshot(
+                    primaryIndex = 4,
+                    secondaryIndex = 3,
+                    disabledByUser = false,
+                    primaryUri = sources[1].uri,
+                    secondaryUri = sources[0].uri,
+                ),
+                sources,
+            )
+
+        assertEquals(4, restored?.primaryIndex)
+        assertEquals(3, restored?.secondaryIndex)
+        assertFalse(restored?.disabledByUser == true)
+        assertNull(
+            PlayerSubtitleSelection.restoreCaptured(
+                SubtitleSelectionSnapshot(
+                    primaryIndex = 99,
+                    secondaryIndex = 3,
+                    disabledByUser = false,
+                ),
+                sources,
+            )
+        )
+        assertNull(
+            PlayerSubtitleSelection.restoreCaptured(
+                SubtitleSelectionSnapshot(
+                    primaryIndex = 4,
+                    secondaryIndex = 3,
+                    disabledByUser = false,
+                    primaryUri = "https://server/Subtitles/replaced",
+                ),
+                sources,
+            )
+        )
+        val staleSecondary =
+            PlayerSubtitleSelection.restoreCaptured(
+                SubtitleSelectionSnapshot(
+                    primaryIndex = 4,
+                    secondaryIndex = 99,
+                    disabledByUser = false,
+                ),
+                sources,
+            )
+        assertEquals(4, staleSecondary?.primaryIndex)
+        assertNull(staleSecondary?.secondaryIndex)
+        assertEquals(
+            SubtitleSecondaryUnavailableReason.StaleTrack,
+            staleSecondary?.secondaryUnavailableReason,
+        )
+        val secondaryOnly =
+            PlayerSubtitleSelection.restoreCaptured(
+                SubtitleSelectionSnapshot(
+                    primaryIndex = null,
+                    secondaryIndex = 3,
+                    disabledByUser = false,
+                    secondaryUri = sources[0].uri,
+                ),
+                sources,
+            )
+        assertNull(secondaryOnly?.primaryIndex)
+        assertEquals(3, secondaryOnly?.secondaryIndex)
+        assertFalse(secondaryOnly?.disabledByUser == true)
+        assertTrue(
+            PlayerSubtitleSelection.restoreCaptured(
+                    SubtitleSelectionSnapshot(
+                        primaryIndex = null,
+                        secondaryIndex = null,
+                        disabledByUser = true,
+                    ),
+                    emptyList(),
+                )
+                ?.disabledByUser == true
+        )
+    }
+
+    @Test
     fun `规范键严格编码服务用户与媒体三段`() {
         val scope =
             SubtitleSelectionScope.create(

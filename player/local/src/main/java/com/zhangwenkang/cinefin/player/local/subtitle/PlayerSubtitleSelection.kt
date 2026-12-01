@@ -132,6 +132,21 @@ data class RestoredSubtitleSelection(
     val secondaryUnavailableReason: SubtitleSecondaryUnavailableReason? = null,
 )
 
+/**
+ * 一次播放会话内的字幕选择快照。
+ *
+ * 它与持久化的手动选择分开：自动选择通常不写偏好，但切内核仍必须恢复当下实际选中的主 / 副源。索引只在同一媒体的当前源清单内有效。
+ */
+internal data class SubtitleSelectionSnapshot(
+    val primaryIndex: Int?,
+    val secondaryIndex: Int?,
+    val disabledByUser: Boolean,
+    /** 主源文件身份；侧载序号可能随文件集合变化而漂移，恢复时必须同时核对。 */
+    val primaryUri: String? = null,
+    /** 次源文件身份；规则与 [primaryUri] 相同。 */
+    val secondaryUri: String? = null,
+)
+
 /** 主 / 次字幕在 Jellyfin 源序号域的当前分配。 */
 data class SubtitleTrackPair(
     val primaryIndex: Int? = null,
@@ -415,6 +430,60 @@ object PlayerSubtitleSelection {
                         secondary == null),
             secondaryUnavailableReason = secondaryReason,
         )
+    }
+
+    /**
+     * 把切内核前的运行时选择落回新内核的同一源清单。
+     *
+     * 非空主索引必须能在当前清单中按原序号和文件身份找到；身份不匹配时返回 null，交给正常自动选择，不能按标题 / 语言猜成另一条轨。失效的次轨可以单独丢弃，但必须保留有效主轨和明确原因。
+     */
+    internal fun restoreCaptured(
+        snapshot: SubtitleSelectionSnapshot?,
+        sources: List<PlayerSubtitleSource>,
+    ): RestoredSubtitleSelection? {
+        if (snapshot == null) return null
+        if (snapshot.disabledByUser) {
+            return RestoredSubtitleSelection(
+                primaryIndex = null,
+                secondaryIndex = null,
+                disabledByUser = true,
+            )
+        }
+        if (snapshot.primaryIndex == null && snapshot.secondaryIndex == null) return null
+
+        val primaryIndex = snapshot.primaryIndex
+        val primary =
+            if (primaryIndex == null) {
+                null
+            } else {
+                sources.match(primaryIndex, snapshot.primaryUri) ?: return null
+            }
+        val secondaryIndex = snapshot.secondaryIndex
+        val secondarySource =
+            secondaryIndex
+                ?.takeIf { it != primary?.index }
+                ?.let { index -> sources.match(index, snapshot.secondaryUri) }
+        val secondaryReason =
+            when {
+                secondaryIndex == null || secondaryIndex == primary?.index -> null
+                secondarySource == null -> SubtitleSecondaryUnavailableReason.StaleTrack
+                else -> secondarySource.secondaryUnavailableReason()
+            }
+        val secondary = secondarySource?.index?.takeIf { secondaryReason == null }
+        if (primary == null && secondary == null) return null
+        return RestoredSubtitleSelection(
+            primaryIndex = primary?.index,
+            secondaryIndex = secondary,
+            disabledByUser = false,
+            secondaryUnavailableReason = secondaryReason,
+        )
+    }
+
+    private fun List<PlayerSubtitleSource>.match(
+        index: Int,
+        uri: String?,
+    ): PlayerSubtitleSource? = firstOrNull { source ->
+        source.index == index && (uri == null || source.uri == uri)
     }
 
     private fun secondaryRestoreReason(

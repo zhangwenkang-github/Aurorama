@@ -23,6 +23,9 @@ internal const val STARTUP_SOURCE_RETRY_MAX = 1
  */
 const val PLAYER_ERROR_BACKEND_SWITCH_FAILED = "BACKEND_SWITCH_FAILED"
 
+/** 原内核有限重试或自动换核确认超时后仍无法继续播放。 */
+const val PLAYER_ERROR_PLAYBACK_STALLED = "PLAYBACK_STALLED"
+
 /**
  * 播放错误的唯一决策者（W2-T2）。
  *
@@ -39,6 +42,7 @@ internal class ErrorPolicy(
     private val sourceResolutionMessage: () -> String,
     private val backendName: () -> String,
     maxStartupSourceRetries: Int = STARTUP_SOURCE_RETRY_MAX,
+    private val progressStalledMessage: () -> String = { "Playback has not continued yet" },
 ) {
     /** 当前已发布的错误；null = 没有错误卡片。唯一事实源，外部只读。 */
     var current: PlayerErrorInfo? = null
@@ -72,8 +76,14 @@ internal class ErrorPolicy(
     fun onStartupSourceFailed(): PlayerErrorInfo = publish(startupSourceFailure())
 
     /** 播放中的内核错误：按引擎上报的内容发布错误。 */
-    fun onPlaybackError(message: String, codeName: String): PlayerErrorInfo =
-        publish(PlayerErrorInfo(message = message, codeName = codeName, backend = backendName()))
+    fun onPlaybackError(
+        message: String,
+        codeName: String,
+        canSwitchBackend: Boolean = false,
+    ): PlayerErrorInfo =
+        publish(
+            PlayerErrorInfo(message, codeName, backendName(), canSwitchBackend = canSwitchBackend)
+        )
 
     /**
      * 进度恢复耗尽仍未出画面：补发起播源错误，否则播放器会一直 BUFFERING、用户没有重试入口。
@@ -88,6 +98,23 @@ internal class ErrorPolicy(
         if (sessionHadProgress) return null
         if (current != null) return null
         return onStartupSourceFailed()
+    }
+
+    /**
+     * 原内核无推进重试或自动换核确认已经耗尽。
+     *
+     * 无论当前条目之前是否出过帧，都必须留下一个可重试的错误终态；已有错误时返回 null，保证只发一次。
+     */
+    fun onPlaybackProgressExhausted(): PlayerErrorInfo? {
+        if (current != null) return null
+        return publish(
+            PlayerErrorInfo(
+                message = progressStalledMessage(),
+                codeName = PLAYER_ERROR_PLAYBACK_STALLED,
+                backend = backendName(),
+                canSwitchBackend = true,
+            )
+        )
     }
 
     /** 能进 READY 就说明上一次失败已经恢复：收起错误并重开起播预算。 */

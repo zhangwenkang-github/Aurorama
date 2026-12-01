@@ -195,4 +195,50 @@ object PlayerDecodeFallback {
 
     /** 重复失败上报的去重窗口（3 s：足够覆盖一次失败的多条回调，又不影响链路下一次失败） */
     const val DUPLICATE_FAILURE_WINDOW_MS = 3_000L
+
+    /**
+     * 自动换核的保守判定输入。
+     *
+     * 旧 [stageAfterFailure] 同时承担历史回退链，保留给既有调用方；自动接管只接受这里的明确结论： ExoPlayer 报出编解码能力错误，且 mpv
+     * 软件解码头可接管。网络、源、未知错误以及 mpv 自身失败都不在此列。
+     */
+    data class AutomaticFallbackDecisionInput(
+        val autoFallbackEnabled: Boolean,
+        val currentBackend: String?,
+        val codecCapabilityError: Boolean,
+        val networkOrSourceError: Boolean,
+        val alreadyAttemptedForCurrentItem: Boolean,
+        val backupSupportsSoftwareDecode: Boolean,
+    )
+
+    /** 返回本次自动接管的目标内核；null = 不自动换核。 */
+    fun automaticBackendTarget(input: AutomaticFallbackDecisionInput): String? =
+        when {
+            !input.autoFallbackEnabled -> null
+            input.alreadyAttemptedForCurrentItem -> null
+            input.networkOrSourceError -> null
+            !input.codecCapabilityError -> null
+            input.currentBackend != BACKEND_EXOPLAYER -> null
+            !input.backupSupportsSoftwareDecode -> null
+            else -> BACKEND_MPV
+        }
+
+    fun automaticBackendTarget(
+        autoFallbackEnabled: Boolean,
+        currentBackend: String?,
+        codecCapabilityError: Boolean,
+        networkOrSourceError: Boolean,
+        alreadyAttemptedForCurrentItem: Boolean,
+        backupSupportsSoftwareDecode: Boolean,
+    ): String? =
+        automaticBackendTarget(
+            AutomaticFallbackDecisionInput(
+                autoFallbackEnabled = autoFallbackEnabled,
+                currentBackend = currentBackend,
+                codecCapabilityError = codecCapabilityError,
+                networkOrSourceError = networkOrSourceError,
+                alreadyAttemptedForCurrentItem = alreadyAttemptedForCurrentItem,
+                backupSupportsSoftwareDecode = backupSupportsSoftwareDecode,
+            )
+        )
 }

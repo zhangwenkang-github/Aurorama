@@ -150,8 +150,14 @@ class BackendSwitchRecoveryTest {
 
     @Test
     fun `persisted backend self heals to exoplayer only when the target has a fallback`() {
-        assertEquals(PlayerHolder.BACKEND_EXOPLAYER, backendFallbackAfterCreateFailure("mpv"))
-        assertNull(backendFallbackAfterCreateFailure(PlayerHolder.BACKEND_EXOPLAYER))
+        assertEquals(
+            PlayerHolder.BACKEND_EXOPLAYER,
+            backendFallbackAfterCreateFailure("mpv", enabled = true),
+        )
+        assertNull(
+            backendFallbackAfterCreateFailure(PlayerHolder.BACKEND_EXOPLAYER, enabled = true)
+        )
+        assertNull(backendFallbackAfterCreateFailure(PlayerHolder.BACKEND_MPV, enabled = false))
     }
 
     @Test

@@ -22,6 +22,7 @@ import com.zhangwenkang.cinefin.player.local.domain.PlaylistManager
 import com.zhangwenkang.cinefin.player.local.domain.SeekEngine
 import com.zhangwenkang.cinefin.player.local.domain.TrackSelectionEngine
 import com.zhangwenkang.cinefin.player.local.domain.isPlayingMusicItem
+import com.zhangwenkang.cinefin.player.local.domain.playerInstanceMatchesPreference
 import com.zhangwenkang.cinefin.player.local.engine.EngineSwitchOutcome
 import com.zhangwenkang.cinefin.player.local.engine.EngineSwitchSnapshot
 import com.zhangwenkang.cinefin.player.local.engine.EngineTrackMatcher
@@ -43,10 +44,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -84,6 +81,7 @@ constructor(
 
     private var engine: Media3PlaybackEngine? = null
     private var instanceBackend: String? = null
+    private var sessionOnlyBackend: String? = null
 
     /**
      * 内核切换熔断器（2.0.3-A Bug 11）：进程级，跨播放页 `recreate()` 记忆失败次数。
@@ -92,11 +90,6 @@ constructor(
      */
     val backendSwitchCircuitBreaker = BackendSwitchCircuitBreaker()
 
-    private val _backendSelfHeal = MutableStateFlow<BackendSelfHeal?>(null)
-
-    /** 内核自愈事件（2.0.3-F1 P3-6）：播放页订阅后用既有的内核切换提示条告知用户。 */
-    val backendSelfHeal: StateFlow<BackendSelfHeal?> = _backendSelfHeal.asStateFlow()
-
     /**
      * 原地切换内核进行中（W4-T3a-2）。
      *
@@ -104,6 +97,7 @@ constructor(
      * [switchBackendInPlace] 独占实例的替换。
      */
     private var backendSwitchInProgress: Boolean = false
+    private var playbackGeneration = 0L
 
     /**
      * Exo 字幕延迟 / 样式的出口（W4-T3a-1）。
@@ -203,6 +197,9 @@ constructor(
     val backend: String
         get() = instanceBackend ?: appPreferences.getValue(appPreferences.playerBackend)
 
+    internal val isSessionOnlyBackendActive: Boolean
+        get() = sessionOnlyBackend != null && instanceBackend == sessionOnlyBackend
+
     /**
      * 当前实例的媒体项是否为音乐条目（W68：通知 / 锁屏 / 蓝牙 / 车机点击按媒体类型分派路由）。
      *
@@ -240,52 +237,39 @@ constructor(
             }
             val wanted = appPreferences.getValue(appPreferences.playerBackend)
             val existing = engine
-            if (existing != null && instanceBackend == wanted) return existing.media3Player
+            if (
+                existing != null &&
+                    playerInstanceMatchesPreference(instanceBackend, wanted, sessionOnlyBackend)
+            ) {
+                return existing.media3Player
+            }
             if (existing != null) {
                 Timber.i("播放内核切换为 %s，重建播放器实例", wanted)
                 seekSink.onPlayerReleased()
+                engine = null
+                instanceBackend = null
+                sessionOnlyBackend = null
                 runCatching { existing.release() }
             }
             return installSelfHealing(wanted)
         }
 
-    /**
-     * 按偏好装实例，建不出来时自愈（2.0.3-A Bug 11）。
-     *
-     * 持久化偏好落在本机建不出来的内核上（libmpv 初始化失败、vo 配置坏档）时，如果原样抛异常， 播放页每次起播都失败——整机就是"任何条目都播不了"。这里回落到 ExoPlayer
-     * 并**复位偏好**， 让下一次起播（含重启后的播放页）不再回到坏内核；ExoPlayer 也失败才原样抛出。
-     *
-     * 2.0.3-F1（P3-6）：自愈不能静默——改写的是用户自己的内核选择，必须让他知道。事件经 [backendSelfHeal]
-     * 交给播放页，用既有的内核切换提示条（[BackendSwitchOverlay]）告知。
-     */
     private fun installSelfHealing(wanted: String): Player =
         try {
             install(wanted, create(wanted))
         } catch (error: Throwable) {
-            val fallback = backendFallbackAfterCreateFailure(wanted) ?: throw error
-            Timber.e(error, "播放内核 %s 创建失败，自愈回落到 %s 并复位偏好", wanted, fallback)
-            appPreferences.setValue(appPreferences.playerBackend, fallback)
-            val player = install(fallback, create(fallback))
-            publishBackendSelfHeal(failedBackend = wanted, recoveredBackend = fallback)
-            player
+            if (error !is Exception && error !is LinkageError) throw error
+            val fallback =
+                backendFallbackAfterCreateFailure(
+                    wanted,
+                    appPreferences.getValue(appPreferences.playerAutoFallback),
+                ) ?: throw error
+            Timber.w(error, "播放内核 %s 初始化失败，本次播放使用 %s", wanted, fallback)
+            install(fallback, create(fallback)).also { sessionOnlyBackend = fallback }
         }
 
-    private var backendSelfHealSeq = 0L
-
-    private fun publishBackendSelfHeal(failedBackend: String, recoveredBackend: String) {
-        backendSelfHealSeq += 1
-        _backendSelfHeal.value =
-            BackendSelfHeal(
-                id = backendSelfHealSeq,
-                failedBackend = failedBackend,
-                recoveredBackend = recoveredBackend,
-            )
-    }
-
-    /** 播放页已提示过该事件：只清掉匹配的那一条，避免把更新的自愈事件一起吞掉。 */
-    fun consumeBackendSelfHeal(id: Long) {
-        _backendSelfHeal.update { current -> if (current?.id == id) null else current }
-    }
+    internal var usingAutomaticSoftwareDecode: Boolean = false
+        private set
 
     /**
      * 原地切换内核（W4-T3a-2）：不 recreate 播放页、不打断会话。
@@ -308,6 +292,8 @@ constructor(
         target: String,
         snapshot: EngineSwitchSnapshot,
         onEngineInstalled: ((Player) -> Unit)? = null,
+        sessionOnly: Boolean = false,
+        forceSoftwareDecode: Boolean = false,
     ): EngineSwitchOutcome {
         if (target != BACKEND_EXOPLAYER && target != BACKEND_MPV) {
             return EngineSwitchOutcome.Failure("unknown-backend", rolledBack = true)
@@ -319,7 +305,9 @@ constructor(
         val previous = engine ?: return EngineSwitchOutcome.Failure("no-engine", rolledBack = false)
         if (instanceBackend == target) return EngineSwitchOutcome.Success(target)
 
+        val generation = playbackGeneration
         val previousBackend = instanceBackend
+        val previousSessionOnlyBackend = sessionOnlyBackend
         val previousPlayer = previous.media3Player
         val mediaItems =
             (0 until previousPlayer.mediaItemCount).map { previousPlayer.getMediaItemAt(it) }
@@ -335,7 +323,7 @@ constructor(
          */
         val created: Media3PlaybackEngine =
             try {
-                create(target)
+                create(target, forceSoftwareDecode)
             } catch (error: Throwable) {
                 Timber.w(error, "目标内核 %s 建不出来（旧内核保持不变）", target)
                 return EngineSwitchOutcome.Failure(
@@ -365,6 +353,9 @@ constructor(
             previousPlayer.playWhenReady = false
             created.prepare()
             awaitTracksReady(newPlayer)
+            if (generation != playbackGeneration || engine !== created) {
+                return EngineSwitchOutcome.Failure("session-changed", rolledBack = false)
+            }
             restoreSnapshot(created, snapshot)
             runCatching { previous.release() }
                 .onFailure { Timber.w(it, "旧内核实例释放失败（已切到 %s）", target) }
@@ -378,16 +369,30 @@ constructor(
                 newPlayer.currentPosition,
                 SystemClock.elapsedRealtime() - switchStartedAtMs,
             )
+            sessionOnlyBackend = target.takeIf { sessionOnly }
+            usingAutomaticSoftwareDecode =
+                sessionOnly && forceSoftwareDecode && target == BACKEND_MPV
             return EngineSwitchOutcome.Success(target)
         } catch (cancellation: CancellationException) {
-            rollback(previous, previousBackend, replacement, snapshot.isPlaying)
+            if (generation == playbackGeneration && engine === replacement) {
+                sessionOnlyBackend = previousSessionOnlyBackend
+                rollback(previous, previousBackend, replacement, snapshot.isPlaying)
+            }
             throw cancellation
         } catch (error: Throwable) {
+            if (generation != playbackGeneration || engine !== replacement) {
+                return EngineSwitchOutcome.Failure("session-changed", rolledBack = false)
+            }
+            sessionOnlyBackend = previousSessionOnlyBackend
             Timber.w(error, "原地切换内核失败：%s -> %s，回滚旧实例", previousBackend, target)
             rollback(previous, previousBackend, replacement, snapshot.isPlaying)
             return EngineSwitchOutcome.Failure("pipeline-error", rolledBack = true, cause = error)
         } finally {
-            backendSwitchInProgress = false
+            if (generation == playbackGeneration) {
+                backendSwitchInProgress = false
+            } else if (engine !== previous) {
+                runCatching { previous.release() }
+            }
         }
     }
 
@@ -567,11 +572,20 @@ constructor(
         }
         musicSessionActive = false
         musicAudioEffects.processor.sessionActive = false
+        clearSessionOnlyBackend()
         val activeEngine = engine ?: return
         engine = null
         instanceBackend = null
         seekSink.onPlayerReleased()
         runCatching { activeEngine.release() }
+    }
+
+    /** 新播放尝试从用户设置重新取内核；上一播放会话的自动接管不得泄漏到这里。 */
+    internal fun clearSessionOnlyBackend() {
+        usingAutomaticSoftwareDecode = false
+        playbackGeneration++
+        backendSwitchInProgress = false
+        sessionOnlyBackend = null
     }
 
     private fun install(backend: String, engine: Media3PlaybackEngine): Player {
@@ -583,7 +597,10 @@ constructor(
         return engine.media3Player
     }
 
-    private fun create(backend: String): Media3PlaybackEngine {
+    private fun create(
+        backend: String,
+        forceSoftwareDecode: Boolean = false,
+    ): Media3PlaybackEngine {
         val audioAttributes =
             AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -609,7 +626,13 @@ constructor(
                     audioDelayProcessor,
                 )
             BACKEND_MPV ->
-                PlaybackEngineFactory.mpv(createMpvPlayer(audioAttributes, trackSelector))
+                PlaybackEngineFactory.mpv(
+                    createMpvPlayer(
+                        audioAttributes = audioAttributes,
+                        trackSelector = trackSelector,
+                        forceSoftwareDecode = forceSoftwareDecode,
+                    )
+                )
             else -> throw RuntimeException("$backend is not a valid player backend")
         }
     }
@@ -675,12 +698,14 @@ constructor(
     private fun createMpvPlayer(
         audioAttributes: AudioAttributes,
         trackSelector: DefaultTrackSelector,
+        forceSoftwareDecode: Boolean,
     ): MPVPlayer {
         // 回退链的「本地软解」档：mpv 强制 hwdec=no，不再问 hwdec 偏好
         val softwareForced =
-            PlayerDecodeFallback.forcesLocalSoftware(
-                appPreferences.getValue(appPreferences.playerDecodeFallbackStage)
-            )
+            forceSoftwareDecode ||
+                PlayerDecodeFallback.forcesLocalSoftware(
+                    appPreferences.getValue(appPreferences.playerDecodeFallbackStage)
+                )
         return MPVPlayer.Builder(application)
             .setAudioAttributes(audioAttributes, true)
             .setTrackSelectionParameters(trackSelector.parameters)

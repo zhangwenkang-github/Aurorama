@@ -2,6 +2,7 @@ package com.zhangwenkang.cinefin.player.local.engine
 
 import com.zhangwenkang.cinefin.player.core.domain.models.SubtitleStyle
 import com.zhangwenkang.cinefin.player.core.playback.EngineTrack
+import com.zhangwenkang.cinefin.player.local.subtitle.SubtitleSelectionSnapshot
 
 /**
  * 原地切换内核的状态快照（W4-T3a-2，设计定稿 §2）。
@@ -24,10 +25,16 @@ internal data class EngineSwitchSnapshot(
     val subtitleDelayMs: Long,
     val audioDelayMs: Long,
     val subtitleStyle: SubtitleStyle,
-    /** 切换前选中的音轨；null = 内核未启用 / 读不到，新内核沿用自身选择。 */
+    /**
+     * 切换前内核实际选中的音轨；null = 内核未启用 / 读不到，新内核沿用自身选择。
+     *
+     * 跨内核只按 [EngineTrack] 的语言、标题、编码与外挂标记重认；字段完全相同的重复轨无法由现有字段唯一证明，映射保持候选顺序首条，不做额外推断。
+     */
     val audioTrack: EngineTrack?,
     /** 切换前选中的字幕轨；null = 内核没有可读的原生字幕轨（含 Exo 自研渲染接管的情况）。 */
     val subtitleTrack: EngineTrack?,
+    /** 自研字幕管线的运行时主 / 次选择；与原生轨字段互补，不能依赖其是否已落盘。 */
+    val subtitleSelection: SubtitleSelectionSnapshot,
     /**
      * 切换前字幕是否处于「关闭」语义（自研管线没有主字幕）。
      *

@@ -4017,6 +4017,9 @@ class PlaybackSessionRulesTest {
         assertTrue(
             advance(input(hasPlayerError = true, hasSeekFailure = true), 0L).second.showPlayerError
         )
+        assertTrue(
+            advance(input(playWhenReady = false, hasPlayerError = true), 0L).second.showPlayerError
+        )
         assertTrue(advance(input(hasSeekFailure = true), 0L).second.showSeekFailure)
     }
 

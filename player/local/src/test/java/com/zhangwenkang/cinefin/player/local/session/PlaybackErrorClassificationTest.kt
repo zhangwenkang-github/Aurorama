@@ -28,6 +28,25 @@ class PlaybackErrorClassificationTest {
         )
 
     @Test
+    fun `only known clear formats can switch to the bundled software decoder`() {
+        val clear = androidx.media3.common.Format.Builder().setSampleMimeType("video/hevc").build()
+        assertTrue(PlaybackErrorClassification.mpvCanDecode(clear))
+        assertFalse(
+            PlaybackErrorClassification.mpvCanDecode(
+                clear.buildUpon().setSampleMimeType("video/unknown").build()
+            )
+        )
+        assertFalse(
+            PlaybackErrorClassification.mpvCanDecode(
+                clear
+                    .buildUpon()
+                    .setCryptoType(androidx.media3.common.C.CRYPTO_TYPE_FRAMEWORK)
+                    .build()
+            )
+        )
+    }
+
+    @Test
     fun `FORMAT_UNSUPPORTED 进入自动回退链`() {
         val error =
             PlaybackException(
@@ -76,5 +95,28 @@ class PlaybackErrorClassificationTest {
         assertTrue(PlaybackErrorClassification.isNetworkOrSourceError(error.errorCode))
         // 网络 / IO 错误换内核救不了：原地重试，不推进回退档位
         assertNull(codecLadder(error))
+    }
+
+    @Test
+    fun `HTTP 500 and source parsing failures stay on the original bounded retry path`() {
+        val retryOnlyCodes =
+            listOf(
+                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+                PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+            )
+
+        retryOnlyCodes.forEach { code ->
+            assertFalse(
+                "errorCode=$code",
+                PlaybackErrorClassification.isCodecCapabilityError(code),
+            )
+            assertTrue(
+                "errorCode=$code",
+                PlaybackErrorClassification.isNetworkOrSourceError(code),
+            )
+        }
     }
 }

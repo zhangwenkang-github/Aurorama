@@ -7,6 +7,7 @@ import com.zhangwenkang.cinefin.player.local.presentation.PlaybackSessionState
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,7 +70,7 @@ class ProgressWatchdogTest {
     }
 
     @Test
-    fun `兜底接手同一代次时不启动恢复且投影按抑制计算`() {
+    fun `远程 HLS mpv 裸无推进也不会自动换核而启动原核恢复`() {
         val watchdog = ProgressWatchdog()
         val input = playbackInput()
         val started = PlaybackSessionRules.advance(PlaybackSessionState(), input, 1_000L)
@@ -78,18 +79,13 @@ class ProgressWatchdogTest {
         val plan =
             watchdog.evaluate(watchdogInput(started, input, now, fallback = remoteHlsMpvSnapshot()))
 
-        // ③ 兜底评估在恢复之前：事件 token 已产出
-        assertTrue(requireNotNull(plan.fallbackEventToken).startsWith("progress-fallback:"))
-        // ⑤ 抑制判定在观察之后、启动之前
-        assertTrue(plan.suppressTerminal)
-        // ⑥ 被抑制 → 不启动恢复
-        assertNull(plan.startRecovery)
+        // 共用源 / 裸无推进不能换内核；同一条目仍由原内核有限重试。
+        assertNull(plan.fallbackEventToken)
+        assertFalse(plan.suppressTerminal)
+        val (request, _) = requireNotNull(plan.startRecovery)
+        assertEquals(sessionKey, request.sessionKey)
         assertEquals(
-            PlaybackSessionRules.project(
-                plan.newSessionState,
-                input,
-                suppressTerminal = true,
-            ),
+            PlaybackSessionRules.project(plan.newSessionState, input),
             plan.sessionUiBase,
         )
     }
@@ -230,36 +226,27 @@ class ProgressWatchdogTest {
     }
 
     @Test
-    fun `兜底事件被消费后不再重发`() {
+    fun `旧进度换核事件不再生成也没有可消费请求`() {
         val watchdog = ProgressWatchdog()
         val input = playbackInput()
         val started = PlaybackSessionRules.advance(PlaybackSessionState(), input, 1_000L)
         val now = 1_000L + PlaybackSessionRules.STALL_TIMEOUT_MS
         val snapshot = remoteHlsMpvSnapshot()
         val plan = watchdog.evaluate(watchdogInput(started, input, now, fallback = snapshot))
-        val token = requireNotNull(plan.fallbackEventToken)
-
-        val consumed =
+        assertNull(plan.fallbackEventToken)
+        assertNull(
             watchdog.consumeFallback(
-                requestToken = token,
+                requestToken = "legacy-progress-fallback",
                 snapshot = snapshot,
                 playWhenReady = true,
                 terminal = plan.newSessionState.terminal,
             )
-        val again =
-            watchdog.consumeFallback(
-                requestToken = token,
-                snapshot = snapshot,
-                playWhenReady = true,
-                terminal = plan.newSessionState.terminal,
-            )
-
-        assertEquals(token, consumed?.token)
-        assertNull(again)
+        )
+        assertNotNull(plan.startRecovery)
     }
 
     @Test
-    fun `兜底发送失败后本代次不再重发`() {
+    fun `取消旧进度换核不会影响原核恢复`() {
         val watchdog = ProgressWatchdog()
         val input = playbackInput()
         val started = PlaybackSessionRules.advance(PlaybackSessionState(), input, 1_000L)
@@ -267,14 +254,18 @@ class ProgressWatchdogTest {
         val snapshot = remoteHlsMpvSnapshot()
         val first = watchdog.evaluate(watchdogInput(started, input, now, fallback = snapshot))
 
-        assertTrue(first.fallbackEventToken != null)
+        assertNull(first.fallbackEventToken)
         watchdog.cancelFallback()
         val second = watchdog.evaluate(watchdogInput(started, input, now, fallback = snapshot))
 
-        // 同会话代次已被记为 attempted；抑制也随之解除
+        // 旧换核旁路不存在，原核恢复的 ownership 不受影响。
         assertNull(second.fallbackEventToken)
         assertFalse(second.suppressTerminal)
-        assertTrue(requireNotNull(second.startRecovery).first.sessionKey == sessionKey)
+        assertNull(second.startRecovery)
+        assertEquals(
+            PlayerProgressRecoveryPhase.RETRYING,
+            watchdog.progressRecoveryStatus()?.phase,
+        )
     }
 
     private fun watchdogInput(

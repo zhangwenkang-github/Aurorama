@@ -37,12 +37,20 @@ import com.zhangwenkang.cinefin.player.core.domain.models.PlayerMediaInfo
 import com.zhangwenkang.cinefin.player.core.domain.models.PlayerSubtitleSource
 import com.zhangwenkang.cinefin.player.core.domain.models.SubtitleAppearance
 import com.zhangwenkang.cinefin.player.core.domain.models.SubtitleStyle
+import com.zhangwenkang.cinefin.player.core.playback.AutomaticPlaybackRecoveryFailure
+import com.zhangwenkang.cinefin.player.core.playback.AutomaticPlaybackRecoveryRequest
+import com.zhangwenkang.cinefin.player.core.playback.AutomaticPlaybackRecoveryResult
 import com.zhangwenkang.cinefin.player.core.playback.EngineTrack
 import com.zhangwenkang.cinefin.player.core.playback.EngineTrackType
 import com.zhangwenkang.cinefin.player.core.playback.PlaybackEngine
 import com.zhangwenkang.cinefin.player.local.R
 import com.zhangwenkang.cinefin.player.local.audio.AudioDelayProcessor
 import com.zhangwenkang.cinefin.player.local.diag.PlaybackDiag
+import com.zhangwenkang.cinefin.player.local.domain.AutomaticDecodeFallbackGate
+import com.zhangwenkang.cinefin.player.local.domain.AutomaticDecodeFallbackInput
+import com.zhangwenkang.cinefin.player.local.domain.AutomaticPlaybackRecoveryDecision
+import com.zhangwenkang.cinefin.player.local.domain.AutomaticPlaybackRecoveryObservation
+import com.zhangwenkang.cinefin.player.local.domain.AutomaticPlaybackRecoveryTracker
 import com.zhangwenkang.cinefin.player.local.domain.PlaybackCoordinatorImpl
 import com.zhangwenkang.cinefin.player.local.domain.PlaybackPositionWriter
 import com.zhangwenkang.cinefin.player.local.domain.PlaybackQueueEntry
@@ -101,6 +109,7 @@ import com.zhangwenkang.cinefin.player.local.subtitle.SubtitleOverlayState
 import com.zhangwenkang.cinefin.player.local.subtitle.SubtitlePrimarySwitchFailure
 import com.zhangwenkang.cinefin.player.local.subtitle.SubtitleSecondaryUnavailableReason
 import com.zhangwenkang.cinefin.player.local.subtitle.SubtitleSelectionScope
+import com.zhangwenkang.cinefin.player.local.subtitle.SubtitleSelectionSnapshot
 import com.zhangwenkang.cinefin.player.local.subtitle.isMpvPreferredSubtitleCodec
 import com.zhangwenkang.cinefin.player.local.subtitle.shouldSuppressSecondaryForMpvPrimarySelection
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
@@ -123,7 +132,6 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -200,6 +208,7 @@ constructor(
         private const val NETWORK_RETRY_MAX = 2
 
         private const val PROGRESS_RECOVERY_OBSERVE_WINDOW_MS = 5_000L
+        private const val AUTOMATIC_RECOVERY_SAMPLE_INTERVAL_MS = 250L
     }
 
     val player: Player
@@ -278,6 +287,9 @@ constructor(
                 application.getString(R.string.player_source_resolution_failed)
             },
             backendName = { playerBackend },
+            progressStalledMessage = {
+                application.getString(R.string.player_progress_recovery_generic)
+            },
         )
     /** 进度看门狗：terminal / 兜底 / 恢复的判定与分发都归它，VM 只采集输入、执行计划。 */
     private val watchdog = ProgressWatchdog()
@@ -311,7 +323,7 @@ constructor(
                 )
             },
             observeWindowMs = PROGRESS_RECOVERY_OBSERVE_WINDOW_MS,
-            onExhausted = ::publishExhaustedStartupSourceFailure,
+            onExhausted = ::publishExhaustedPlaybackFailure,
             nextAttempt = watchdog::nextRecoveryAttempt,
             recoveryExhausted = {
                 watchdog.progressRecoveryStatus()?.phase == PlayerProgressRecoveryPhase.EXHAUSTED
@@ -330,6 +342,16 @@ constructor(
     // Buffering prevents codec-fallback events from being silently dropped.
     private val eventsChannel = Channel<PlayerEvents>(capacity = Channel.BUFFERED)
     val eventsChannelFlow = eventsChannel.receiveAsFlow()
+
+    private val automaticDecodeFallbackGate = AutomaticDecodeFallbackGate()
+    private val automaticRecoveryRequestsChannel =
+        Channel<AutomaticPlaybackRecoveryRequest>(capacity = Channel.BUFFERED)
+
+    /** 自动解码回退请求；app/phone 必须把 token 交回 [recoverAutomatically]。 */
+    val automaticRecoveryRequests = automaticRecoveryRequestsChannel.receiveAsFlow()
+
+    private var activeAutomaticRecovery: AutomaticPlaybackRecoveryRequest? = null
+    private var activeAutomaticSourceBackend: String? = null
 
     data class UiState(
         val currentItemTitle: String,
@@ -531,6 +553,7 @@ constructor(
     /* ---------- W73（#8）：网络类播放错误的原地重试状态 ---------- */
 
     private var lastNetworkErrorMediaId: String? = null
+    private var lastNetworkErrorPositionMs: Long? = null
     private var lastNetworkErrorAtMs = 0L
     private var networkRetryAttempts = 0
 
@@ -646,6 +669,17 @@ constructor(
     val playerBackend: String
         get() = playerHolder.backend
 
+    /** 面板展示的“实际生效”回退档位；会话级自动软解不写偏好，但仍要如实显示。 */
+    val effectiveDecodeFallbackStage: Int
+        get() =
+            if (playerHolder.usingAutomaticSoftwareDecode && playerBackend == PLAYER_BACKEND_MPV) {
+                PlayerDecodeFallback.STAGE_LOCAL_SOFTWARE
+            } else {
+                PlayerDecodeFallback.normalize(
+                    appPreferences.getValue(appPreferences.playerDecodeFallbackStage)
+                )
+            }
+
     init {
         playerHolder.installExoSubtitleHooks(exoSubtitleHooks)
         playbackSessionJob = viewModelScope.launch {
@@ -744,11 +778,6 @@ constructor(
             )
         sessionOwner.updatePlaybackSessionState(plan.newSessionState)
         progressRecoveryOwnership.retainTerminal(plan.retainTerminal, sessionKey)
-        plan.fallbackEventToken?.let { requestToken ->
-            val queued =
-                eventsChannel.trySend(PlayerEvents.FallbackToExoForProgressStall(requestToken))
-            if (queued.isFailure) watchdog.cancelFallback()
-        }
         if (plan.cancelRecovery) releaseProgressRecoveryJob()
         plan.startRecovery?.let { (request, terminal) -> launchProgressRecovery(request, terminal) }
         _uiState.update {
@@ -783,23 +812,10 @@ constructor(
         progressRecoveryOwnership.cancel()
     }
 
-    /**
-     * 进度恢复耗尽仍未出画面：没有错误卡片播放器会一直 BUFFERING，用户没有任何重试入口。
-     *
-     * [sessionKey] 是耗尽所属的会话键；会话已翻页（换集 / 换源）时静默是对的，不发布。
-     *
-     * 这里补发起播源错误，`retryPlayerError` 会按 `sessionOwner.lastSourceIntent` 重新解析源、换新的转码会话。
-     */
-    private fun publishExhaustedStartupSourceFailure(sessionKey: String?) {
-        // 上一集出画面留下的 fileLoaded 属于旧会话，不能拿来短路当前会话的耗尽。
-        val sessionHadProgress =
-            sessionOwner.playbackSessionState
-                .takeIf { it.key == sessionKey }
-                ?.lastEnginePositionMs != null
-        if (errorPolicy.onStartupSourceExhausted(sessionHadProgress) == null) {
-            return
-        }
-        sessionOwner.failLastSourceIntent()
+    /** 原内核有限重试耗尽：仍停留在同一会话时发布一次就地错误，保留重试 / 切换内核入口。 */
+    private fun publishExhaustedPlaybackFailure(sessionKey: String?) {
+        if (sessionOwner.playbackSessionState.key != sessionKey) return
+        if (errorPolicy.onPlaybackProgressExhausted() == null) return
         publishPlayerError()
         refreshPlaybackSession()
     }
@@ -935,6 +951,11 @@ constructor(
         sourceIntentId: String = UUID.randomUUID().toString(),
     ) {
         if (explicitExitController.isExited) return
+        lastNetworkErrorMediaId = null
+        automaticDecodeFallbackGate.resetForNewPlayback()
+        activeAutomaticRecovery = null
+        activeAutomaticSourceBackend = null
+        playerHolder.clearSessionOnlyBackend()
         val sourceIntent =
             SourceResolutionIntent(
                 itemId = itemId,
@@ -958,9 +979,20 @@ constructor(
         // Release any music session before touching the shared player instance.
         playbackCoordinator.onVideoStartRequested()
         // Decode fallback and speed are scoped to the playback session.
-        if (prepareDecodeFallback(playbackSessionId)) {
+        val newSession = prepareDecodeFallback(playbackSessionId)
+        val initialPlayer =
+            try {
+                player
+            } catch (error: Throwable) {
+                if (error !is Exception && error !is LinkageError) throw error
+                Timber.w(error, "无法创建播放内核")
+                sessionOwner.failLastSourceIntent()
+                reportBackendSwitchFailure()
+                return
+            }
+        if (newSession) {
             playbackSpeed = speedForPlaybackSession(playbackSpeed, isNewSession = true)
-            player.setPlaybackSpeed(playbackSpeed)
+            initialPlayer.setPlaybackSpeed(playbackSpeed)
         }
         Timber.d(
             "initializePlayer: itemId=%s kind=%s session=%s fallbackStage=%d",
@@ -977,7 +1009,7 @@ constructor(
         // 新播放页 / 新码率 / 新内核请求：旧 source 与 current 立即失效。
         val initializationGeneration = sessionOwner.resetPlaybackSnapshots()
         val exitGeneration = explicitExitController.generation
-        player.addListener(this)
+        initialPlayer.addListener(this)
         applySavedSubtitlePreferences()
         syncMpvSubtitleMode()
         publishSubtitlePanelState()
@@ -2006,7 +2038,8 @@ constructor(
             if (handleCodecFallback(error)) return
         }
         seekSink.onEngineError(mediaIdentity = seekMediaIdentity(), retryable = true)
-        val startupSourceFailed = !_uiState.value.fileLoaded
+        val canSwitchBackend = PlaybackErrorClassification.isCodecCapabilityError(error.errorCode)
+        val startupSourceFailed = !_uiState.value.fileLoaded && !canSwitchBackend
         if (startupSourceFailed) {
             sessionOwner.failLastSourceIntent()
             errorPolicy.onStartupSourceFailed()
@@ -2016,6 +2049,7 @@ constructor(
                     error.message?.takeIf { message -> message.isNotBlank() }
                         ?: error.errorCodeName,
                 codeName = error.errorCodeName,
+                canSwitchBackend = canSwitchBackend,
             )
         }
         publishPlayerError()
@@ -2041,10 +2075,16 @@ constructor(
                 return false
             }
         } else {
-            if (
-                mediaId != lastNetworkErrorMediaId ||
-                    nowMs - lastNetworkErrorAtMs > NETWORK_RETRY_WINDOW_MS
-            ) {
+            val position =
+                confirmedPosition(activePlayer)
+                    ?: _uiState.value.playbackSession.lastConfirmedPositionMs
+            val previousPosition = lastNetworkErrorPositionMs
+            val recoveredBetweenFailures =
+                nowMs - lastNetworkErrorAtMs > NETWORK_RETRY_WINDOW_MS &&
+                    position != null &&
+                    previousPosition != null &&
+                    position - previousPosition >= 1_000
+            if (mediaId != lastNetworkErrorMediaId || recoveredBetweenFailures) {
                 lastNetworkErrorMediaId = mediaId
                 networkRetryAttempts = 0
             }
@@ -2056,6 +2096,7 @@ constructor(
                 return true
             }
             lastNetworkErrorAtMs = nowMs
+            lastNetworkErrorPositionMs = position
             if (networkRetryAttempts >= NETWORK_RETRY_MAX) {
                 Timber.w(
                     "网络错误原地重试已达上限（media=%s attempts=%d），交给错误卡片",
@@ -2093,7 +2134,11 @@ constructor(
                 retryAttempt,
                 position,
             )
-            retryPlaybackAt(position, activePlayer = activePlayer)
+            retryPlaybackAt(
+                position,
+                activePlayer = activePlayer,
+                resume = activePlayer.playWhenReady,
+            )
         }
         return true
     }
@@ -2102,106 +2147,85 @@ constructor(
     private fun isNetworkOrSourceError(error: PlaybackException): Boolean =
         PlaybackErrorClassification.isNetworkOrSourceError(error.errorCode)
 
-    // Advance the persisted fallback ladder exactly once per logical failure.
+    /**
+     * 明确的解码能力错误只对当前条目请求一次后台换核。
+     *
+     * 请求不在这里直接切实例：Activity 必须先挂好目标内核的画面输出，成功后还要由 [recoverAutomatically] 以首帧和实际进度确认。网络 / 源错误不会进入本方法。
+     */
     private fun handleCodecFallback(error: PlaybackException): Boolean {
+        if (!playerAccess.isOpen()) return false
+        val active = playerAccess.existingPlayer() ?: return false
+        val mediaItem = active.currentMediaItem ?: return false
+        val itemId =
+            mediaItem.mediaId.let { raw -> runCatching { UUID.fromString(raw) }.getOrNull() }
+                ?: return false
+        val mediaSourceId =
+            mediaItem.mediaMetadata.extras?.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID) ?: return false
         val backend = playerBackend
-        val mediaId = player.currentMediaItem?.mediaId ?: return false
-        // W19：「失败自动回退」开关关闭 = 强制使用所选内核，失败只提示错误（不切换、不重启）
-        val autoFallback = appPreferences.getValue(appPreferences.playerAutoFallback)
-        val currentStage =
-            PlayerDecodeFallback.normalize(
-                appPreferences.getValue(appPreferences.playerDecodeFallbackStage)
-            )
-        // Deduplicate duplicate END_FILE failures from the same fallback stage.
-        val failureKey = PlayerDecodeFallback.failureKey(backend, currentStage)
+        if (automaticDecodeFallbackGate.hasPendingFor(itemId, mediaSourceId)) {
+            Timber.d("自动恢复请求尚未被宿主消费：吞掉旧内核的重复解码错误 item=%s", itemId)
+            return true
+        }
+        if (
+            activeAutomaticRecovery?.itemId == itemId &&
+                activeAutomaticRecovery?.mediaSourceId == mediaSourceId &&
+                activeAutomaticSourceBackend == backend
+        ) {
+            Timber.d("自动恢复进行中：吞掉旧内核的重复解码错误 item=%s backend=%s", itemId, backend)
+            return true
+        }
+        val failureKey = "$itemId|$mediaSourceId|$backend"
         if (!errorPolicy.shouldHandleFailure(failureKey)) {
             Timber.d(
-                "忽略重复的解码失败上报（%s，%dms 内已接管）",
+                "忽略重复的解码失败上报（%s，%dms 内已处理）",
                 failureKey,
                 SystemClock.elapsedRealtime() - errorPolicy.lastHandledAtMs,
             )
             return true
         }
-        // 链路判定（W18 纯函数）：下一档 / null = 链路已用尽
-        val candidateStage =
-            PlayerDecodeFallback.stageAfterFailure(
-                stage = currentStage,
-                backend = backend,
-                bitratePreference = appPreferences.getPlayerStreamingBitrate(),
-                codecCapabilityError = isCodecCapabilityError(error),
-                networkError = isNetworkOrSourceError(error),
-            )
-        /*
-         * W19 循环保护：同一媒体 + 同一目标档位的重启次数超过上限即判定循环。
-         * 正常链路每档只会重启一次，触顶说明档位没能生效（例如被其它路径清零），直接报错比无限重启好。
-         */
-        val restartGuard =
-            PlayerDecodeFallback.parseGuard(
-                appPreferences.getValue(appPreferences.playerDecodeFallbackGuard)
-            )
-        val nextGuard = candidateStage?.let {
-            PlayerDecodeFallback.recordRestart(restartGuard, mediaId, it)
-        }
-        val nextStage =
-            PlayerDecodeFallback.fallbackDecision(
-                autoFallbackEnabled = autoFallback,
-                candidateStage = candidateStage,
-                restartGuardExceeded = nextGuard?.exceeded() == true,
-            )
-        if (nextStage == null) {
-            when {
-                !autoFallback -> Timber.i("自动回退已关闭，保持所选内核（backend=%s），交给错误卡片", backend)
-                nextGuard?.exceeded() == true ->
-                    Timber.w(
-                        "回退重启次数已达上限（media=%s target_stage=%d attempts=%d），判定为循环，交给错误卡片",
-                        mediaId,
-                        nextGuard.targetStage,
-                        nextGuard.attempts - 1,
-                    )
-            }
-        }
-        // null = 链路已用尽（第 3 档也失败）：这一次才是「全部失败」，交给错误卡片
-        if (nextStage == null || nextStage == currentStage) return false
-        errorPolicy.markFailureHandled(failureKey)
-        nextGuard?.let {
-            appPreferences.setValue(
-                appPreferences.playerDecodeFallbackGuard,
-                PlayerDecodeFallback.formatGuard(it),
-            )
-            Timber.d(
-                "回退重启计数：media=%s target_stage=%d attempts=%d/%d",
-                it.mediaId,
-                it.targetStage,
-                it.attempts,
-                PlayerDecodeFallback.MAX_FALLBACK_RESTARTS_PER_STAGE,
-            )
-        }
-        appPreferences.setValue(appPreferences.playerDecodeFallbackStage, nextStage)
-        appPreferences.setValue(appPreferences.playerDecodeFallbackMediaId, mediaId)
+        val request =
+            automaticDecodeFallbackGate.request(
+                AutomaticDecodeFallbackInput(
+                    itemId = itemId,
+                    mediaSourceId = mediaSourceId,
+                    currentBackend = backend,
+                    autoFallbackEnabled =
+                        appPreferences.getValue(appPreferences.playerAutoFallback),
+                    codecCapabilityError = isCodecCapabilityError(error),
+                    networkOrSourceError = isNetworkOrSourceError(error),
+                    backupSupportsSoftwareDecode =
+                        !playerHolder.isSessionOnlyBackendActive &&
+                            PlaybackErrorClassification.mpvCanHandleFailure(
+                                error,
+                                active.currentTracks,
+                            ),
+                    targetPositionMs =
+                        backendSwitchPosition(
+                            active,
+                            null,
+                            _uiState.value.playbackSession.lastConfirmedPositionMs,
+                        ),
+                    playWhenReady =
+                        active.playWhenReady && active.playbackState != Player.STATE_ENDED,
+                )
+            ) ?: return false
 
-        when (nextStage) {
-            PlayerDecodeFallback.STAGE_SERVER_TRANSCODE -> {
-                Timber.i(
-                    "解码能力不足（backend=%s，%s），先请求服务器解码/转码重试（优先级：本地硬解 → 服务器转码 → 本地软解）",
-                    backend,
-                    error.errorCodeName,
-                )
-                eventsChannel.trySend(PlayerEvents.RestartWithServerTranscode)
-            }
-            else -> {
-                /*
-                 * 本地软解：mpv + hwdec=no（PlayerHolder 按回退档位强制软解）。
-                 * 这里**只写档位**，内核由 Activity 收到事件后走原地切换管线（W4-T3a-2）；
-                 * 提前写偏好会让 PlayerHolder 在管线外按新偏好重建实例，位置与轨道全丢（W17 根因的同类问题）。
-                 */
-                Timber.i(
-                    "解码能力不足（backend=%s，%s），服务器转码不可用/已用尽，降级到本地软解（mpv hwdec=no）",
-                    backend,
-                    error.errorCodeName,
-                )
-                eventsChannel.trySend(PlayerEvents.FallbackToSoftware)
-            }
+        errorPolicy.markFailureHandled(failureKey)
+        errorPolicy.clear()
+        publishPlayerError()
+        if (automaticRecoveryRequestsChannel.trySend(request).isFailure) {
+            Timber.w("自动解码回退请求入队失败 item=%s source=%s", itemId, mediaSourceId)
+            return false
         }
+        Timber.i(
+            "解码能力不足（backend=%s，%s），请求当前条目自动换核一次 item=%s source=%s position=%d playing=%s",
+            backend,
+            error.errorCodeName,
+            itemId,
+            mediaSourceId,
+            request.targetPositionMs,
+            request.playWhenReady,
+        )
         return true
     }
 
@@ -2351,19 +2375,6 @@ constructor(
     }
 
     /**
-     * 内核自愈事件（2.0.3-F1 P3-6）：持久化内核建不出来、[PlayerHolder] 自动回落到 ExoPlayer 并复位了偏好。
-     *
-     * 播放页订阅它，用既有的内核切换提示条告知用户——不自造提示层，也不静默改写用户选择。
-     */
-    val backendSelfHeal: StateFlow<BackendSelfHeal?>
-        get() = playerHolder.backendSelfHeal
-
-    /** 播放页已提示过该自愈事件（2.0.3-F1）：清掉它，重建播放页不再重复打扰。 */
-    fun consumeBackendSelfHeal(id: Long) {
-        playerHolder.consumeBackendSelfHeal(id)
-    }
-
-    /**
      * 切换失败且旧实例已经不可用：把失败发布成错误卡片。
      *
      * 这条路径说明既没有旧内核可回滚、也没能原地重启；用户需要一个可见的重试 / 换内核入口， 否则播放页会停在无实例的空白态。
@@ -2374,6 +2385,7 @@ constructor(
         errorPolicy.onPlaybackError(
             message = application.getString(R.string.player_backend_switch_unavailable),
             codeName = PLAYER_ERROR_BACKEND_SWITCH_FAILED,
+            canSwitchBackend = playerHolder.existingPlayer != null,
         )
         publishPlayerError()
         refreshPlaybackSession()
@@ -2751,10 +2763,11 @@ constructor(
             )
         }
 
-    // Rebuild the media-scoped subtitle pipeline and restore manual selection.
+    // Rebuild the media-scoped subtitle pipeline and restore the current runtime selection.
     private fun applySubtitlePipelineForMedia(
         mediaId: String,
         sources: List<PlayerSubtitleSource>,
+        capturedSelection: SubtitleSelectionSnapshot? = null,
     ) {
         lastSubtitleRoutingTrace = null
         sideloads = runCatching { sideloadStore.list(mediaId) }.getOrDefault(emptyList())
@@ -2768,9 +2781,93 @@ constructor(
                     playerBackend != PLAYER_BACKEND_MPV && sideloads.isNotEmpty()
                 },
             autoSecondary = playerBackend != PLAYER_BACKEND_MPV,
+            capturedSelection = capturedSelection,
         )
+        val restored = subtitleController.overlayState.value
+        val runtimeSelectionApplied =
+            capturedSelection != null &&
+                capturedSelection.primaryIndex == restored.primaryIndex &&
+                capturedSelection.disabledByUser == restored.disabledByUser
+        val mpv =
+            if (playerBackend == PLAYER_BACKEND_MPV && runtimeSelectionApplied) {
+                player as? MPVPlayer
+            } else {
+                null
+            }
+        val primaryIndex = capturedSelection?.primaryIndex
+        val sideloadPrimaryIndex = primaryIndex?.takeIf { it >= SideloadedSubtitleStore.INDEX_BASE }
+        val primarySideload = sideloadPrimaryIndex?.let { index ->
+            val sourceUri = sources.firstOrNull { it.index == index }?.uri ?: return@let null
+            sideloads.firstOrNull { record -> "file://${record.path}" == sourceUri }
+        }
+        if (
+            mpv != null &&
+                sideloadPrimaryIndex != null &&
+                primarySideload != null &&
+                !mpv.isSubtitleFileAttached(primarySideload.path)
+        ) {
+            mpv.addSubtitleFile(
+                primarySideload.path,
+                select = true,
+                sourceIndex = sideloadPrimaryIndex,
+            )
+        }
         ensureMpvSideloadsInjected()
         applyMpvManualSubtitleSelection()
+        if (mpv == null) return
+        if (primaryIndex == null) {
+            mpv.setSubtitleAutoSelect(false)
+            subtitleController.setNativePrimaryActive(false)
+            return
+        }
+        val targetPrimaryIndex = primaryIndex
+
+        fun applyExactPrimary(): Boolean {
+            val trackId = mpvTrackIdForSourceIndex(targetPrimaryIndex) ?: return false
+            if (mpv.currentSubtitleSelection()?.toIntOrNull() != trackId) {
+                mpv.selectSubtitleTrack(trackId)
+            }
+            subtitleController.syncPrimaryIndex(targetPrimaryIndex)
+            subtitleController.setNativePrimaryActive(true)
+            return true
+        }
+
+        if (applyExactPrimary()) return
+        val listener =
+            object : Player.Listener {
+                override fun onTracksChanged(tracks: Tracks) {
+                    if (
+                        playerHolder.existingPlayer !== mpv ||
+                            mpv.currentMediaItem?.mediaId != mediaId
+                    ) {
+                        mpv.removeListener(this)
+                        return
+                    }
+                    if (applyExactPrimary()) mpv.removeListener(this)
+                }
+            }
+        mpv.addListener(listener)
+        if (applyExactPrimary()) {
+            mpv.removeListener(listener)
+            return
+        }
+        viewModelScope.launch {
+            try {
+                delay(8_000L)
+                if (
+                    playerHolder.existingPlayer === mpv &&
+                        mpv.currentMediaItem?.mediaId == mediaId &&
+                        mpvTrackIdForSourceIndex(targetPrimaryIndex) == null
+                ) {
+                    Timber.w(
+                        "mpv 未找到切核前字幕源 index=%d，保留新内核自身选择",
+                        targetPrimaryIndex,
+                    )
+                }
+            } finally {
+                mpv.removeListener(listener)
+            }
+        }
     }
 
     // Scope subtitle memory by server, user and item.
@@ -3375,13 +3472,16 @@ constructor(
     }
 
     fun retryPlayerError() {
+        lastNetworkErrorMediaId = null
         // 2.0.3-A Bug 11：用户显式重试 = 重新给内核切换兜底一次机会
         playerHolder.backendSwitchCircuitBreaker.reset()
         val playerError = errorPolicy.current
         val sourceIntent =
             sessionOwner.failedSourceIntent?.takeIf {
                 playerError?.codeName == PLAYER_ERROR_SOURCE_RESOLUTION_FAILED ||
-                    playerError?.codeName == PLAYER_ERROR_STARTUP_SOURCE_FAILED
+                    playerError?.codeName == PLAYER_ERROR_STARTUP_SOURCE_FAILED ||
+                    (playerError?.codeName == PLAYER_ERROR_BACKEND_SWITCH_FAILED &&
+                        existingPlayer == null)
             }
         if (sourceIntent != null) {
             if (explicitExitController.isExited) return
@@ -3410,6 +3510,7 @@ constructor(
         position: Long,
         positionSource: PlaybackRetryPositionSource? = null,
         activePlayer: Player? = playerAccess.existingPlayer(),
+        resume: Boolean = true,
     ) {
         if (!playerAccess.isOpen()) return
         val active = activePlayer ?: return
@@ -3426,7 +3527,7 @@ constructor(
                 active.seekTo(mediaItemIndex, position)
             }
         }
-        active.play()
+        if (resume) active.play() else active.pause()
         refreshPlaybackSession()
     }
 
@@ -3472,36 +3573,65 @@ constructor(
         return switchBackendInPlace(next)
     }
 
-    /**
-     * 原地切换内核（W4-T3a-2）：手动切换、字幕提示条、错误回退与进度停滞回退共用这一条管线。
-     *
-     * 快照在同一会话内、切换之前采集（T3a-1 坑位：Exo 轨道 id 随轨道重建漂移），引擎实例的替换与恢复交给 [PlayerHolder]； 本方法只负责「采集 → 调管线 →
-     * 成功后重绑监听与字幕路由 → 写偏好」。
-     *
-     * 偏好**在成功之后**才写：失败时偏好保持旧内核，重启兜底路径（recreate）才会拿回同一内核，提示条「已保持原内核」才成立。
-     *
-     * @param positionOverrideMs 回退链带进来的权威位置（如进度停滞 handoff）；null 时用 `confirmedPosition` 口径。
-     * @param onEngineInstalled 新实例刚装好、**尚未 prepare** 时回调；宿主用它先把画面输出换到新实例（mpv 必需）。
-     */
+    /** 手动切换：成功后写默认内核；未显式改变设置时，新的播放尝试仍按偏好取内核。 */
     suspend fun switchBackendInPlace(
         target: String,
         positionOverrideMs: Long? = null,
+        sessionOnly: Boolean = false,
         onEngineInstalled: ((Player) -> Unit)? = null,
-    ): BackendSwitchResult {
+    ): BackendSwitchResult =
+        performBackendSwitch(
+                target = target,
+                positionOverrideMs = positionOverrideMs,
+                onEngineInstalled = onEngineInstalled,
+                sessionOnly = sessionOnly,
+            )
+            .result
+
+    private data class BackendSwitchExecution(
+        val result: BackendSwitchResult,
+        val snapshot: EngineSwitchSnapshot?,
+    )
+
+    /**
+     * 手动与自动共用的原地切换管线。
+     *
+     * 快照必须在替换实例前采集，自动路径只在当前播放会话内覆盖内核；只有手动路径在成功后写偏好。
+     */
+    private suspend fun performBackendSwitch(
+        target: String,
+        positionOverrideMs: Long?,
+        onEngineInstalled: ((Player) -> Unit)?,
+        sessionOnly: Boolean,
+        forceSoftwareDecode: Boolean = false,
+    ): BackendSwitchExecution {
         if (target != PLAYER_BACKEND_EXOPLAYER && target != PLAYER_BACKEND_MPV) {
-            return BackendSwitchResult.Failure("unknown-backend", keptPreviousBackend = true)
+            return BackendSwitchExecution(
+                BackendSwitchResult.Failure("unknown-backend", keptPreviousBackend = true),
+                snapshot = null,
+            )
         }
         if (!playerAccess.isOpen()) {
-            return BackendSwitchResult.Failure("player-closed", keptPreviousBackend = true)
+            return BackendSwitchExecution(
+                BackendSwitchResult.Failure("player-closed", keptPreviousBackend = true),
+                snapshot = null,
+            )
         }
         val activePlayer =
             playerAccess.existingPlayer()
-                ?: return BackendSwitchResult.Failure(
-                    "no-active-player",
-                    keptPreviousBackend = false,
+                ?: return BackendSwitchExecution(
+                    BackendSwitchResult.Failure(
+                        "no-active-player",
+                        keptPreviousBackend = false,
+                    ),
+                    snapshot = null,
                 )
         if (playerBackend == target && playerHolder.currentEngine != null) {
-            return BackendSwitchResult.Success(target)
+            if (!sessionOnly) {
+                appPreferences.setValue(appPreferences.playerBackend, target)
+                playerHolder.clearSessionOnlyBackend()
+            }
+            return BackendSwitchExecution(BackendSwitchResult.Success(target), snapshot = null)
         }
 
         val snapshot = captureEngineSwitchSnapshot(activePlayer, positionOverrideMs)
@@ -3514,14 +3644,22 @@ constructor(
             snapshot.audioTrack?.language ?: snapshot.audioTrack?.title,
             snapshot.subtitleTrack?.language ?: snapshot.subtitleTrack?.title,
         )
-        return when (
-            val outcome = playerHolder.switchBackendInPlace(target, snapshot, onEngineInstalled)
-        ) {
+        val outcome =
+            playerHolder.switchBackendInPlace(
+                target = target,
+                snapshot = snapshot,
+                onEngineInstalled = onEngineInstalled,
+                sessionOnly = sessionOnly,
+                forceSoftwareDecode = forceSoftwareDecode,
+            )
+        return when (outcome) {
             is EngineSwitchOutcome.Success -> {
-                appPreferences.setValue(appPreferences.playerBackend, target)
-                rebindAfterBackendSwitch(activePlayer)
-                Timber.i("原地切换内核成功：%s", target)
-                BackendSwitchResult.Success(target)
+                if (!sessionOnly) {
+                    appPreferences.setValue(appPreferences.playerBackend, target)
+                }
+                rebindAfterBackendSwitch(activePlayer, snapshot)
+                Timber.i("原地切换内核成功：%s sessionOnly=%s", target, sessionOnly)
+                BackendSwitchExecution(BackendSwitchResult.Success(target), snapshot)
             }
             is EngineSwitchOutcome.Failure -> {
                 Timber.w(
@@ -3531,10 +3669,218 @@ constructor(
                     outcome.reason,
                     outcome.rolledBack,
                 )
-                if (outcome.rolledBack) rebindAfterBackendSwitch(activePlayer)
-                BackendSwitchResult.Failure(outcome.reason, outcome.rolledBack)
+                if (outcome.rolledBack) rebindAfterBackendSwitch(activePlayer, snapshot)
+                BackendSwitchExecution(
+                    BackendSwitchResult.Failure(outcome.reason, outcome.rolledBack),
+                    snapshot,
+                )
             }
         }
+    }
+
+    /**
+     * 自动解码回退的正式入口。
+     *
+     * 只消费当前条目的一条待处理请求；切换完成后继续观察目标内核，直到确认首帧 + 实际推进 （或暂停态首帧 + 稳定暂停）、超时、报错或条目已切换。自动切换不写默认内核偏好。
+     */
+    suspend fun recoverAutomatically(
+        requestToken: String,
+        onEngineInstalled: (Player) -> Unit,
+    ): AutomaticPlaybackRecoveryResult {
+        if (!playerAccess.isOpen()) {
+            return AutomaticPlaybackRecoveryResult.Failed(
+                AutomaticPlaybackRecoveryFailure.PLAYER_CLOSED
+            )
+        }
+        val active =
+            playerAccess.existingPlayer()
+                ?: return AutomaticPlaybackRecoveryResult.Failed(
+                    AutomaticPlaybackRecoveryFailure.PLAYER_CLOSED
+                )
+        val mediaItem =
+            active.currentMediaItem
+                ?: return AutomaticPlaybackRecoveryResult.Failed(
+                    AutomaticPlaybackRecoveryFailure.STALE_REQUEST,
+                    cancelledForItemChange = true,
+                )
+        val itemId =
+            mediaItem.mediaId.let { raw -> runCatching { UUID.fromString(raw) }.getOrNull() }
+                ?: return AutomaticPlaybackRecoveryResult.Failed(
+                    AutomaticPlaybackRecoveryFailure.STALE_REQUEST,
+                    cancelledForItemChange = true,
+                )
+        val mediaSourceId =
+            mediaItem.mediaMetadata.extras?.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID)
+                ?: return AutomaticPlaybackRecoveryResult.Failed(
+                    AutomaticPlaybackRecoveryFailure.STALE_REQUEST,
+                    cancelledForItemChange = true,
+                )
+        val identity = PlaybackMediaIdentity(itemId, mediaSourceId)
+        val request =
+            automaticDecodeFallbackGate.consume(requestToken, identity, autoFallbackEnabled = true)
+                ?: return AutomaticPlaybackRecoveryResult.Failed(
+                    AutomaticPlaybackRecoveryFailure.STALE_REQUEST,
+                    cancelledForItemChange = true,
+                )
+        if (!appPreferences.getValue(appPreferences.playerAutoFallback)) {
+            reportBackendSwitchFailure()
+            return AutomaticPlaybackRecoveryResult.Failed(AutomaticPlaybackRecoveryFailure.DISABLED)
+        }
+        if (playerBackend == request.targetBackend) {
+            return AutomaticPlaybackRecoveryResult.Failed(
+                AutomaticPlaybackRecoveryFailure.STALE_REQUEST
+            )
+        }
+
+        activeAutomaticRecovery = request
+        activeAutomaticSourceBackend = playerBackend
+        var installedPlayer: Player? = null
+        var targetFrameCount = 0L
+        val frameListener =
+            object : Player.Listener {
+                override fun onRenderedFirstFrame() {
+                    targetFrameCount++
+                }
+            }
+        try {
+            val switch =
+                performBackendSwitch(
+                    target = request.targetBackend,
+                    positionOverrideMs = request.targetPositionMs,
+                    onEngineInstalled = { installed ->
+                        installedPlayer = installed
+                        // A fast source may render its only first-frame callback during prepare.
+                        installed.addListener(frameListener)
+                        onEngineInstalled(installed)
+                    },
+                    sessionOnly = true,
+                    forceSoftwareDecode = true,
+                )
+            if (activeAutomaticRecovery != request) {
+                return AutomaticPlaybackRecoveryResult.Failed(
+                    AutomaticPlaybackRecoveryFailure.STALE_REQUEST
+                )
+            }
+            if (switch.result !is BackendSwitchResult.Success) {
+                publishAutomaticRecoveryFailureOnce()
+                return AutomaticPlaybackRecoveryResult.Failed(
+                    AutomaticPlaybackRecoveryFailure.SWITCH_FAILED
+                )
+            }
+
+            val snapshot =
+                switch.snapshot
+                    ?: return AutomaticPlaybackRecoveryResult.Failed(
+                        AutomaticPlaybackRecoveryFailure.SWITCH_FAILED
+                    )
+            val tracker =
+                AutomaticPlaybackRecoveryTracker(
+                    request = request,
+                    playWhenReady = snapshot.isPlaying,
+                    firstFrameBaseline = 0L,
+                    startedAtMs = SystemClock.elapsedRealtime(),
+                )
+
+            while (true) {
+                delay(AUTOMATIC_RECOVERY_SAMPLE_INTERVAL_MS)
+                if (!playerAccess.isOpen()) {
+                    return AutomaticPlaybackRecoveryResult.Failed(
+                        AutomaticPlaybackRecoveryFailure.PLAYER_CLOSED
+                    )
+                }
+                val current = playerAccess.existingPlayer()
+                if (current == null) {
+                    return AutomaticPlaybackRecoveryResult.Failed(
+                        AutomaticPlaybackRecoveryFailure.PLAYER_CLOSED
+                    )
+                }
+                if (current !== installedPlayer || activeAutomaticRecovery != request) {
+                    return AutomaticPlaybackRecoveryResult.Failed(
+                        AutomaticPlaybackRecoveryFailure.STALE_REQUEST
+                    )
+                }
+                val currentItem = current.currentMediaItem
+                val currentItemId =
+                    currentItem?.mediaId?.let { raw ->
+                        runCatching { UUID.fromString(raw) }.getOrNull()
+                    }
+                val currentSourceId =
+                    currentItem?.mediaMetadata?.extras?.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID)
+                val observation =
+                    AutomaticPlaybackRecoveryObservation(
+                        itemId =
+                            currentItemId
+                                ?: return AutomaticPlaybackRecoveryResult.Failed(
+                                    AutomaticPlaybackRecoveryFailure.STALE_REQUEST,
+                                    cancelledForItemChange = true,
+                                ),
+                        mediaSourceId =
+                            currentSourceId
+                                ?: return AutomaticPlaybackRecoveryResult.Failed(
+                                    AutomaticPlaybackRecoveryFailure.STALE_REQUEST,
+                                    cancelledForItemChange = true,
+                                ),
+                        backend = playerBackend,
+                        enginePositionMs = confirmedPosition(current),
+                        playWhenReady = current.playWhenReady,
+                        isReady = current.playbackState == Player.STATE_READY,
+                        isBuffering = current.playbackState == Player.STATE_BUFFERING,
+                        firstFrameCount = targetFrameCount,
+                        hasPlayerError = errorPolicy.current != null,
+                    )
+                when (tracker.observe(observation, SystemClock.elapsedRealtime())) {
+                    AutomaticPlaybackRecoveryDecision.WAITING -> Unit
+                    AutomaticPlaybackRecoveryDecision.CONFIRMED -> {
+                        val confirmedPositionMs = confirmedPosition(current) ?: snapshot.positionMs
+                        return AutomaticPlaybackRecoveryResult.Confirmed(
+                            backend = request.targetBackend,
+                            itemId = request.itemId,
+                            mediaSourceId = request.mediaSourceId,
+                            targetPositionMs = request.targetPositionMs,
+                            confirmedPositionMs = confirmedPositionMs,
+                            paused = !snapshot.isPlaying,
+                        )
+                    }
+                    AutomaticPlaybackRecoveryDecision.STALE -> {
+                        return AutomaticPlaybackRecoveryResult.Failed(
+                            AutomaticPlaybackRecoveryFailure.STALE_REQUEST,
+                            cancelledForItemChange = true,
+                        )
+                    }
+                    AutomaticPlaybackRecoveryDecision.INTERRUPTED -> {
+                        return AutomaticPlaybackRecoveryResult.Failed(
+                            AutomaticPlaybackRecoveryFailure.USER_INTERRUPTED
+                        )
+                    }
+                    AutomaticPlaybackRecoveryDecision.FAILED -> {
+                        publishAutomaticRecoveryFailureOnce()
+                        return AutomaticPlaybackRecoveryResult.Failed(
+                            AutomaticPlaybackRecoveryFailure.PLAYBACK_ERROR
+                        )
+                    }
+                    AutomaticPlaybackRecoveryDecision.TIMED_OUT -> {
+                        publishAutomaticRecoveryFailureOnce()
+                        return AutomaticPlaybackRecoveryResult.Failed(
+                            AutomaticPlaybackRecoveryFailure.CONFIRMATION_TIMEOUT
+                        )
+                    }
+                }
+            }
+            error("automatic recovery observation ended without a terminal result")
+        } finally {
+            installedPlayer?.removeListener(frameListener)
+            if (activeAutomaticRecovery?.token == request.token) {
+                activeAutomaticRecovery = null
+                activeAutomaticSourceBackend = null
+            }
+        }
+    }
+
+    private fun publishAutomaticRecoveryFailureOnce() {
+        if (!playerAccess.isOpen()) return
+        if (errorPolicy.onPlaybackProgressExhausted() == null) return
+        publishPlayerError()
+        refreshPlaybackSession()
     }
 
     /** 切换前快照（设计定稿 §2 的八项）：位置 / 播放态 / 倍速 / 轨道 / 字幕延迟 / 音频延迟 / 字幕样式 / 比例 + 循环。 */
@@ -3544,6 +3890,15 @@ constructor(
     ): EngineSwitchSnapshot {
         val engine = playerHolder.currentEngine
         val appearance = readSubtitleAppearance()
+        val subtitleState = subtitleController.overlayState.value
+        val primarySubtitleSource =
+            subtitleState.primaryIndex?.let { index ->
+                subtitleState.sources.firstOrNull { it.index == index }
+            }
+        val secondarySubtitleSource =
+            subtitleState.secondaryIndex?.let { index ->
+                subtitleState.sources.firstOrNull { it.index == index }
+            }
         return EngineSwitchSnapshot(
             positionMs =
                 backendSwitchPosition(
@@ -3556,16 +3911,23 @@ constructor(
             playbackRate = activePlayer.playbackParameters.speed,
             repeatMode = activePlayer.repeatMode,
             resizeMode = appPreferences.getValue(appPreferences.playerResizeMode),
-            subtitleDelayMs =
-                engine?.getSubtitleDelay() ?: subtitleController.overlayState.value.delayMs,
+            subtitleDelayMs = engine?.getSubtitleDelay() ?: subtitleState.delayMs,
             audioDelayMs =
                 engine?.getAudioDelay()
                     ?: appPreferences.getValue(appPreferences.playerAudioDelayMs),
             subtitleStyle = appearance.primary,
             audioTrack = snapshotSelectedTrack(engine, EngineTrackType.AUDIO),
             subtitleTrack = snapshotSelectedTrack(engine, EngineTrackType.SUBTITLE),
+            subtitleSelection =
+                SubtitleSelectionSnapshot(
+                    primaryIndex = subtitleState.primaryIndex,
+                    secondaryIndex = subtitleState.secondaryIndex,
+                    disabledByUser = subtitleState.disabledByUser,
+                    primaryUri = primarySubtitleSource?.uri,
+                    secondaryUri = secondarySubtitleSource?.uri,
+                ),
             // 「关闭」语义只看自研管线：Exo 由 libass 接管时没有原生文字轨，不能当成用户关了字幕
-            subtitlesOff = subtitleController.overlayState.value.primaryIndex == null,
+            subtitlesOff = subtitleState.primaryIndex == null,
         )
     }
 
@@ -3585,7 +3947,10 @@ constructor(
      * 轨道参数只在这个位置下发一次——`addListener` 会立即回放当前状态，`onTracksChanged` 里的路由就是「快照恢复后的首次参数下发」，
      * 不在这里循环反复写（T3a-1 坑位：Exo `selectTrack(SUBTITLE)` 与 `applySubtitleRoutingParameters` 互相打架）。
      */
-    private fun rebindAfterBackendSwitch(previousPlayer: Player) {
+    private fun rebindAfterBackendSwitch(
+        previousPlayer: Player,
+        snapshot: EngineSwitchSnapshot,
+    ) {
         runCatching { previousPlayer.removeListener(this) }
         val activePlayer = playerHolder.existingPlayer ?: return
         // 字幕管线按**新内核**重建：Exo 走源清单渲染、mpv 走 native sid + 侧载 sub-add，两边源清单与注入时机不同。
@@ -3593,6 +3958,7 @@ constructor(
             applySubtitlePipelineForMedia(
                 mediaId,
                 pipelineSourcesFor(mediaId, currentPlaybackItem()),
+                snapshot.subtitleSelection,
             )
         }
         activePlayer.addListener(this)
@@ -4404,7 +4770,7 @@ internal object PlaybackSessionRules {
     ): PlayerViewModel.PlaybackSessionUi {
         val progressTerminal =
             state.terminal?.takeUnless { state.retryConsumed || suppressTerminal }
-        val showError = input.playWhenReady && input.hasPlayerError
+        val showError = input.hasPlayerError
         val showSeekFailure = !showError && input.hasSeekFailure
         return PlayerViewModel.PlaybackSessionUi(
             pauseWhenReady = input.playWhenReady,

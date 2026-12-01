@@ -90,6 +90,7 @@ import com.zhangwenkang.cinefin.presentation.player.rememberPlayerLayoutContext
 import com.zhangwenkang.cinefin.presentation.player.resolvePlayerThemeId
 import com.zhangwenkang.cinefin.presentation.player.resolveSyncPlayEpisodeAction
 import com.zhangwenkang.cinefin.presentation.player.syncPlayErrorReasonRes
+import com.zhangwenkang.cinefin.presentation.player.withDelayedRecoveryNotice
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.repository.catalog.CatalogReadPort
 import com.zhangwenkang.cinefin.settings.R as SettingsR
@@ -238,6 +239,10 @@ class PlayerActivity : BasePlayerActivity() {
     /** 引擎切换提示条（非阻断，无对话框）。 */
     private val backendSwitchNotice = mutableStateOf<BackendSwitchNotice?>(null)
 
+    private val slowAutomaticRecovery = mutableStateOf(false)
+    private var automaticRecoveryJob: Job? = null
+    private var automaticRecoveryInProgress = false
+
     /** W4-T8e：SyncPlay 非阻断提示条（换集拦截 2s / 建组·入组失败 3s / 被移出组 3s）。 */
     private val syncPlayNotice = mutableStateOf<String?>(null)
     private var syncPlayNoticeJob: Job? = null
@@ -252,8 +257,6 @@ class PlayerActivity : BasePlayerActivity() {
     private var backendSwitchJob: Job? = null
     private var backendSwitchNoticeJob: Job? = null
 
-    /** 已提示过的内核自愈事件序号（2.0.3-F1 P3-6）：同一条事件只提示一次。 */
-    private var handledBackendSelfHealId: Long = 0L
     private var backendSwitchHideJob: Job? = null
 
     /**
@@ -353,12 +356,15 @@ class PlayerActivity : BasePlayerActivity() {
         setContentView(binding.root)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        bindPlayerInstance(viewModel.player)
+        bindPlayerInstance(viewModel.existingPlayer)
         // 画面比例：沿用上次选过的档位（RESIZE_MODE_*，默认 0 = 适应屏幕）；两个内核都落到各自的输出通路
         applyResizeModeToKernel(appPreferences.getValue(appPreferences.playerResizeMode))
         // 设置面板（§1.9）与画面调整（§1.6）：偏好是唯一来源，进页面就按偏好还原
         // W19：解码面板的「播放内核」选中态以**实际生效内核**为准（PlayerHolder 实例优先，而不是偏好快照）
-        settingsController = PlayerSettingsController(appPreferences) { viewModel.playerBackend }
+        settingsController =
+            PlayerSettingsController(appPreferences, { viewModel.effectiveDecodeFallbackStage }) {
+                viewModel.playerBackend
+            }
         videoTransform.value = settingsController.readVideoTransform()
         configureSubtitleStyle()
 
@@ -550,13 +556,7 @@ class PlayerActivity : BasePlayerActivity() {
                     trickplayFrameAt = { position -> viewModel.trickplayFrameAt(position) },
                     showChapterMarkers = settingsController.state.chapterMarkers,
                     onRetry = viewModel::retryPlayerError,
-                    onSwitchBackend = { target ->
-                        requestBackendSwitch(
-                            target,
-                            reason = "manual-error-card",
-                            clearDecodeFallbackStage = true,
-                        )
-                    },
+                    onSwitchBackend = ::requestBackendSwitch,
                     onRegionsChanged = {
                         visible,
                         panelOpen,
@@ -635,7 +635,10 @@ class PlayerActivity : BasePlayerActivity() {
             ) {
                 BackendSwitchOverlay(
                     switching = backendSwitchScrim.value,
-                    notice = backendSwitchNotice.value,
+                    notice =
+                        if (slowAutomaticRecovery.value) {
+                            BackendSwitchNotice(getString(PlayerR.string.player_automatic_recovery))
+                        } else backendSwitchNotice.value,
                 )
             }
         }
@@ -680,10 +683,42 @@ class PlayerActivity : BasePlayerActivity() {
                 },
             )
 
+        automaticRecoveryJob = lifecycleScope.launch {
+            viewModel.automaticRecoveryRequests.collect { request ->
+                backendSwitchJob?.join()
+                automaticRecoveryInProgress = true
+                var installed = false
+                try {
+                    withDelayedRecoveryNotice(
+                        onVisibilityChanged = { visible ->
+                            slowAutomaticRecovery.value = visible
+                            refreshBackendSwitchLayer()
+                        }
+                    ) {
+                        viewModel.recoverAutomatically(request.token) { player ->
+                            installed = true
+                            bindPlayerInstance(player)
+                        }
+                    }
+                } finally {
+                    automaticRecoveryInProgress = false
+                    if (installed && !isFinishing) refreshPlaybackBindings()
+                }
+            }
+        }
+
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     viewModel.uiState.collect { uiState ->
+                        val active = viewModel.existingPlayer
+                        if (active !== playerInstance.value) {
+                            bindPlayerInstance(active)
+                            applyResizeModeToKernel(
+                                appPreferences.getValue(appPreferences.playerResizeMode)
+                            )
+                            settingsController.refresh()
+                        }
                         // B8：UiState 里带 mediaInfo.path（转码直链含 ApiKey），先脱敏再打
                         Timber.d(redactUrlSecrets(uiState.toString()))
                         uiState.apply {
@@ -711,67 +746,14 @@ class PlayerActivity : BasePlayerActivity() {
                     }
                 }
 
-                /*
-                 * 2.0.3-F1（P3-6）：内核自愈不能静默——持久化内核建不出来被自动换成 ExoPlayer 时，
-                 * 用既有的内核切换提示条（非阻断）告诉用户。StateFlow 里保留最近一次事件，
-                 * 因此播放页重建后也能补提示一次；用递增 id 去重，避免重组 / 重订阅反复弹。
-                 */
-                launch {
-                    viewModel.backendSelfHeal.collect { selfHeal ->
-                        if (selfHeal == null || selfHeal.id <= handledBackendSelfHealId) {
-                            return@collect
-                        }
-                        handledBackendSelfHealId = selfHeal.id
-                        Timber.w(
-                            "内核自愈：%s 不可用，已切换为 %s（id=%d）",
-                            selfHeal.failedBackend,
-                            selfHeal.recoveredBackend,
-                            selfHeal.id,
-                        )
-                        showBackendSwitchNotice(
-                            getString(
-                                PlayerR.string.player_backend_switch_self_healed,
-                                engineLabel(selfHeal.recoveredBackend),
-                            ),
-                            holdMs = SWITCH_FAILURE_NOTICE_MS,
-                        )
-                        // 提示过就消费掉：播放页重建（换内核 / 转码重启）不会把旧事件再弹一遍
-                        viewModel.consumeBackendSelfHeal(selfHeal.id)
-                    }
-                }
-
                 playbackEventsJob = launch {
-                    val delayedEvents =
-                        viewModel.createDelayedPlayerEventDispatcher(
-                            onFallbackToMpv = {
-                                requestBackendSwitch(
-                                    PlayerViewModel.PLAYER_BACKEND_MPV,
-                                    reason = "fallback-mpv",
-                                    clearDecodeFallbackStage = false,
-                                )
-                            },
-                            onRestartWithServerTranscode = {
-                                restartPlaybackKeepingPosition("fallback=server-transcode")
-                            },
-                            onFallbackToSoftware = {
-                                requestBackendSwitch(
-                                    PlayerViewModel.PLAYER_BACKEND_MPV,
-                                    reason = "fallback-software",
-                                    clearDecodeFallbackStage = false,
-                                )
-                            },
-                            onFallbackToExoForProgressStall = { requestToken ->
-                                switchBackendForProgressStall(requestToken)
-                            },
-                        )
                     viewModel.eventsChannelFlow.collect { event ->
                         when (event) {
                             is PlayerEvents.NavigateBack -> finishPlayback()
                             is PlayerEvents.FallbackToMpv,
                             is PlayerEvents.RestartWithServerTranscode,
                             is PlayerEvents.FallbackToSoftware,
-                            is PlayerEvents.FallbackToExoForProgressStall ->
-                                delayedEvents.dispatch(event)
+                            is PlayerEvents.FallbackToExoForProgressStall -> Unit
                             // 字幕外观变化：同步给 PlayerView 的原生字幕（图形字幕 / 兜底路径）
                             is PlayerEvents.SubtitleStyleChanged -> configureSubtitleStyle()
                             is PlayerEvents.IsPlayingChanged -> {
@@ -1126,44 +1108,27 @@ class PlayerActivity : BasePlayerActivity() {
             ?: androidx.media3.common.C.TIME_UNSET
     }
 
-    /**
-     * 切内核的唯一入口（W4-T3a-2）：手动切换（解码面板 / 错误卡片 / 字幕提示条）与自动回退共用同一条原地切换管线。
-     *
-     * 全程无对话框：开始即出遮罩（`scrim @ 90%`）与「正在切换到 X 内核…」提示条；成功换「已切换」1.5s， 失败换「切换失败，已保持原内核」3s。管线异常时回退旧
-     * recreate 路径一次（偏好未改写，重启后仍是原内核）。
-     *
-     * W18（用户实测反馈）：**手动选内核不等于关掉回退链**——手动路径把回退档位清回第 1 档（用户显式选择优先，链路从头走）； 回退链自己的两档（mpv /
-     * 本地软解）不清档位，档位语义由调用方决定。
-     *
-     * @param positionOverrideMs 回退链带进来的权威位置（进度停滞 handoff）；null 时用 `confirmedPosition` 口径。
-     * @param restartTarget 兜底重启要对准的条目；null 时现取当前条目。
-     */
-    private fun requestBackendSwitch(
-        target: String,
-        reason: String,
-        clearDecodeFallbackStage: Boolean,
-        positionOverrideMs: Long? = null,
-        restartTarget: PlayerRestartTarget? = null,
-    ) {
-        if (backendSwitchJob?.isActive == true) {
-            Timber.d("引擎切换进行中，忽略重复请求：%s（%s）", target, reason)
+    /** 用户从错误卡或字幕提示条主动选择备用内核。 */
+    private fun requestBackendSwitch(target: String) {
+        if (automaticRecoveryInProgress || backendSwitchJob?.isActive == true) {
+            Timber.d("引擎切换进行中，忽略重复请求：%s", target)
             return
         }
         if (viewModel.existingPlayer == null) {
-            Timber.d("没有活动实例，忽略引擎切换请求：%s（%s）", target, reason)
+            Timber.d("没有活动实例，忽略引擎切换请求：%s", target)
             return
         }
         if (target == viewModel.playerBackend) {
-            Timber.d("已经是 %s 内核，忽略切换请求（%s）", target, reason)
+            Timber.d("已经是 %s 内核，忽略切换请求", target)
             return
         }
         viewModel.cancelProgressFallback()
-        if (clearDecodeFallbackStage) viewModel.clearDecodeFallback()
+        viewModel.clearDecodeFallback()
         // 兜底重启要用「切换前」的位置与条目：管线失败后实例可能已回滚或已换，再读会拿到别的值。
-        val fallbackPosition = positionOverrideMs ?: currentConfirmedPosition()
-        val fallbackTarget = restartTarget ?: currentRestartTarget()
+        val fallbackPosition = currentConfirmedPosition()
+        val fallbackTarget = currentRestartTarget()
         val label = engineLabel(target)
-        Timber.d("原地切换内核（%s）：-> %s", reason, target)
+        Timber.d("手动切换内核：%s", target)
 
         backendSwitchScrim.value = true
         showBackendSwitchNotice(getString(PlayerR.string.player_backend_switch_switching, label))
@@ -1171,31 +1136,27 @@ class PlayerActivity : BasePlayerActivity() {
             val result =
                 viewModel.switchBackendInPlace(
                     target = target,
-                    positionOverrideMs = positionOverrideMs,
+                    sessionOnly = true,
                     // 新实例一装好就把画面输出换过去（mpv 的 vo 在 load 时绑定输出，晚挂 surface 会卡帧）
                     onEngineInstalled = { installed -> bindPlayerInstance(installed) },
                 )
             when (result) {
                 is BackendSwitchResult.Success -> {
                     backendSwitchScrim.value = false
-                    bindPlayerInstance(viewModel.existingPlayer)
-                    // 通知 / 锁屏的 MediaSession 持有的是实例引用：换实例后要让服务重新对齐（不重启服务、不重建页面）
-                    realignPlaybackSession()
-                    // 画面比例落在两个内核各自的通路（PlayerView / mpv keepaspect）上
-                    applyResizeModeToKernel(
-                        appPreferences.getValue(appPreferences.playerResizeMode)
-                    )
-                    // 原生图形字幕走 PlayerView 的 captions 样式
-                    configureSubtitleStyle()
-                    settingsController.refresh()
+                    refreshPlaybackBindings()
                     showBackendSwitchNotice(
                         getString(PlayerR.string.player_backend_switch_switched),
                         holdMs = SWITCH_SUCCESS_NOTICE_MS,
                     )
-                    Timber.i("原地切换内核完成（%s）：%s", reason, target)
+                    Timber.i("手动切换内核完成：%s", target)
                 }
                 is BackendSwitchResult.Failure -> {
                     backendSwitchScrim.value = false
+                    if (result.reason == "session-changed") {
+                        backendSwitchNotice.value = null
+                        refreshBackendSwitchLayer()
+                        return@launch
+                    }
                     // 回滚到旧实例：画面输出也跟着还回去
                     bindPlayerInstance(viewModel.existingPlayer)
                     showBackendSwitchNotice(
@@ -1215,8 +1176,7 @@ class PlayerActivity : BasePlayerActivity() {
                             keptPreviousBackend = result.keptPreviousBackend,
                         )
                     Timber.w(
-                        "原地切换内核失败（%s）：reason=%s keptPrevious=%s restart=%s",
-                        reason,
+                        "手动切换内核失败：reason=%s keptPrevious=%s restart=%s",
                         result.reason,
                         result.keptPreviousBackend,
                         plan.restart,
@@ -1244,6 +1204,16 @@ class PlayerActivity : BasePlayerActivity() {
                 }
             }
         }
+    }
+
+    private fun refreshPlaybackBindings() {
+        bindPlayerInstance(viewModel.existingPlayer)
+        if (viewModel.existingPlayer != null) {
+            realignPlaybackSession()
+            applyResizeModeToKernel(appPreferences.getValue(appPreferences.playerResizeMode))
+            configureSubtitleStyle()
+        }
+        settingsController.refresh()
     }
 
     /** 内核显示名（提示条文案用）：与解码面板里的内核名同一来源。 */
@@ -1276,13 +1246,21 @@ class PlayerActivity : BasePlayerActivity() {
      */
     private fun refreshBackendSwitchLayer() {
         backendSwitchHideJob?.cancel()
-        if (backendSwitchScrim.value || backendSwitchNotice.value != null) {
+        if (
+            slowAutomaticRecovery.value ||
+                backendSwitchScrim.value ||
+                backendSwitchNotice.value != null
+        ) {
             binding.backendSwitchCompose.visibility = View.VISIBLE
             return
         }
         backendSwitchHideJob = lifecycleScope.launch {
             delay(SWITCH_LAYER_HIDE_DELAY_MS)
-            if (!backendSwitchScrim.value && backendSwitchNotice.value == null) {
+            if (
+                !slowAutomaticRecovery.value &&
+                    !backendSwitchScrim.value &&
+                    backendSwitchNotice.value == null
+            ) {
                 binding.backendSwitchCompose.visibility = View.GONE
             }
         }
@@ -1453,34 +1431,6 @@ class PlayerActivity : BasePlayerActivity() {
     private fun realignPlaybackSession() {
         runCatching { startService(Intent(this, CinefinPlaybackService::class.java)) }
             .onFailure { Timber.w(it, "播放会话对齐失败：通知 / 锁屏可能短暂失联") }
-    }
-
-    /**
-     * mpv remote/HLS progress watchdog 的唯一自动接管出口。
-     *
-     * 这里不重新解析条目：ViewModel 已校验 request 仍属于当前 generation，并把当前 Episode + mediaSourceId 冻结在 handoff
-     * 中。手交位置作为快照位置进原地切换管线；失败才回退旧重启路径。
-     */
-    private fun switchBackendForProgressStall(requestToken: String) {
-        val handoff = viewModel.consumeProgressFallback(requestToken) ?: return
-        Timber.i(
-            "Progress stall switched backend to ExoPlayer item=%s source=%s position=%d",
-            handoff.itemId,
-            handoff.mediaSourceId,
-            handoff.positionMs,
-        )
-        requestBackendSwitch(
-            target = PlayerViewModel.PLAYER_BACKEND_EXOPLAYER,
-            reason = "progress-stall",
-            clearDecodeFallbackStage = false,
-            positionOverrideMs = handoff.positionMs,
-            restartTarget =
-                PlayerRestartTarget(
-                    itemId = handoff.itemId.toString(),
-                    itemKind = handoff.itemKind,
-                    mediaSourceId = handoff.mediaSourceId,
-                ),
-        )
     }
 
     /**
@@ -1728,11 +1678,6 @@ class PlayerActivity : BasePlayerActivity() {
         restartPlaybackKeepingPosition("decode mode=$mode")
     }
 
-    /**
-     * 「失败自动回退」开关（W19 用户新需求）：开 = 既有回退链（硬解 → 服务器转码 → mpv 软解）； 关 = 强制使用所选内核，失败只提示错误（不切换、不重启）。
-     *
-     * 关闭时顺带清空回退档位与重启守卫：面板的「当前档位」与「强制所选内核」语义一致，下一次失败直接进错误卡片。
-     */
     private fun selectAutoFallback(enabled: Boolean) {
         settingsController.setAutoFallback(enabled)
         if (!enabled) {
@@ -1848,6 +1793,7 @@ class PlayerActivity : BasePlayerActivity() {
     }
 
     private fun finishPlayback() {
+        automaticRecoveryJob?.cancel()
         playbackEventsJob?.cancel()
         playbackEventsJob = null
         segmentPollJob?.cancel()

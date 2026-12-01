@@ -125,6 +125,9 @@ class PlayerSettingsController(
     /**
      * W19：解码面板「播放内核」选中态的数据源——优先实际生效的内核（PlayerHolder 实例）， 而不是偏好快照；实例与偏好短暂不一致时（如回退链刚切内核）面板也不会显示错内核。
      */
+    private val effectiveFallbackStage: () -> Int = {
+        appPreferences.getValue(appPreferences.playerDecodeFallbackStage)
+    },
     private val effectiveBackend: () -> String = {
         appPreferences.getValue(appPreferences.playerBackend)
     },
@@ -294,7 +297,7 @@ class PlayerSettingsController(
             verticalSensitivity =
                 appPreferences.getValue(appPreferences.playerGesturesVerticalSensitivity),
             decodeMode = appPreferences.getValue(appPreferences.playerDecodeMode),
-            decodeFallbackStage = appPreferences.getValue(appPreferences.playerDecodeFallbackStage),
+            decodeFallbackStage = effectiveFallbackStage(),
             toneMapping =
                 PlayerToneMapping.normalize(
                     appPreferences.getValue(PlayerExtraPreferences.toneMapping)
@@ -806,10 +809,7 @@ internal fun PlayerDecodePanel(
                 caption =
                     stringResource(PlayerR.string.player_controls_decode_auto_fallback_caption),
                 checked = settings.autoFallback,
-                onCheckedChange = { enabled ->
-                    controller.setAutoFallback(enabled)
-                    onAutoFallbackChange(enabled)
-                },
+                onCheckedChange = onAutoFallbackChange,
             )
             Text(
                 text =

@@ -25,6 +25,30 @@ import com.zhangwenkang.cinefin.core.presentation.theme.CinefinMotion
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinShapes
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalCinefinColors
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+internal suspend fun withDelayedRecoveryNotice(
+    onVisibilityChanged: (Boolean) -> Unit,
+    recover: suspend () -> Unit,
+) = coroutineScope {
+    val notice = launch {
+        delay(800)
+        onVisibilityChanged(true)
+        try {
+            awaitCancellation()
+        } finally {
+            onVisibilityChanged(false)
+        }
+    }
+    try {
+        recover()
+    } finally {
+        notice.cancel()
+    }
+}
 
 /**
  * 引擎原地切换的淡入遮罩 + 非阻断提示条（W4-T3a-2，VIDEO-07/34）。

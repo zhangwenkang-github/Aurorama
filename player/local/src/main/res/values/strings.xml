@@ -185,6 +185,7 @@
     <string name="player_seek_timeout_title">Seek timed out</string>
     <string name="player_seek_failure_message">The player did not confirm this seek. Try again.</string>
     <string name="player_controls_error_switch_backend">Switch to %1$s</string>
+    <string name="player_automatic_recovery">Recovering playback…</string>
     <string name="player_backend_switch_switching">Switching to the %1$s engine…</string>
     <string name="player_backend_switch_switched">Switched</string>
     <string name="player_backend_switch_failed">Switch failed — previous engine kept</string>
@@ -338,7 +339,7 @@
     <string name="player_controls_decode_kernel_caption">Switches in place: position and selected tracks are kept</string>
     <string name="player_controls_decode_strategy">Decoding strategy</string>
     <string name="player_controls_decode_hardware">Hardware first</string>
-    <string name="player_controls_decode_hardware_caption">Local hardware decoding; on failure asks the server to transcode, then falls back to software</string>
+    <string name="player_controls_decode_hardware_caption">Prefer hardware decoding on this device</string>
     <string name="player_controls_decode_software">Software only</string>
     <string name="player_controls_decode_software_caption">FFmpeg / mpv software decoding, highest compatibility and power draw</string>
     <string name="player_controls_decode_stage_active">Active: %1$s</string>
@@ -349,7 +350,7 @@
     <string name="player_controls_decode_stage_server">Server transcode</string>
     <string name="player_controls_decode_fallback">Fallback on failure</string>
     <string name="player_controls_decode_auto_fallback">Auto fallback</string>
-    <string name="player_controls_decode_auto_fallback_caption">On: fall back automatically (hardware → server transcode → mpv software). Off: keep the selected core and only show the error.</string>
+    <string name="player_controls_decode_auto_fallback_caption">Try another engine once for this item if decoding fails. Your default engine stays the same.</string>
     <string name="player_controls_decode_active">Software decoding</string>
     <!-- W4-T3b：mpv 色调映射三档（算法名不翻译）+ 设备能力只读区（HDR 四类 / 当前 hwdec） -->
     <string name="player_controls_decode_tone_mapping">Tone mapping (mpv)</string>

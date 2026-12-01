@@ -3,12 +3,19 @@ package com.zhangwenkang.cinefin.presentation.player
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Bundle
 import android.os.SystemClock
+import android.text.TextUtils
 import android.widget.Toast
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.Tracks
 import com.zhangwenkang.cinefin.api.JellyfinApi
 import com.zhangwenkang.cinefin.player.local.domain.PlaybackCoordinatorImpl
 import com.zhangwenkang.cinefin.player.local.domain.PlaybackPositionWriter
@@ -31,19 +38,24 @@ import java.io.IOException
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -196,6 +208,89 @@ class PlayerSourceFailureRecoveryTest {
         assertEquals(attempts[0].sourceIntentId, attempts[1].sourceIntentId)
     }
 
+    @Test
+    fun `repeated HTTP 500 retries the same engine once and leaves one source error`() =
+        runBlocking {
+            val harness =
+                harness(mediaItem = MediaItem.Builder().setMediaId(ITEM_ID.toString()).build())
+            var switchRequests = 0
+            val observer =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    harness.viewModel.automaticRecoveryRequests.collect { switchRequests++ }
+                }
+            try {
+                val error =
+                    PlaybackException(
+                        "HTTP 500",
+                        null,
+                        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                    )
+                harness.viewModel.onPlayerError(error)
+                pump(harness.dispatcher)
+                assertNull(harness.viewModel.uiState.value.playerError)
+                assertEquals(1, harness.prepareCalls.get())
+
+                repeat(3) { harness.viewModel.onPlayerError(error) }
+                pump(harness.dispatcher)
+                val card = requireNotNull(harness.viewModel.uiState.value.playerError)
+                assertEquals("STARTUP_SOURCE_FAILED", card.codeName)
+                assertFalse(card.canSwitchBackend)
+                assertEquals(PlayerViewModel.PLAYER_BACKEND_EXOPLAYER, card.backend)
+                assertEquals(1, harness.prepareCalls.get())
+                assertEquals(0, switchRequests)
+                assertEquals(0, harness.toastCalls.get())
+            } finally {
+                observer.cancel()
+            }
+        }
+
+    @Test
+    fun `decoder error on a paused known video issues one request for its item source and position`() =
+        runBlocking {
+            mockkStatic(TextUtils::class)
+            every { TextUtils.isEmpty(any()) } answers { firstArg<CharSequence?>().isNullOrEmpty() }
+            val source = "episode-source"
+            val extras = mockk<Bundle> { every { getString(any()) } returns source }
+            val item =
+                MediaItem.Builder()
+                    .setMediaId(ITEM_ID.toString())
+                    .setMediaMetadata(MediaMetadata.Builder().setExtras(extras).build())
+                    .build()
+            val tracks =
+                Tracks(
+                    listOf(
+                        Tracks.Group(
+                            TrackGroup(Format.Builder().setSampleMimeType("video/hevc").build()),
+                            false,
+                            intArrayOf(C.FORMAT_HANDLED),
+                            booleanArrayOf(true),
+                        )
+                    )
+                )
+            val harness =
+                harness(mediaItem = item) { player ->
+                    every { player.currentTimeline } returns
+                        mockk<Timeline> { every { isEmpty } returns false }
+                    every { player.playbackState } returns Player.STATE_READY
+                    every { player.currentTracks } returns tracks
+                    every { player.currentPosition } returns 789_000L
+                }
+            val failure =
+                PlaybackException(
+                    "Decoder unavailable",
+                    null,
+                    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                )
+            repeat(2) { harness.viewModel.onPlayerError(failure) }
+            val request = withTimeout(2_000) { harness.viewModel.automaticRecoveryRequests.first() }
+            assertEquals(ITEM_ID, request.itemId)
+            assertEquals(source, request.mediaSourceId)
+            assertEquals(789_000L, request.targetPositionMs)
+            assertFalse(request.playWhenReady)
+            assertEquals(PlayerViewModel.PLAYER_BACKEND_MPV, request.targetBackend)
+            assertNull(harness.viewModel.uiState.value.playerError)
+        }
+
     private fun startupSourceTimeout(): PlaybackException =
         PlaybackException(
             "source timeout",
@@ -203,7 +298,11 @@ class PlayerSourceFailureRecoveryTest {
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
         )
 
-    private fun harness(hangSource: Boolean = false, mediaItem: MediaItem? = null): Harness {
+    private fun harness(
+        hangSource: Boolean = false,
+        mediaItem: MediaItem? = null,
+        configurePlayer: (Player) -> Unit = {},
+    ): Harness {
         val dispatcher = StandardTestDispatcher()
         Dispatchers.setMain(dispatcher)
         mockkStatic(SystemClock::class)
@@ -251,6 +350,7 @@ class PlayerSourceFailureRecoveryTest {
             }
         val seekSink = mockk<PlaybackSeekSink>(relaxed = true)
         every { seekSink.stateFlow } returns MutableStateFlow(SeekState.Idle)
+        configurePlayer(player)
         val playlistManager = mockk<PlaylistManager>(relaxed = true)
         val playerHolder = mockk<PlayerHolder>(relaxed = true)
         every { playerHolder.player } returns player

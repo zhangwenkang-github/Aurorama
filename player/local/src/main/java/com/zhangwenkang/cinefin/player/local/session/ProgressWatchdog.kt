@@ -1,6 +1,5 @@
 package com.zhangwenkang.cinefin.player.local.session
 
-import com.zhangwenkang.cinefin.player.local.domain.PlayerProgressFallbackController
 import com.zhangwenkang.cinefin.player.local.domain.PlayerProgressFallbackInput
 import com.zhangwenkang.cinefin.player.local.domain.PlayerProgressFallbackRequest
 import com.zhangwenkang.cinefin.player.local.domain.PlayerProgressRecoveryController
@@ -23,8 +22,8 @@ import java.util.UUID
  *
  * 输出是 [WatchdogPlan]——一份有序计划，ViewModel 按序执行副作用（写回会话状态、retain 恢复 job、发事件、cancel / start 恢复、UI 投影）。
  *
- * 持有进度兜底（[PlayerProgressFallbackController]）与进度恢复（[PlayerProgressRecoveryController]）两个控制器；ViewModel
- * 只经本类转发。
+ * 只持有进度恢复（[PlayerProgressRecoveryController]）。裸无推进与共用源故障不再触发换核， 必须由当前内核做有限重试；旧的 fallback
+ * 字段仅为宿主编译兼容保留且恒为空。
  *
  * 决策顺序与 T3b 之前的 `refreshPlaybackSession` 逐行等价：terminal 仍只由 [PlaybackSessionRules.advance]
  * 产生，兜底与恢复的调用时序、短路条件不变。
@@ -33,14 +32,12 @@ import java.util.UUID
  * 已确立的反向依赖，后续任务再搬迁）。
  */
 internal class ProgressWatchdog {
-    private val fallbackController = PlayerProgressFallbackController()
     private val recoveryController = PlayerProgressRecoveryController()
 
     /**
      * 推进一个看门狗周期：判定顺序固定为
      *
-     * ① `advance` 推进会话状态（terminal 唯一起源）→ ② 恢复 job 归属判定 → ③ 兜底评估 → ④ 恢复观察 → ⑤ 抑制判定 → ⑥ 恢复启动 → ⑦ UI
-     * 投影。
+     * ① `advance` 推进会话状态（terminal 唯一起源）→ ② 恢复 job 归属判定 → ③ 恢复观察 → ④ 原内核恢复启动 → ⑤ UI 投影。
      *
      * ②/④ 的控制器清除在本类内完成（控制器归本类所有），ViewModel 只按计划清理协程侧。
      */
@@ -57,15 +54,14 @@ internal class ProgressWatchdog {
                 currentSessionKey = sessionKey,
             )
         if (!retainsOwnership) recoveryController.cancel()
-        val fallbackRequest =
-            fallbackController.evaluate(input.fallback.toInput(session.playWhenReady, terminal))
         val recoveryInput = input.recoveryInput(next)
         val observation = recoveryController.observe(recoveryInput)
         val cancelRecovery =
             observation.phase == PlayerProgressRecoveryPhase.CONFIRMED ||
                 observation.phase == PlayerProgressRecoveryPhase.CANCELLED
         if (cancelRecovery) recoveryController.cancel()
-        val suppressTerminal = fallbackController.suppressesTerminal(sessionKey)
+        // 裸无推进和共用源故障只允许原内核有限重试；换核只能由明确编解码错误的自动门禁发起。
+        val suppressTerminal = false
         val ownershipActive = input.recoveryOwnership.active && retainsOwnership && !cancelRecovery
         val startRecovery =
             if (terminal != null && !suppressTerminal && !ownershipActive) {
@@ -76,7 +72,7 @@ internal class ProgressWatchdog {
         return WatchdogPlan(
             newSessionState = next,
             retainTerminal = terminal,
-            fallbackEventToken = fallbackRequest?.token,
+            fallbackEventToken = null,
             cancelRecovery = cancelRecovery,
             startRecovery = startRecovery,
             suppressTerminal = suppressTerminal,
@@ -90,7 +86,9 @@ internal class ProgressWatchdog {
     }
 
     /** 进度兜底事件发送失败：本代次不再重发。 */
-    fun cancelFallback() = fallbackController.cancelCurrentGeneration()
+    fun cancelFallback() {
+        // 兼容旧宿主的空实现；进度停滞不再产生自动换核请求。
+    }
 
     /** 兜底事件被播放页接受：只有仍匹配当前快照的请求才算兑现。 */
     fun consumeFallback(
@@ -98,8 +96,7 @@ internal class ProgressWatchdog {
         snapshot: ProgressFallbackSnapshot,
         playWhenReady: Boolean,
         terminal: PlayerViewModel.PlaybackRecovery?,
-    ): PlayerProgressFallbackRequest? =
-        fallbackController.consume(requestToken, snapshot.toInput(playWhenReady, terminal))
+    ): PlayerProgressFallbackRequest? = null
 
     /** 显式退出 / 新起播：连恢复状态一起清空（协程侧由 ViewModel 另行 cancel）。 */
     fun cancelRecovery() = recoveryController.cancel()

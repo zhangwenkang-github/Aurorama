@@ -229,7 +229,7 @@ class AppPreferences @Inject constructor(val sharedPreferences: SharedPreference
      */
     val playerDecodeFallbackGuard = Preference("pref_player_decode_fallback_guard", "")
 
-    /** 播放失败时是否自动回退：开 = 硬解 → 服务器转码 → mpv 软解；关 = 强制所选内核，失败只提示错误（默认开） */
+    /** 允许当前条目在明确的解码故障后尝试一次备用内核（默认开启）。 */
     val playerAutoFallback = Preference("pref_player_auto_fallback", true)
 
     // Downloads

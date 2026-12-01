@@ -138,4 +138,16 @@ class ErrorPolicyTest {
         assertNull(policy.current)
         assertEquals(1, policy.startupSourceAttempts)
     }
+
+    @Test
+    fun `播放中无推进耗尽只发布一次非起播错误`() {
+        val policy = policy()
+
+        val first = requireNotNull(policy.onPlaybackProgressExhausted())
+
+        assertEquals(PLAYER_ERROR_PLAYBACK_STALLED, first.codeName)
+        assertSame(first, policy.current)
+        assertNull(policy.onPlaybackProgressExhausted())
+        assertSame(first, policy.current)
+    }
 }

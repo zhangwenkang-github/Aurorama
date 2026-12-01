@@ -801,7 +801,7 @@ fun PlayerControlOverlay(
     videoTransform: PlayerVideoTransform,
     /** 解码策略（硬解优先 / 仅软解）：由 Activity 落偏好并重启播放页让两个内核重新创建实例（W12 反馈 B） */
     onSelectDecodeMode: (String) -> Unit = {},
-    /** 失败自动回退开关（W19）：开 = 既有回退链；关 = 强制所选内核，失败只提示错误 */
+    /** 允许本次播放在解码失败时尝试备用内核。 */
     onAutoFallbackChange: (Boolean) -> Unit = {},
     /** mpv 换硬件解码：即时写 mpv 属性 */
     onSelectMpvHwdec: (String) -> Unit,
@@ -1374,6 +1374,7 @@ fun PlayerControlOverlay(
                             // 出错时中央大控件让位给错误卡片，避免「点了没反应」的假按钮
                             PlayerErrorCard(
                                 error = playerError,
+                                onBack = onBack,
                                 onRetry = onRetry,
                                 onSwitchBackend = onSwitchBackend,
                                 onRescanLocalLibrary = onRescanLocalLibrary,
@@ -2313,11 +2314,13 @@ private fun SeekFailureCard(
 /**
  * 播放失败卡片：说明 + 重试 + 换内核。
  *
- * 只在 ExoPlayer 内核会走到（mpv 目前不上报错误，见 docs/PLAYER_PLAN.md）； 说明最多三行，按钮命中区 ≥48dp，配色沿用墨底 + 发丝线，不用阴影。
+ * 说明最多三行，按钮命中区 ≥48dp，配色沿用墨底 + 发丝线，不用阴影。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlayerErrorCard(
     error: PlayerErrorInfo,
+    onBack: () -> Unit,
     onRetry: () -> Unit,
     onSwitchBackend: (String) -> Unit,
     onRescanLocalLibrary: () -> Unit = {},
@@ -2370,7 +2373,11 @@ private fun PlayerErrorCard(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(modifier = Modifier.height(CinefinSpacing.Space5))
-        Row(horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space3)) {
+        FlowRow(
+            horizontalArrangement =
+                Arrangement.spacedBy(CinefinSpacing.Space3, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
+        ) {
             ErrorActionButton(
                 text =
                     stringResource(
@@ -2383,14 +2390,21 @@ private fun PlayerErrorCard(
                 primary = true,
                 onClick = if (safUnavailable) onRescanLocalLibrary else onRetry,
             )
+            if (error.canSwitchBackend) {
+                ErrorActionButton(
+                    text =
+                        stringResource(
+                            PlayerR.string.player_controls_error_switch_backend,
+                            targetLabel,
+                        ),
+                    primary = false,
+                    onClick = { onSwitchBackend(targetBackend) },
+                )
+            }
             ErrorActionButton(
-                text =
-                    stringResource(
-                        PlayerR.string.player_controls_error_switch_backend,
-                        targetLabel,
-                    ),
+                text = stringResource(CoreR.string.nav_back),
                 primary = false,
-                onClick = { onSwitchBackend(targetBackend) },
+                onClick = onBack,
             )
         }
     }

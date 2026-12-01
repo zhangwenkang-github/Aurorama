@@ -20,4 +20,5 @@ data class PlayerErrorInfo(
      * 错误卡片据此把起播失败文案换成「文件可能已被移动或授权失效」并给「重新扫描媒体库」动作。
      */
     val isLocalSource: Boolean = false,
+    val canSwitchBackend: Boolean = false,
 )

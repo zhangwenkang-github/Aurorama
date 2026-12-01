@@ -657,6 +657,163 @@ class PlayerSubtitleControllerTest {
     }
 
     @Test
+    fun `切核恢复未落盘自动主副字幕且不写手动偏好`() {
+        val preferences = AppPreferences(FakeSharedPreferences())
+        preferences.setValue(preferences.preferredSubtitleLanguages, "zh-Hans")
+        preferences.setValue(preferences.secondarySubtitleLanguages, "en")
+        val itemScope = scope()
+        val scope = CoroutineScope(Job())
+        val controller =
+            PlayerSubtitleController(scope, preferences) {
+                """
+                1
+                00:00:01,000 --> 00:00:03,000
+                有效字幕
+                """
+                    .trimIndent()
+            }
+        try {
+            controller.reset(
+                mediaId = itemScope.itemId,
+                sources = sources,
+                selectionScope = itemScope,
+                autoSecondary = true,
+            )
+            val captured =
+                SubtitleSelectionSnapshot(
+                    primaryIndex = 3,
+                    secondaryIndex = 4,
+                    disabledByUser = false,
+                    primaryUri = sources[0].uri,
+                    secondaryUri = sources[1].uri,
+                )
+            assertEquals(captured.primaryIndex, controller.overlayState.value.primaryIndex)
+            assertEquals(captured.secondaryIndex, controller.overlayState.value.secondaryIndex)
+            assertFalse(controller.hasManualSelectionForCurrentItem())
+            assertTrue(
+                preferences.getValue(PlayerExtraPreferences.subtitleManualSelectionsV2).isEmpty()
+            )
+
+            preferences.setValue(preferences.preferredSubtitleLanguages, "en")
+            preferences.setValue(preferences.secondarySubtitleLanguages, "zh-Hans")
+            controller.reset(
+                mediaId = itemScope.itemId,
+                sources = sources,
+                selectionScope = itemScope,
+                autoSecondary = true,
+                capturedSelection = captured,
+            )
+
+            val restored = controller.overlayState.value
+            assertEquals(3, restored.primaryIndex)
+            assertEquals(4, restored.secondaryIndex)
+            assertFalse(restored.disabledByUser)
+            assertFalse(controller.hasManualSelectionForCurrentItem())
+            assertTrue(
+                preferences.getValue(PlayerExtraPreferences.subtitleManualSelectionsV2).isEmpty()
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `切核恢复首条侧载的未落盘主字幕`() {
+        val preferences = AppPreferences(FakeSharedPreferences())
+        preferences.setValue(preferences.preferredSubtitleLanguages, "zh-Hans")
+        val itemScope = scope(itemId = "item-sideload-switch")
+        val scope = CoroutineScope(Job())
+        val controller =
+            PlayerSubtitleController(scope, preferences) {
+                """
+                1
+                00:00:01,000 --> 00:00:03,000
+                侧载字幕
+                """
+                    .trimIndent()
+            }
+        try {
+            controller.reset(
+                mediaId = itemScope.itemId,
+                sources = sideloadSources,
+                selectionScope = itemScope,
+                defaultPrimaryIndex = SideloadedSubtitleStore.INDEX_BASE,
+                autoSecondary = false,
+            )
+            val captured =
+                SubtitleSelectionSnapshot(
+                    primaryIndex = SideloadedSubtitleStore.INDEX_BASE,
+                    secondaryIndex = null,
+                    disabledByUser = false,
+                    primaryUri = sideloadSources[0].uri,
+                )
+            assertEquals(captured.primaryIndex, controller.overlayState.value.primaryIndex)
+            assertFalse(controller.hasManualSelectionForCurrentItem())
+
+            controller.reset(
+                mediaId = itemScope.itemId,
+                sources = sideloadSources,
+                selectionScope = itemScope,
+                autoSecondary = false,
+                capturedSelection = captured,
+            )
+
+            assertEquals(
+                SideloadedSubtitleStore.INDEX_BASE,
+                controller.overlayState.value.primaryIndex,
+            )
+            assertFalse(controller.hasManualSelectionForCurrentItem())
+            assertTrue(
+                preferences.getValue(PlayerExtraPreferences.subtitleManualSelectionsV2).isEmpty()
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `切核快照保留显式关闭且不依赖手动记录`() {
+        val preferences = AppPreferences(FakeSharedPreferences())
+        val itemScope = scope(itemId = "item-explicit-off")
+        val scope = CoroutineScope(Job())
+        val controller = PlayerSubtitleController(scope, preferences)
+        try {
+            controller.reset(
+                mediaId = itemScope.itemId,
+                sources = sources,
+                selectionScope = itemScope,
+                autoSecondary = false,
+            )
+            controller.selectPrimary(null)
+            val captured =
+                SubtitleSelectionSnapshot(
+                    primaryIndex = null,
+                    secondaryIndex = null,
+                    disabledByUser = true,
+                )
+
+            preferences.setValue(PlayerExtraPreferences.subtitleManualSelectionsV2, "")
+            controller.reset(
+                mediaId = itemScope.itemId,
+                sources = sources,
+                selectionScope = itemScope,
+                autoSecondary = true,
+                capturedSelection = captured,
+            )
+
+            val restored = controller.overlayState.value
+            assertNull(restored.primaryIndex)
+            assertNull(restored.secondaryIndex)
+            assertTrue(restored.disabledByUser)
+            assertTrue(
+                preferences.getValue(PlayerExtraPreferences.subtitleManualSelectionsV2).isEmpty()
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `字幕延迟与外观修改即时发布且重建后持久读取`() {
         val preferences = AppPreferences(FakeSharedPreferences())
         val scope = CoroutineScope(Job())
