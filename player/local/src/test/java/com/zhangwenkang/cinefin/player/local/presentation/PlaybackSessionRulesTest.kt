@@ -3096,6 +3096,190 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `manual selection before native queue starts rebuilds from the selected uri`() {
+        val epoch = 309L
+        val episodes =
+            mutableListOf(
+                mediaItem("episode-one", "https://media.example/manual-one"),
+                mediaItem("episode-two", "https://media.example/manual-two"),
+                mediaItem("episode-three", "https://media.example/manual-three"),
+            )
+        val player =
+            allocatedMpvPlayer(
+                sourceEpoch = epoch,
+                mediaItems = episodes,
+                currentIndex = 1,
+                sourcePosition = MpvSourcePositionState(sourceEpoch = epoch),
+            )
+        setField(player, "isPlayerReady", false)
+        val commands = captureCommands(player)
+        val callbacks = captureEventCallbacks(player)
+
+        player.prepare()
+        assertEquals(
+            "早选前 E2 请求已经发出，但仍需允许切换到 E3: $commands",
+            listOf("loadfile", "https://media.example/manual-two", "replace"),
+            commands.first(),
+        )
+        val initialGeneration = sourceActionGeneration(player)
+        commands.clear()
+
+        player.seekTo(2, 0L)
+
+        assertEquals(
+            "显式选择必须立即成为 Media3 当前条目",
+            2,
+            getField(player, "currentMediaItemIndex"),
+        )
+        player.playbackEvent(sourceEvent(MpvEvent.MPV_EVENT_START_FILE, 1L, 1L, initialGeneration))
+        callbacks.forEach(Runnable::run)
+        callbacks.clear()
+        player.playbackEvent(sourceEvent(MpvEvent.MPV_EVENT_FILE_LOADED, 1L, 1L, initialGeneration))
+        callbacks.forEach(Runnable::run)
+        callbacks.clear()
+        assertEquals(
+            "尚未出现的 native 索引不得作为早选命令；必须先加载 E3 稳定 URI: $commands",
+            listOf("loadfile", "https://media.example/manual-three", "replace"),
+            commands.first(),
+        )
+        assertTrue(commands.none { it == listOf("playlist-play-index", "2") })
+
+        deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+        callbacks.forEach(Runnable::run)
+        assertTrue(
+            "E3 START 后必须按当前逻辑列表补齐 E1/E2: $commands",
+            commands.contains(
+                listOf("loadfile", "https://media.example/manual-one", "insert-at", "0")
+            ) &&
+                commands.contains(
+                    listOf("loadfile", "https://media.example/manual-two", "insert-at", "1")
+                ),
+        )
+    }
+
+    @Test
+    fun `queued start callback cannot publish old queue after an earlier selection`() {
+        val epoch = 311L
+        val episodes =
+            mutableListOf(
+                mediaItem("episode-one", "https://media.example/queued-one"),
+                mediaItem("episode-two", "https://media.example/queued-two"),
+                mediaItem("episode-three", "https://media.example/queued-three"),
+            )
+        val player =
+            allocatedMpvPlayer(
+                sourceEpoch = epoch,
+                mediaItems = episodes,
+                currentIndex = 1,
+                sourcePosition = MpvSourcePositionState(sourceEpoch = epoch),
+            )
+        setField(player, "isPlayerReady", false)
+        val commands = captureCommands(player)
+        val callbacks = captureEventCallbacks(player)
+
+        player.prepare()
+        val initialGeneration = sourceActionGeneration(player)
+        player.playbackEvent(sourceEvent(MpvEvent.MPV_EVENT_START_FILE, 1L, 1L, initialGeneration))
+        assertTrue("旧 START 的建队回调应仍在排队: $commands", commands.none { it.size == 4 })
+
+        player.seekTo(2, 0L)
+        callbacks.forEach(Runnable::run)
+        callbacks.clear()
+        assertTrue(
+            "旧 START 回调不得在选集后补发旧队列: $commands",
+            commands.none { it.getOrNull(2) in setOf("insert-at", "append") },
+        )
+
+        player.playbackEvent(sourceEvent(MpvEvent.MPV_EVENT_FILE_LOADED, 1L, 1L, initialGeneration))
+        callbacks.forEach(Runnable::run)
+        assertEquals(
+            "旧 source 收尾后必须发布选中 URI 的 fresh session: $commands",
+            listOf("loadfile", "https://media.example/queued-three", "replace"),
+            commands.last(),
+        )
+    }
+
+    @Test
+    fun `rapid E2 E3 E2 selection keeps the final explicit target`() {
+        val epoch = 313L
+        val episodes =
+            mutableListOf(
+                mediaItem("episode-one", "https://media.example/rapid-one"),
+                mediaItem("episode-two", "https://media.example/rapid-two"),
+                mediaItem("episode-three", "https://media.example/rapid-three"),
+            )
+        val player =
+            allocatedMpvPlayer(
+                sourceEpoch = epoch,
+                mediaItems = episodes,
+                currentIndex = 1,
+                sourcePosition = MpvSourcePositionState(sourceEpoch = epoch),
+            )
+        setField(player, "isPlayerReady", false)
+        val commands = captureCommands(player)
+        val callbacks = captureEventCallbacks(player)
+
+        player.prepare()
+        val initialGeneration = sourceActionGeneration(player)
+        commands.clear()
+
+        player.seekTo(2, 0L)
+        player.seekTo(1, 0L)
+
+        assertEquals("最后一次 E2 必须仍是当前目标", 1, getField(player, "currentMediaItemIndex"))
+        player.playbackEvent(sourceEvent(MpvEvent.MPV_EVENT_START_FILE, 1L, 1L, initialGeneration))
+        callbacks.forEach(Runnable::run)
+        callbacks.clear()
+        player.playbackEvent(sourceEvent(MpvEvent.MPV_EVENT_FILE_LOADED, 1L, 1L, initialGeneration))
+        callbacks.forEach(Runnable::run)
+        callbacks.clear()
+
+        assertEquals(
+            "E2→E3→E2 不得把最后一次选择吞成旧 current 的 seek: $commands",
+            listOf("loadfile", "https://media.example/rapid-two", "replace"),
+            commands.first(),
+        )
+        assertTrue(commands.none { it == listOf("playlist-play-index", "2") })
+
+        deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+        callbacks.forEach(Runnable::run)
+        assertTrue(
+            "最终 E2 fresh session 必须重排为 E1/E2/E3: $commands",
+            commands.contains(
+                listOf("loadfile", "https://media.example/rapid-one", "insert-at", "0")
+            ) &&
+                commands.contains(
+                    listOf("loadfile", "https://media.example/rapid-three", "append")
+                ),
+        )
+    }
+
+    @Test
+    fun `ready cross item selection still uses the established native index`() {
+        val epoch = 317L
+        val episodes =
+            mutableListOf(
+                mediaItem("episode-one", "https://media.example/ready-one"),
+                mediaItem("episode-two", "https://media.example/ready-two"),
+                mediaItem("episode-three", "https://media.example/ready-three"),
+            )
+        val player =
+            allocatedMpvPlayer(
+                sourceEpoch = epoch,
+                mediaItems = episodes,
+                currentIndex = 1,
+                sourcePosition = MpvSourcePositionState(sourceEpoch = epoch),
+            )
+        setField(player, "isPlayerReady", true)
+        val commands = captureCommands(player)
+
+        player.seekTo(2, 0L)
+
+        assertEquals(listOf("playlist-play-index", "2"), commands.last())
+        assertTrue(commands.none { it.firstOrNull() == "loadfile" })
+    }
+
+    @Test
     fun `invalid playlist indices fail atomically before state epoch pending or native commands`() {
         val player =
             allocatedMpvPlayer(
@@ -3898,7 +4082,7 @@ class PlaybackSessionRulesTest {
         callbacks.clear()
         assertEquals(
             "B 的 START_FILE 后 END_FILE 必须在 identity 边界推进 pending C 一次",
-            listOf(listOf("playlist-play-index", "1")),
+            listOf(listOf("loadfile", "https://media.example/terminal-c", "replace")),
             commands,
         )
 
@@ -3959,7 +4143,7 @@ class PlaybackSessionRulesTest {
 
         assertEquals(
             "B 仅 FILE_LOADED 时必须在 identity 边界推进 pending C 一次",
-            listOf(listOf("playlist-play-index", "1")),
+            listOf(listOf("loadfile", "https://media.example/file-loaded-c", "replace")),
             commands,
         )
     }

@@ -2204,7 +2204,10 @@ class MPVPlayer(
             preparePreservedSourceOnPrepare = false
             return
         }
-        val target = targetIndex()
+        prepareFreshQueue(targetIndex())
+    }
+
+    private fun prepareFreshQueue(target: Int) {
         prepareMediaItem(target, postSelection = false)
         val commands =
             MpvPrepareCommands.freshSessionCommands(
@@ -2297,7 +2300,14 @@ class MPVPlayer(
             }
         } else {
             initialSeekTo = 0L
-            prepareMediaItem(mediaItemIndex)
+            if (isPlayerReady) {
+                prepareMediaItem(mediaItemIndex)
+            } else if (mediaItemIndex in internalMediaItems.indices) {
+                // Before the first frame, the corresponding native playlist index may not exist
+                // yet.
+                currentMediaItemIndex = mediaItemIndex
+                prepareFreshQueue(mediaItemIndex)
+            }
             play()
         }
     }
