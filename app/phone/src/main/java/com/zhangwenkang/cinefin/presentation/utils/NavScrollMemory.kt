@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -15,6 +16,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavBackStackEntry
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.takeWhile
 
 /**
  * 「导航条目 → 滚动位置」的有界记忆表（W75 #5）。
@@ -60,12 +62,17 @@ internal class NavScrollMemory(private val maxEntries: Int = 24) {
     }
 }
 
-internal data class LazyScrollPosition(val index: Int, val offset: Int, val itemKey: Any? = null) {
+internal data class LazyScrollPosition(
+    val index: Int,
+    val offset: Int,
+    val itemKey: Any? = null,
+    val viewportEndKey: Any? = null,
+) {
     fun restoreIndex(itemCount: Int, indexForItem: ((Any) -> Int?)?): Int? =
         itemKey?.let { indexForItem?.invoke(it) } ?: index.takeIf { it < itemCount }
 }
 
-private val navScrollMemory = NavScrollMemory()
+internal val navScrollMemory = NavScrollMemory()
 
 /** 记忆键（纯函数，单测覆盖）：优先用**导航条目 id**——它在一个目的地被盖住又回来时保持不变， 而「重新导航到同一页面」会拿到新条目，从而不会继承上一次的位置。 */
 internal fun navScrollKey(owner: Any?, fallback: String): String =
@@ -141,25 +148,43 @@ internal fun rememberLazyScrollMemoryState(
 internal fun rememberLazyGridScrollMemoryState(
     fallbackKey: String,
     indexForItem: ((Any) -> Int?)? = null,
+    endOfPaginationReached: (() -> Boolean)? = null,
 ): LazyGridState {
     val state = rememberLazyGridState()
     RememberLazyScrollPosition(
         key = rememberNavScrollKey(fallbackKey),
         indexForItem = indexForItem,
+        endOfPaginationReached = endOfPaginationReached,
         itemCount = { state.layoutInfo.totalItemsCount },
         currentPosition = {
             val index = state.firstVisibleItemIndex
             state.layoutInfo.visibleItemsInfo
                 .firstOrNull { it.index == index }
                 ?.let { item ->
-                    LazyScrollPosition(index, state.firstVisibleItemScrollOffset, item.key)
+                    LazyScrollPosition(
+                        index,
+                        state.firstVisibleItemScrollOffset,
+                        item.key,
+                        if (endOfPaginationReached != null)
+                            state.layoutInfo.visibleItemsInfo.lastOrNull()?.key
+                        else null,
+                    )
                 }
         },
         isScrolling = { state.isScrollInProgress },
-        scrollToItem = state::scrollToItem,
+        scrollToItem = { index, offset ->
+            if (endOfPaginationReached != null) state.requestScrollToItem(index, offset)
+            else state.scrollToItem(index, offset)
+        },
     )
     return state
 }
+
+private data class GridRestoreWindow(
+    val target: Int,
+    val complete: Boolean,
+    val stopRestoring: Boolean,
+)
 
 @Composable
 private fun RememberLazyScrollPosition(
@@ -168,13 +193,54 @@ private fun RememberLazyScrollPosition(
     itemCount: () -> Int,
     currentPosition: () -> LazyScrollPosition?,
     isScrolling: () -> Boolean,
+    endOfPaginationReached: (() -> Boolean)? = null,
     scrollToItem: suspend (Int, Int) -> Unit,
 ) {
     val saved = remember(key) { navScrollMemory.lazyPosition(key) }
     val currentLookup = rememberUpdatedState(indexForItem)
+    val pageEnd = rememberUpdatedState(endOfPaginationReached)
+    val protectViewport =
+        remember(key) {
+            mutableStateOf(saved?.viewportEndKey != null && (saved.index != 0 || saved.offset != 0))
+        }
 
     LaunchedEffect(key) {
         if (saved == null || saved.index == 0 && saved.offset == 0) return@LaunchedEffect
+        if (saved.viewportEndKey != null) {
+            // A returned destination can first draw its complete cached list, then replace it
+            // with a shorter refresh page. The original viewport only fits again after append.
+            snapshotFlow {
+                val count = itemCount()
+                val lookup = currentLookup.value
+                val anchor = saved.itemKey?.let { lookup?.invoke(it) }
+                val end = lookup?.invoke(saved.viewportEndKey)
+                val target = (anchor ?: saved.index).coerceAtMost(count - 1)
+                GridRestoreWindow(
+                    target,
+                    anchor != null && end != null && end < count,
+                    isScrolling() ||
+                        (count > 0 &&
+                            (anchor == null || end == null) &&
+                            pageEnd.value?.invoke() == true),
+                )
+            }
+                .takeWhile { window ->
+                    if (window.stopRestoring) protectViewport.value = false
+                    !window.stopRestoring
+                }
+                .collect { window ->
+                    val current = currentPosition()
+                    if (
+                        window.target >= 0 &&
+                            (window.complete || current == null || current.index < window.target) &&
+                            (current?.index != window.target || current.offset != saved.offset)
+                    ) {
+                        // A partial page may need scrolling to its edge to request the next page.
+                        scrollToItem(window.target, saved.offset)
+                    }
+                }
+            return@LaunchedEffect
+        }
         val index = snapshotFlow {
             saved.restoreIndex(itemCount(), currentLookup.value)
         }
@@ -193,7 +259,7 @@ private fun RememberLazyScrollPosition(
         }
     }
     LaunchedEffect(key) {
-        snapshotFlow { currentPosition() }
+        snapshotFlow { if (protectViewport.value) null else currentPosition() }
             .filterNotNull()
             .collect { navScrollMemory.rememberLazyPosition(key, it) }
     }

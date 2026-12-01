@@ -47,6 +47,7 @@ val buildUniversalApk =
     providers.gradleProperty("aurorama.universalApk").orNull?.toBoolean() == true
 
 android {
+    testOptions.unitTests.isIncludeAndroidResources = true
     namespace = "com.zhangwenkang.cinefin"
     compileSdk = Versions.COMPILE_SDK
     buildToolsVersion = Versions.BUILD_TOOLS
@@ -214,7 +215,9 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.navigation.compose)
 
-    // 版本目录暂无 junit 别名（与 core 同口径）：只用于本模块的纯逻辑单测
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("io.mockk:mockk:1.13.16")

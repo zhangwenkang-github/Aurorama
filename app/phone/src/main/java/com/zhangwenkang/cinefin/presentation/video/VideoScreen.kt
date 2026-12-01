@@ -689,7 +689,7 @@ private fun VideoLibraryGrid(
 
 /** 聚合列表：全部视频库的条目（电影 + 剧集）合并成一个懒加载网格。 */
 @Composable
-private fun AggregatedVideoGrid(
+internal fun AggregatedVideoGrid(
     pagingItems: LazyPagingItems<FindroidItem>,
     onItemClick: (FindroidItem) -> Unit,
     downloadBadges: Map<UUID, DownloadBadgeInfo> = emptyMap(),
@@ -715,9 +715,16 @@ private fun AggregatedVideoGrid(
     var showPagingErrorDialog by rememberSaveable { mutableStateOf(false) }
     // W75 #5：聚合网格的滚动位置按导航条目记忆——打开条目详情再返回时保持原位置（不置顶）。
     val gridState =
-        rememberLazyGridScrollMemoryState("video-grid") { key ->
-            pagingItems.itemSnapshotList.items.indexOfFirst { it.id == key }.takeIf { it >= 0 }
-        }
+        rememberLazyGridScrollMemoryState(
+            "video-grid",
+            indexForItem = { key ->
+                pagingItems.itemSnapshotList.items.indexOfFirst { it.id == key }.takeIf { it >= 0 }
+            },
+            endOfPaginationReached = {
+                pagingItems.loadState.prepend.endOfPaginationReached &&
+                    pagingItems.loadState.append.endOfPaginationReached
+            },
+        )
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyVerticalGrid(
