@@ -1,6 +1,6 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-12-01）**。源码 `c4225165` 已过 1486 项单测及正式包、JNI 门禁。K60 E2 自然错误卡单击切 mpv，切前 0 ms，切后出现 HTTP 500，未取得实际推进；非零同集同位仍待验。见[本轮真机证据](#2026-12-01-k60-零位错误卡与-http-500)、[既有修复与夹具](#2026-12-01-mpv-初始化与慢-hls)和[接续提示词](#下会话开工提示词)。
+> **状态（2026-12-01）**。K60 在真实错误卡上以 275000 ms 切 mpv。测试服 QSV 生成分片失败，恢复软件转码供流后，独立样本保住 E2 和 04:35，实播到 04:47。QSV 已恢复。K60 受控通过一次，双机连续三次及 A/C/E 仍待验。 见[本轮结果](#2026-12-01-k60-非零续播与转码对照)与[接续提示词](#下会话开工提示词)。
 
 ## 任务
 
@@ -127,14 +127,23 @@
 - Exo 的首个源错误含 SocketTimeoutException。切后旧主清单指纹 7bd9b2b260d7 相关日志两行，另一清单指纹一行，随即 HTTP 500 / Failed to open。窗口内主动中断与 reason 2 结束标记均为 0 次。旧包 16.022 秒内各 65 次。本轮没有复现旧包的高频取消，未定位服务端 500 的具体请求或原因，保留现有源码。
 - 已正常退出到 K60 E2 详情，K60 残留 NONE、speed=0 的空队列会话，Pad 会话栈为空。脱敏时序及计数见 `F:\Develop\code_data\qa\v204-mpv-init-1201\b-k60-1201\evidence.md` 和同目录 `samples.jsonl`。
 
+## 2026-12-01 K60 非零续播与转码对照
+
+- **真实入口**。两机机内包匹配 `c4225165`，Pad 停播。K60 设置页初始为 mpv / 720 kbps。从测试服 E2《剑》详情以 mpv / 自动档实播 03:56 → 04:03 → 04:11 → 04:19，正常退出，服务端保存 275000 ms。详情出现「播放媒体」和「从头播放」。还原 Exo / 480p · 720 kbps，从正常播放入口恢复，会话确认为 E2、275000 ms、队列索引 1（共 48 项）。
+- **原配置样本**。Exo 首错 07:55:49.564 为 SocketTimeoutException，服务端 07:55:23 已在同集第 91 个视频分片失败。07:56:31 自然错误卡上单击改 mpv，至 07:57:15 标题仍为 E2、会话 -1，未观测到推进。切后手机收到 HTTP 500，服务端对应第 0 个分片。两份 FFmpeg 日志均为 Intel QSV 在 `init_hw_device vaapi` 初始化 iHD 失败（-542398533，进程退出 187）。单击后观测窗内主动取消与 reason 2 均为 0。上一轮零位样本也已对到同集第 0 片和相同硬件错误。具体宿主设备、驱动和运行用户权限尚待区分。
+- **Jellyfin 12.4.0 接口与源码**。测试服同集使用简化能力表、720000 bps 和 180 秒起点，`POST /Items/{id}/PlaybackInfo` 返回 200，媒体源带 HLS 主清单，PlaySessionId 与清单匹配。官方 12.4 仅对非 HLS URL 附加 StartTimeTicks。App 在 `PlaylistManager` 选择转码 URL，`PlayerHolder.switchBackendInPlace` 把已有 MediaItem 和独立快照位置交给 mpv，两个内核都依赖同一分片。另查到 `JellyfinRepositoryImpl` 的开始和进度上报固定写 DirectPlay，本轮以真实 HTTP 和 FFmpeg 判定转码。[12.4 请求体处理](https://github.com/jellyfin/jellyfin/blob/v12.4/Jellyfin.Api/Controllers/MediaInfoController.cs) · [12.4 HLS 地址生成](https://github.com/jellyfin/jellyfin/blob/v12.4/MediaBrowser.Model/Dlna/StreamInfo.cs)
+- **同集转码对照**。相同码率和能力表，各自重新协商。硬、软两轮主清单与变体清单均为 HTTP 200。QSV 第 0 片为 500。软件转码第 0 片为 200，取得 220712 字节 MPEG-TS，解码出 960×540 首帧。08:00:28 仅改测试服 HardwareAccelerationType，08:01:09 恢复 QSV，编码配置全字段回读与实验前一致（摘要 `b65d7a5c82c626aa`）。未使用生产服。
+- **独立受控真机样本**。第二轮 Exo 在原配置下自然报错。临时恢复供流后，08:00:38.936 在 E2、ERROR、275000 ms 处仅点一次改 mpv。08:00:48 界面为 04:35，随后 PLAYING 时为 04:38、04:44、04:47，错误卡消失，标题与会话元数据均为《剑》。mpv 会话位置值为 -1，退出后服务端保存 289000 ms。K60 受控通过一次，原环境连续三次仍缺。
+- **证据与门禁**。QA `F:\Develop\code_data\qa\v204-b-api-1201`。`server-old.txt`、`server-device.txt`、`server-control.txt` 为脱敏服务端时序。`ab.txt` 记录配置、响应和解码。`device/switch.jsonl` 与 `device/controlled.jsonl` 记录两次独立单击。K60 已恢复 Exo / 480p · 720 kbps，停在 E2 详情，还有一条 PAUSED、空队列的会话。Pad 无会话。设备交接见 `device/result.md`。源码未变，复用慢 HLS 夹具、1486 项单测、格式、正式构建及 JNI 门禁。
+
 ## 下会话开工提示词
 
 ```
 1. 角色与工作区：你是当任主负责人。工作树 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支 codex/v2.0.4。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md「2026-12-01 K60 零位错误卡与 HTTP 500」→ 共享 Engramory 索引。
-3. 现状：源码 c4225165。K60 在 E2《剑》真实错误卡单击改 mpv，切前 0 ms，切后两清单指纹、HTTP 500，未实播。K60 最后在 E2 详情、会话 NONE，Pad 无会话。QA 在 F:\Develop\code_data\qa\v204-mpv-init-1201\b-k60-1201。
-4. 本会话只领 B 的非零错误卡。先确认 Pad 已停、K60 条目与设置，优先用测试服同集已能实播的设置（已有 mpv/自动成功记录）从正常 UI 播至退出后详情可续播，再恢复 Exo / 480p · 720 kbps，核实媒体会话确有非零起点。若上游仍失败且未形成续播点，记录并结束该样本。
-5. 真实错误卡出现后只点一次改用 mpv。交叉核对切前位置、切后同集同位及两个实际推进点。源码决定先看本轮首错和取消标记。双机同账号同片错开，Pad 会话可能报 -1。
-6. 门禁与纪律：见 AGENTS.md。复用 c4225165 的慢 HLS 夹具和 1486 项门禁。双机各连续三次及 A/C/E 仍缺，无发布授权。
-7. 交接：按 AGENTS.md 更新活动台账与当前焦点，留下精确证据和下会话入口。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md「2026-12-01 K60 非零续播与转码对照」→ 共享 Engramory 索引。
+3. 现状：源码 c4225165。K60 在测试服 QSV 失效时 275000 ms 错误卡切 mpv 无流。软件转码供流的独立样本从 04:35 实播到 04:47。QSV 已恢复，E2 最后保存至 289000 ms。QA 在 F:\Develop\code_data\qa\v204-b-api-1201。
+4. 若继续 B，先确认两机停播、核对片源和转码服务可交付实际分片。测试服 QSV 初始化 iHD 失败。选供流正常的环境，测试服转码不可用时可按用户授权走生产服正常 App 播放。生产服配置永久只读。
+5. 先补 Pad 的非零错误卡。两机同账号同片错开。真实错误卡只点一次改 mpv，交叉核对切前位置、切后同集同位与两个实际推进点。普通实播、受控恢复和同环境连续通过分别计数。
+6. 门禁与纪律：见 AGENTS.md。复用 c4225165 夹具与 1486 项门禁。双机各连续三次及 A/C/E 待验，未获发布授权。
+7. 交接：按 AGENTS.md 更新台账和焦点，留下设备、配置、证据及首个接续动作。
 ```
