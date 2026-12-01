@@ -1,17 +1,17 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-12-01）**。2.0.4 [暂缓发布](#发布条件)。源码 `05db1036` 修复了 mpv 打开当前文件失败后自动请求邻集。K60 同源码调试包在测试服 E2 原画播放中受控回退后同集同源推进一次。下一项为[首帧前主动选集](#f--自动回退)，另留原画持续缓冲。两机停播，正式 ARM64 仍为 `05a840af`（`a504be20ae4f…`）。A/B/C 缺当前候选双机各连续三次通过记录。
+> **状态（2026-12-01）**。F「首帧前主动选集」在源码 `68ae4703` 收口。K60 同签调试包 `66d0baff4cfd` 的两种选集时序各连续 3 次打开 E3 并推进。E2 失败后 6 次观察均为 0 邻集请求。两机正式包仍为 `05a840af`（`a504be20ae4f`），交接时均停播。2.0.4 [暂缓发布](#发布条件)。A/B/C 的新候选实播计数均为 0；原画持续缓冲仍待定因。
 
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：担任 Aurorama 主负责人。所有仓库操作使用 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支 codex/v2.0.4。独立任务按 AGENTS.md 派 DeepSeek。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md 顶部与 F 卡 → 共享 Engramory 索引。
-3. 现状：源码 05db1036，HEAD 以 git log 为准。两机正式包仍为 05a840af（a504be20ae4f）；K60 调试包 d913051c0c94。两机交接时停播。新源码已挡住原片打开失败后自动请求邻集，K60 测试服 E2 原画有一次受控恢复并推进。
-4. 首项：接 F「首帧前主动选集」。先读 QA 的 integration/queue-probe/runs/20261201-220148 下 manual-select.json 与 auto-neighbor.json，旧版对照 20261201-215926。K60 上早选 E3 两版都没有发出 E3 请求。复用同签夹具定位并修复，验证显式 E3 的实际请求、当前条目与真实推进，同时保持 E2 失败后 0 邻集请求。
-5. 设计分权：沿用 F 的自动回退规则。重点查 MPVPlayer.prepareMediaItem、pendingSourceStart、beginSourceDrain 的 stop 及新队列索引。用证据确认原因，保留正常片尾、手动切集和同源重试。
-6. 门禁与纪律：见 AGENTS.md 和发布条件。QA 根目录 F:\Develop\code_data\qa\v204-auto-fallback-1201。原画持续缓冲尚未定因；发布验收另领 A，再做 B/C。两个正式包与两机设置按台账核对，设备同账号错开。
-7. 交接：按 AGENTS.md 回写台账与焦点。逐候选计数。推送、tag 和发布须本次授权。
+1. 角色与工作区：担任 Aurorama 主负责人。所有仓库操作固定在 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支 codex/v2.0.4。独立任务按 AGENTS.md 派 DeepSeek。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md 顶部、发布条件及 A → 共享 Engramory 索引。
+3. 现状：源码 68ae4703，HEAD 以 git log 为准。F 的两种首帧前主动选集、失败不跳集和三条控制路径已有 K60 夹具结果。两机停播，正式包 a504be20ae4f，K60 隔离调试包 66d0baff4cfd。
+4. 下卡另领 A。首步核对 QA 的 early-select-verified/release-digests.json、双机在装包和台账设置，确认用于实播的候选。对 93 项动漫库记录进入前的节目、行位置与排序，实际播放后返回，对齐分页请求、响应条目与返回位置；双机各连续三次，逐候选计数。
+5. 设计与边界：按 A 的返回规则验收。F 的 WAV 夹具只计 F。原画持续缓冲尚未定位；B/C 待 A 后另领。
+6. 门禁与纪律：见 AGENTS.md。QA 根 F:\Develop\code_data\qa\v204-auto-fallback-1201；同账号设备错开使用，生产服只读，push、tag、Release 须本次授权。
+7. 交接：更新活动台账与焦点，记录设备包、设置和停播末态。
 ```
 
 ### F · 自动回退
@@ -47,9 +47,20 @@
 
 **打开失败后跳集与首帧前主动选集**。K60 本机三集夹具使用 App 的 MPVPlayer 与 libmpv，E2 延迟返回 404，邻集提供可播 WAV。旧包收到 E2 错误后自动 GET E3（206），Media3 与原生 path 均切到 E3。源码 `05db1036` 在 mpv 准备选择后继条目前，对同一打开失败的源执行保队列停止。复测仍上报 E2 错误，随后 5 秒邻集请求为 0，当前节目仍为 E2。上游错误后的队列选择见 [mpv 0.41.0](https://github.com/mpv-player/mpv/blob/41f6a645068483470267271e1d09966ca3b9f413/player/loadfile.c#L1969-L1983)。旧原画轮的原生错误码未留存。此夹具重现对应缺陷，不能倒推出旧轮 HTTP 状态。
 
-同一夹具中的独立操作“E2 首帧前主动选 E3”在旧包和新包都没有发出 E3 请求。下轮复用 `integration/queue-probe/run_queue_probe.ps1 -Serial 8e875894`，分别核验两份 JSON。修前 `215926`、延迟建队试验 `220042`、最终原生修复 `220148`，目录均在 `integration/queue-probe/runs/20261201-*`。延迟建队试验同样挡住了自动跳集，源码和调试包仅归档在 `integration/f-queue-deferred-trial/`。正式实现保持原队列的构建时机。该夹具无音画输出，真机原画实播单列如下。
+同一夹具中的独立操作“E2 首帧前主动选 E3”在旧包和新包都没有发出 E3 请求。两种行为的原始证据由同签夹具分别记录。修前 `215926`、延迟建队试验 `220042`、最终原生修复 `220148`，目录均在 `integration/queue-probe/runs/20261201-*`。延迟建队试验同样挡住了自动跳集，源码和调试包仅归档在 `integration/f-queue-deferred-trial/`。正式实现保持原队列的构建时机。该夹具无音画输出，真机原画实播单列如下。
 
 **同源码原画复测与门禁**。K60 调试包 `d913051c0c94…`，测试服《冰海战记》S1:E2《剑》，Exo 从 790.765 秒推进至 792.171 秒后受控注入。mpv 首帧距注入约 12.6 秒，首个有效位置 792.208 秒，随后推进到 794 秒，全程同条目、同片源。一次通过。原画持续缓冲尚未定位到具体环节。全仓 `ktfmtCheck`、正式双包构建、JNI 契约（8/41）及四模块 1,531 项单测通过。ARM64 `0d3d8a38bd83…`、universal `1610cdbcbee3…` 均通过 v2 签名和发布证书核对。证据在 `integration/native-stop-trial/` 的 `remote-original-samples.txt`、`lead-release-gates.log` 和 `release-digests.json`。两机正式包哈希前缀均为 `a504be20ae4f`，两机停播；K60 调试默认 mpv，已回读确认自动回退及两个码率覆盖键均不存在。
+
+**首帧前主动选集（`68ae4703`）**。K60 上显式选择的 E3 已以索引 2 进入 `pendingSourceStart`。停止仍在加载的 E2 时，普通 `stop` 清空了原生队列，随后按索引启动 E3 失效。只在停止时保留队列可修复已建好 3 项的情形；把选集提前到 `prepare()` 的同一轮主线程回调，队列为 0 项时仍无 E3 请求（`early-select-prequeue/runs/20261201-223951`）。最终实现立即记下用户选中的条目，复用现有起播流程先打开其 URI，再按 Media3 列表恢复原生顺序。就绪后选集继续使用原生索引。
+
+| K60 调试候选 `66d0baff4cfd`，同签本地 WAV 夹具 | 实测结果 |
+|---|---|
+| E2 已发 GET、首帧前主动选 E3 | 连续 3/3。每轮 GET E3 返回 206，Media3 当前索引为 2、原生路径为 E3，首轮时钟 293 → 500 ms。 |
+| E3 尚未进入原生队列时主动选 E3 | 连续 3/3。选中时原生队列分别为 0、0、1 项，目标索引为 2；三轮均 GET E3 返回 206，Media3 和原生均选中 E3，首轮 442 → 640 ms。 |
+| E2 打开失败 | 两组各 3 次，错误后观察 5 秒，均保持 E2，E1/E3 请求总数为 0。 |
+| 正常片尾、就绪后手选、同源重试 | 各 1/1。E1 自然结束后 E2 推进；就绪后手选 E3 推进；E2 初次 404，按应用重试时的引擎调用序列重开同 URI 后推进，期间无邻集请求。重试按钮触摸和实际音画输出未在此夹具验证。 |
+
+证据位于 QA 根目录的 `integration/early-select-verified/`。采用 `device-results.json` 内各轮的真机 JSON 与同轮 instrumentation 成功记录。`231541` 的 instrumentation 中断，系统记录强制停止，取回的 JSON 与前一轮时间戳相同，已剔除；重跑采用 `232308`、`232325`、`232341`。JVM 覆盖原生建队前、旧 START 回调排队、快速 E2→E3→E2、就绪后按索引选集。全仓 `ktfmtCheck`、四模块单测 1,535 项（零失败、错误、跳过）、正式构建、JNI 契约 8/41 通过。ARM64 `da7ec144eba4` 和 universal `c372baf94c1f` 已归档，v2 单签名、发布证书、ABI 和完整哈希见 `release-digests.json`。两机安装的正式包均为 `a504be20ae4f`。K60 调试默认 mpv，自动回退和码率覆盖键均无显式值。
 
 ### 发布评估与切核体验建议
 
