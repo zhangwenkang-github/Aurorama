@@ -21,6 +21,23 @@ class SideloadedSubtitleStoreTest {
         text.toByteArray(Charsets.UTF_8)
 
     @Test
+    fun eventlessAssIsRejectedBeforeDiskChangesAndKeepsExistingTrackOrder() {
+        val store = store()
+        val emptyAss = "[Script Info]\n[Events]\nComment: unavailable".toByteArray()
+        assertNull(store.import("media-1", "empty.ass", emptyAss))
+        assertFalse(File(tempFolder.root, "subs").exists())
+
+        val drawing =
+            "[Script Info]\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\p1}m 0 0 l 10 0 10 10{\\p0}"
+        val existing =
+            requireNotNull(store.import("media-1", "z-drawing.ssa", drawing.toByteArray()))
+        assertEquals(drawing, File(existing.path).readText())
+        assertNull(store.import("media-1", "a-empty.ass", emptyAss))
+        assertEquals(listOf(existing), store.list("media-1"))
+        assertEquals(listOf(existing.fileName), File(existing.path).parentFile!!.list()!!.toList())
+    }
+
+    @Test
     fun `导入 SRT 按媒体保存并可列出`() {
         val store = store()
 
@@ -56,7 +73,12 @@ class SideloadedSubtitleStoreTest {
                         .trimIndent()
                 ),
             )
-        val vtt = store.import("media-1", "WebVTT.vtt", srt("WEBVTT\n"))
+        val vtt =
+            store.import(
+                "media-1",
+                "WebVTT.vtt",
+                srt("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n你好\n"),
+            )
 
         assertEquals("ass", ass?.codec)
         assertTrue(ass?.path?.endsWith(".ass") == true)
@@ -68,6 +90,10 @@ class SideloadedSubtitleStoreTest {
         val store = store()
 
         assertNull(store.import("media-1", "伪装.srt", srt("这不是字幕")))
+        assertNull(
+            store.import("media-1", "empty.srt", srt("1\n00:00:01,000 --> 00:00:02,000\n\n"))
+        )
+        assertNull(store.import("media-1", "empty.vtt", srt("WEBVTT\n")))
         assertNull(store.import("media-1", "字幕.srt", ByteArray(0)))
         assertEquals(0, store.list("media-1").size)
     }

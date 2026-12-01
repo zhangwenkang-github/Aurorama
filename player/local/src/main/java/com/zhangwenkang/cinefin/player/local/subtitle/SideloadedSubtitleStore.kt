@@ -56,6 +56,13 @@ class SideloadedSubtitleStore(private val rootDir: File) {
         if (bytes.isEmpty()) return null
         val content = bytes.toString(Charsets.UTF_8)
         val codec = SubtitleParser.detectCodec(content) ?: return null
+        val hasEvents =
+            when (codec) {
+                "ass",
+                "ssa" -> SubtitleParser.hasAssEvent(content)
+                else -> SubtitleParser.parse(content, codec).isNotEmpty()
+            }
+        if (!hasEvents) return null
         val safeName = canonicalFileName(sanitize(displayName), codec)
         val dir = directory(mediaId)
         if (!dir.exists() && !dir.mkdirs()) return null
