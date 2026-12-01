@@ -514,9 +514,13 @@ class MPVPlayer(
     private var subtitleReservation: Float? = null
     private var intentionalEndFileBudget: Int = 0
     private var suppressEndFileErrorUntilMs: Long = 0L
-    private var playbackRestartPositionMsReader: () -> Long? = {
-        mpvLib.getPropertyDouble("time-pos")?.times(C.MILLIS_PER_SECOND)?.toLong()
-    }
+
+    private fun nativePositionMs(): Long? =
+        mpvLib
+            .getPropertyDouble("time-pos")
+            ?.takeIf { it.isFinite() && it >= 0.0 }
+            ?.times(C.MILLIS_PER_SECOND)
+            ?.toLong()
 
     private fun markIntentionalEndFile(count: Int = 1) {
         if (!isPlayerReady) return
@@ -707,8 +711,7 @@ class MPVPlayer(
         val epoch = resolution?.epoch ?: sourceEpoch.get()
         // Capture this restart's clock before another seek can change it on the UI queue.
         val nativeRestartMs =
-            if (eventId == MpvEvent.MPV_EVENT_PLAYBACK_RESTART) playbackRestartPositionMsReader()
-            else null
+            if (eventId == MpvEvent.MPV_EVENT_PLAYBACK_RESTART) nativePositionMs() else null
         eventPoster post@{
             if (resolution?.ignoreBody != true && !released && epoch == sourceEpoch.get()) {
                 if (publishPlaylistCommands.compareAndSet(true, false)) {
@@ -751,11 +754,9 @@ class MPVPlayer(
                         publishPositionDiscontinuity(epoch)
                         if (!isPlayerReady) {
                             isPlayerReady = true
+                            // libmpv may already be playing even when the Media3 intent is paused.
+                            mpvLib.setPropertyBoolean("pause", !playWhenReady)
                             setPlayerStateAndNotifyIfChanged(playbackState = STATE_READY)
-                            if (playWhenReady) {
-                                Timber.d("Starting playback...")
-                                mpvLib.setPropertyBoolean("pause", false)
-                            }
                             for (videoListener in videoListeners) {
                                 videoListener.onRenderedFirstFrame()
                             }
@@ -2453,6 +2454,13 @@ class MPVPlayer(
                 sourcePosition.sourceEpoch == sourceEpoch.get() &&
                 currentMediaItem != null
         }
+
+    /** Read the native pause and clock after this source's first confirmed restart. */
+    internal fun confirmedPausedPosition(): Long? {
+        if (!isPlayerReady || confirmedPosition() == null) return null
+        if (mpvLib.getPropertyBoolean("pause") != true) return null
+        return nativePositionMs()
+    }
 
     fun confirmedBufferedPosition(): Long? =
         sourcePosition.bufferedPositionMs?.takeIf {

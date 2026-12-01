@@ -3806,6 +3806,10 @@ constructor(
                     }
                 val currentSourceId =
                     currentItem?.mediaMetadata?.extras?.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID)
+                val enginePositionMs =
+                    if (current is MPVPlayer && !snapshot.isPlaying)
+                        current.confirmedPausedPosition()
+                    else confirmedPosition(current)
                 val observation =
                     AutomaticPlaybackRecoveryObservation(
                         itemId =
@@ -3821,7 +3825,7 @@ constructor(
                                     cancelledForItemChange = true,
                                 ),
                         backend = playerBackend,
-                        enginePositionMs = confirmedPosition(current),
+                        enginePositionMs = enginePositionMs,
                         playWhenReady = current.playWhenReady,
                         isReady = current.playbackState == Player.STATE_READY,
                         isBuffering = current.playbackState == Player.STATE_BUFFERING,
@@ -3831,13 +3835,12 @@ constructor(
                 when (tracker.observe(observation, SystemClock.elapsedRealtime())) {
                     AutomaticPlaybackRecoveryDecision.WAITING -> Unit
                     AutomaticPlaybackRecoveryDecision.CONFIRMED -> {
-                        val confirmedPositionMs = confirmedPosition(current) ?: snapshot.positionMs
                         return AutomaticPlaybackRecoveryResult.Confirmed(
                             backend = request.targetBackend,
                             itemId = request.itemId,
                             mediaSourceId = request.mediaSourceId,
                             targetPositionMs = request.targetPositionMs,
-                            confirmedPositionMs = confirmedPositionMs,
+                            confirmedPositionMs = requireNotNull(enginePositionMs),
                             paused = !snapshot.isPlaying,
                         )
                     }

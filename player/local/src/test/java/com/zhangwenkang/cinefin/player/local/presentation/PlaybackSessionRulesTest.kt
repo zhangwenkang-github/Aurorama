@@ -22,6 +22,8 @@ import dev.jdtech.mpv.MPVLib.MpvEvent
 import dev.jdtech.mpv.MpvSourceCommandBackend
 import dev.jdtech.mpv.MpvSourceCommandNativeResult
 import dev.jdtech.mpv.binding.MpvPlaybackEvent
+import io.mockk.every
+import io.mockk.mockk
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.invoke.MethodHandles
@@ -47,6 +49,15 @@ import org.junit.Test
 import sun.misc.Unsafe
 
 class PlaybackSessionRulesTest {
+    companion object {
+        init {
+            System.setProperty(
+                "slf4j.provider",
+                "org.slf4j.helpers.NOP_FallbackServiceProvider",
+            )
+        }
+    }
+
     private val key = "item-a|source-a|1|1"
     private val capturedSourceMarkers = mutableMapOf<MPVPlayer, MutableList<String>>()
     private val capturedRecoveries = mutableMapOf<MPVPlayer, MutableList<ScheduledRecovery>>()
@@ -794,6 +805,43 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `paused target frame stops native playback before notifying listeners`() {
+        val run = InitialRestartFixture(792_143L)
+        run.restartAt(0L)
+        run.nativeSeek()
+        run.restartAt(1_000L)
+        assertTrue(run.nativePauseWrites.isEmpty())
+        assertNull(run.player.confirmedPausedPosition())
+
+        run.restartAt(792_143L)
+        assertEquals(listOf(true), run.nativePauseWrites)
+        assertEquals(listOf(true), run.pauseAtFirstFrame)
+        run.nativePositionMs = 792_375L
+        assertEquals(792_375L, run.player.confirmedPausedPosition())
+
+        // A cached whole-second position can appear stable even while native playback advances.
+        run.nativePaused = false
+        assertNull(run.player.confirmedPausedPosition())
+        run.nativePaused = null
+        assertNull(run.player.confirmedPausedPosition())
+        run.nativePaused = true
+        run.nativePositionMs = null
+        assertNull(run.player.confirmedPausedPosition())
+    }
+
+    @Test
+    fun `latest play intent during startup resumes native playback at the target frame`() {
+        val run = InitialRestartFixture(792_143L)
+        run.nativePaused = true
+        run.restartAt(0L)
+        run.nativeSeek()
+        run.player.playWhenReady = true
+        run.restartAt(792_143L)
+        assertEquals(listOf(false), run.nativePauseWrites)
+        assertEquals(listOf(false), run.pauseAtFirstFrame)
+    }
+
+    @Test
     fun `retry reissues latest initial seek on the new source epoch`() {
         val run = InitialRestartFixture(789_000L)
         run.player.seekTo(0, 336_000L)
@@ -831,10 +879,22 @@ class PlaybackSessionRulesTest {
         val discontinuities = mutableListOf<Long>()
         val restarts = mutableListOf<Long>()
         var nativePositionMs: Long? = null
+        var nativePaused: Boolean? = false
+        val nativePauseWrites = mutableListOf<Boolean>()
+        val pauseAtFirstFrame = mutableListOf<Boolean?>()
 
         init {
+            val mpv = mockk<MPVLib>()
+            every { mpv.getPropertyDouble("time-pos") } answers { nativePositionMs?.div(1_000.0) }
+            every { mpv.getPropertyBoolean("pause") } answers { nativePaused }
+            every { mpv.setPropertyBoolean("pause", any()) } answers
+                {
+                    val paused = secondArg<Boolean>()
+                    nativePaused = paused
+                    nativePauseWrites += paused
+                }
+            setField(player, "mpvLib", mpv)
             setField(player, "sourceEpochReady", true)
-            setField(player, "playbackRestartPositionMsReader", { nativePositionMs })
             setField(player, "videoListeners", CopyOnWriteArraySet<Player.Listener>())
             setField(
                 player,
@@ -864,6 +924,7 @@ class PlaybackSessionRulesTest {
 
                     override fun onRenderedFirstFrame() {
                         firstFrames += player.currentPosition
+                        pauseAtFirstFrame += nativePaused
                     }
                 }
             )
