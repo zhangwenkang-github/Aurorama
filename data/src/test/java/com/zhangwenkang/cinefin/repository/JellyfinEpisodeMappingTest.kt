@@ -17,6 +17,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import kotlinx.serialization.json.Json
 import org.jellyfin.sdk.api.client.Response
 import org.jellyfin.sdk.api.operations.TvShowsApi
 import org.jellyfin.sdk.api.operations.UserLibraryApi
@@ -28,6 +29,7 @@ import org.jellyfin.sdk.model.api.MediaProtocol
 import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaSourceType
 import org.jellyfin.sdk.model.api.MediaStreamProtocol
+import org.jellyfin.sdk.model.api.PlayAccess
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -45,6 +47,8 @@ class JellyfinEpisodeMappingTest {
                 id = itemId,
                 name = "home video",
                 type = BaseItemKind.VIDEO,
+                seriesId = SERIES_ID,
+                seasonId = SEASON_ID,
             )
         val response = mockk<Response<BaseItemDto>>(relaxed = true)
         every { response.content } returns item
@@ -76,6 +80,79 @@ class JellyfinEpisodeMappingTest {
         )
         assertFalse(failure is NullPointerException)
         assertEquals("该条目不是可播放的剧集", failure?.message)
+    }
+
+    @Test
+    fun `legacy production E2 detail refreshes once and its replacement survives a cold start`() =
+        verifyColdEpisodeDetail(PlayAccess.FULL)
+
+    @Test
+    fun `cold episode detail retains a server playback denial`() =
+        verifyColdEpisodeDetail(PlayAccess.NONE)
+
+    private fun verifyColdEpisodeDetail(access: PlayAccess) = runBlocking {
+        // Sanitized S1:E2 wire shape. ParentId survives the old snapshot, whereas SeasonId does
+        // not.
+        val detail =
+            Json.decodeFromString<BaseItemDto>(
+                    """
+                    {
+                      "Id": "$EPISODE_ID", "Name": "剑", "Type": "Episode",
+                      "LocationType": "FileSystem", "PlayAccess": "Full",
+                      "SeriesId": "$SERIES_ID", "SeriesName": "冰海战记",
+                      "SeasonId": "$SEASON_ID", "SeasonName": "第一季", "ParentId": "$SEASON_ID",
+                      "ParentIndexNumber": 1, "IndexNumber": 2,
+                      "Chapters": [
+                        {"ImageDateModified": "0001-01-01T00:00:00Z", "StartPositionTicks": 0}, {"ImageDateModified": "0001-01-01T00:00:00Z", "StartPositionTicks": 10000000},
+                        {"ImageDateModified": "0001-01-01T00:00:00Z", "StartPositionTicks": 20000000}, {"ImageDateModified": "0001-01-01T00:00:00Z", "StartPositionTicks": 30000000}
+                      ]
+                    }
+                    """
+                        .trimIndent()
+                )
+                .copy(mediaSources = listOf(mediaSource(0)), playAccess = access)
+        val directory = Files.createTempDirectory("episode-detail-upgrade").toFile()
+        try {
+            val store = MetadataSnapshotStore(directory)
+            val fence = MetadataFence(MetadataNamespace(SERVER_ID, USER_ID.toString()), 0)
+            val key = MetadataCacheKeys.episode(EPISODE_ID)
+            val legacy =
+                detail.copy(
+                    seasonId = null,
+                    seasonName = null,
+                    playAccess = null,
+                    mediaSources = null,
+                )
+            assertTrue(store.write(fence, key, legacy) is MetadataSnapshotWriteResult.Success)
+            val response = mockk<Response<BaseItemDto>>()
+            every { response.content } returns detail
+            val userLibrary = mockk<UserLibraryApi>()
+            coEvery { userLibrary.getItem(EPISODE_ID, USER_ID) } returns response
+            val api = mockk<JellyfinApi>(relaxed = true)
+            every { api.userId } returns USER_ID
+            every { api.userLibraryApi } returns userLibrary
+            val db = database()
+            coEvery { db.getCompletedSource(EPISODE_ID) } returns null
+            fun coldRepository() = repository(api, db, store, testAppPreferences(SERVER_ID))
+
+            val refreshed = coldRepository().getEpisode(EPISODE_ID)
+            assertEquals(1, refreshed.sources.size)
+            val restored = coldRepository().getEpisode(EPISODE_ID)
+            assertTrue(restored.sources.isEmpty())
+            listOf(refreshed, restored).forEach { episode ->
+                assertEquals(EPISODE_ID, episode.id)
+                assertEquals(SERIES_ID, episode.seriesId)
+                assertEquals(SEASON_ID, episode.seasonId)
+                assertEquals("第一季", episode.seasonName)
+                assertEquals("剑", episode.name)
+                assertEquals(2, episode.indexNumber)
+                assertEquals(4, episode.chapters.size)
+                assertEquals(access == PlayAccess.FULL, episode.canPlay)
+            }
+            coVerify(exactly = 1) { userLibrary.getItem(EPISODE_ID, USER_ID) }
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test

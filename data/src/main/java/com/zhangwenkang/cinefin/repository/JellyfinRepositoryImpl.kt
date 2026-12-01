@@ -500,11 +500,12 @@ class JellyfinRepositoryImpl(
     private suspend fun <T> cachedDto(
         key: String,
         fetch: suspend () -> BaseItemDto,
+        acceptSnapshot: (BaseItemDto) -> Boolean = { true },
         materialize: suspend (BaseItemDto) -> T,
     ): T =
         cachedSnapshotMetadata(
             key = key,
-            decodeSnapshot = { it as? BaseItemDto },
+            decodeSnapshot = { (it as? BaseItemDto)?.takeIf(acceptSnapshot) },
             fetch = fetch,
             materialize = { dto -> materialize(dto.withCurrentRoomUserData()) },
         )
@@ -599,6 +600,8 @@ class JellyfinRepositoryImpl(
         }
         return cachedDto(
             key = MetadataCacheKeys.episode(itemId),
+            // 旧版磁盘快照漏存 SeasonId。拒绝缺少归属的快照，由当前会话回源补齐。
+            acceptSnapshot = { it.seasonId != null && it.seriesId != null },
             fetch = {
                 withContext(Dispatchers.IO) {
                     jellyfinApi.userLibraryApi.getItem(itemId, jellyfinApi.userId!!).content
@@ -606,7 +609,8 @@ class JellyfinRepositoryImpl(
             },
             materialize = { dto ->
                 withContext(Dispatchers.IO) {
-                    dto.toFindroidEpisode(this@JellyfinRepositoryImpl, database)
+                    dto.takeIf { it.id == itemId && it.type == BaseItemKind.EPISODE }
+                        ?.toFindroidEpisode(this@JellyfinRepositoryImpl, database)
                         ?: throw IllegalStateException("该条目不是可播放的剧集")
                 }
             },
