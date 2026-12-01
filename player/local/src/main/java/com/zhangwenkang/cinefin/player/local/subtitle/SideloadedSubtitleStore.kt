@@ -17,6 +17,7 @@ data class SideloadedSubtitle(
     val path: String,
     /** 导入时按真实字幕内容识别出的编码，不从扩展名推断。 */
     val codec: String,
+    internal val hasEvents: Boolean,
 ) {
     /** 文件扩展名（小写，不含点） */
     val extension: String
@@ -56,13 +57,7 @@ class SideloadedSubtitleStore(private val rootDir: File) {
         if (bytes.isEmpty()) return null
         val content = bytes.toString(Charsets.UTF_8)
         val codec = SubtitleParser.detectCodec(content) ?: return null
-        val hasEvents =
-            when (codec) {
-                "ass",
-                "ssa" -> SubtitleParser.hasAssEvent(content)
-                else -> SubtitleParser.parse(content, codec).isNotEmpty()
-            }
-        if (!hasEvents) return null
+        if (!hasEvents(content, codec)) return null
         val safeName = canonicalFileName(sanitize(displayName), codec)
         val dir = directory(mediaId)
         if (!dir.exists() && !dir.mkdirs()) return null
@@ -73,7 +68,7 @@ class SideloadedSubtitleStore(private val rootDir: File) {
         }
         return runCatching {
             target.writeBytes(bytes)
-            toRecord(mediaId, target)
+            record(mediaId, target, codec, hasEvents = true)
         }
             .getOrNull()
     }
@@ -86,16 +81,33 @@ class SideloadedSubtitleStore(private val rootDir: File) {
     private fun directory(mediaId: String): File = File(rootDir, sanitizeSegment(mediaId))
 
     private fun toRecord(mediaId: String, file: File): SideloadedSubtitle {
-        val codec = SubtitleParser.detectCodec(file.readText()) ?: error("无法识别字幕内容")
-        return SideloadedSubtitle(
+        val content = file.readText()
+        val codec = SubtitleParser.detectCodec(content) ?: error("无法识别字幕内容")
+        return record(mediaId, file, codec, hasEvents(content, codec))
+    }
+
+    private fun hasEvents(content: String, codec: String): Boolean =
+        when (codec) {
+            "ass",
+            "ssa" -> SubtitleParser.hasAssEvent(content)
+            else -> SubtitleParser.parse(content, codec).isNotEmpty()
+        }
+
+    private fun record(
+        mediaId: String,
+        file: File,
+        codec: String,
+        hasEvents: Boolean,
+    ): SideloadedSubtitle =
+        SideloadedSubtitle(
             mediaId = mediaId,
             fileName = file.name,
             displayName = file.name,
             language = LanguageMatcher.fromFileName(file.name).orEmpty(),
             path = file.absolutePath,
             codec = codec,
+            hasEvents = hasEvents,
         )
-    }
 
     private fun canonicalFileName(name: String, codec: String): String {
         val extension =

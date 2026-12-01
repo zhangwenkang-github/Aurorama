@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.TextUtils
+import android.util.SparseBooleanArray
 import android.view.View
 import android.widget.Toast
 import androidx.media3.common.C
@@ -23,9 +24,11 @@ import com.zhangwenkang.cinefin.player.local.domain.PlaybackPositionWriter
 import com.zhangwenkang.cinefin.player.local.domain.PlaylistManager
 import com.zhangwenkang.cinefin.player.local.domain.SeekState
 import com.zhangwenkang.cinefin.player.local.domain.SleepTimerController
+import com.zhangwenkang.cinefin.player.local.mpv.MPVPlayer
 import com.zhangwenkang.cinefin.player.local.presentation.PlaybackSeekSink
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerHolder
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerViewModel
+import com.zhangwenkang.cinefin.player.local.subtitle.SubtitlePrimarySwitchFailure
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.repository.PlaybackSourceAttemptContext
 import com.zhangwenkang.cinefin.setMissingPlayerErrorVisible
@@ -33,10 +36,14 @@ import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.justRun
 import io.mockk.mockk
+import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
+import io.mockk.verify
 import io.mockk.verifyOrder
+import java.io.File
 import java.io.IOException
 import java.util.Collections
 import java.util.UUID
@@ -63,7 +70,9 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerSourceFailureRecoveryTest {
@@ -76,6 +85,64 @@ class PlayerSourceFailureRecoveryTest {
                 "org.slf4j.helpers.NOP_FallbackServiceProvider",
             )
         }
+    }
+
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    fun `mpv panel rejects a listed comment only ASS before changing native tracks`() {
+        val item = MediaItem.Builder().setMediaId(ITEM_ID.toString()).build()
+        val directory = File(folder.root, "player_subtitles/$ITEM_ID").apply { mkdirs() }
+        val bad = File(directory, "legacy.zh-Hans.ass")
+        bad.writeBytes(
+            requireNotNull(javaClass.getResource("/subtitles/legacy-comment-only.ass")).readBytes()
+        )
+        val primary = File(directory, "a-primary.en.ass")
+        primary.writeText(
+            bad.readText() +
+                "\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\p1}m 0 0 l 8 8{\\p0}\n"
+        )
+        File(directory, "b-secondary.zh-Hant.srt")
+            .writeText("1\n00:00:00,000 --> 00:00:01,000\n原文\n")
+        val harness =
+            harness(mediaItem = item, filesDir = folder.root) { player ->
+                every { player.currentTracks } returns Tracks.EMPTY
+            }
+        harness.viewModel.attachToExistingSession()
+        val controller = harness.viewModel.subtitleController
+        val sources = controller.overlayState.value.sources
+        val primaryIndex = sources.single { it.title == primary.name }.index
+        val secondaryIndex = sources.single { it.title == "b-secondary.zh-Hant.srt" }.index
+        controller.syncPrimaryIndex(primaryIndex)
+        controller.assignSecondary(secondaryIndex)
+        assertEquals(secondaryIndex, controller.overlayState.value.secondaryIndex)
+        every { harness.playerHolder.backend } returns PlayerViewModel.PLAYER_BACKEND_MPV
+        mockkConstructor(SparseBooleanArray::class)
+        justRun { anyConstructed<SparseBooleanArray>().append(any(), any()) }
+        val mpv = mockk<MPVPlayer>(relaxed = true)
+        every { mpv.currentMediaItem } returns item
+        every { mpv.currentSubtitleSelection() } returns "2"
+        every { mpv.currentTracks } returns Tracks.EMPTY
+        every { mpv.isSubtitleFileAttached(bad.absolutePath) } returns true
+        every { mpv.subtitleTrackIdForPath(bad.absolutePath) } returns 7
+        every { mpv.subtitleTrackIdForPath(primary.absolutePath) } returns 2
+        every { harness.playerHolder.player } returns mpv
+        every { harness.playerHolder.existingPlayer } returns mpv
+        harness.viewModel.assignSubtitlePrimary(7)
+
+        verify(exactly = 0) { mpv.selectSubtitleTrack(any()) }
+        verify(exactly = 0) { mpv.setSecondarySubtitle(any()) }
+        assertEquals(
+            SubtitlePrimarySwitchFailure.InvalidContent,
+            harness.viewModel.subtitlePanelState.value.primarySwitchFailure,
+        )
+        assertEquals(primaryIndex, controller.overlayState.value.primaryIndex)
+        assertEquals(secondaryIndex, controller.overlayState.value.secondaryIndex)
+        harness.viewModel.assignSubtitlePrimary(2)
+        verify(exactly = 1) { mpv.selectSubtitleTrack(2) }
+        assertNull(harness.viewModel.subtitlePanelState.value.primarySwitchFailure)
+        harness.viewModel.assignSubtitlePrimary(11)
+        verify(exactly = 1) { mpv.selectSubtitleTrack(11) }
     }
 
     @After
@@ -357,6 +424,7 @@ class PlayerSourceFailureRecoveryTest {
     private fun harness(
         hangSource: Boolean = false,
         mediaItem: MediaItem? = null,
+        filesDir: File? = null,
         configurePlayer: (Player) -> Unit = {},
     ): Harness {
         val dispatcher = StandardTestDispatcher()
@@ -390,6 +458,7 @@ class PlayerSourceFailureRecoveryTest {
 
         val application = mockk<Application>(relaxed = true)
         every { application.getString(any<Int>()) } returns "Playback failed"
+        if (filesDir != null) every { application.filesDir } returns filesDir
         val prepareCalls = AtomicInteger()
         val player = mockk<Player>(relaxed = true)
         every { player.currentMediaItem } returns mediaItem

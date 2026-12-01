@@ -356,6 +356,11 @@ class PlayerSubtitleController(
             }
     }
 
+    internal fun rejectInvalidPrimaryContent() {
+        primarySwitchFailure = SubtitlePrimarySwitchFailure.InvalidContent
+        publish()
+    }
+
     /** 手动选次字幕；null = 关闭 */
     fun selectSecondary(index: Int?) {
         if (index != null) {
@@ -516,7 +521,7 @@ class PlayerSubtitleController(
         rememberManual: Boolean = false,
     ) {
         pendingPrimarySwitchIndex = null
-        primarySwitchFailure = null
+        if (rememberManual || primaryIndex != index) primarySwitchFailure = null
         if (primaryIndex == index) {
             if (rememberManual) rememberManualSelection()
             return

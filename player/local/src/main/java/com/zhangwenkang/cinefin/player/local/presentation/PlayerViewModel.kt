@@ -2403,9 +2403,21 @@ constructor(
 
     // Select the primary subtitle track; null explicitly disables it.
     fun selectSubtitlePrimary(id: Int?) {
-        manualTrackSelectionMediaId = player.currentMediaItem?.mediaId
+        val mediaId = player.currentMediaItem?.mediaId
         if (playerBackend == PLAYER_BACKEND_MPV) {
             val mpv = player as? MPVPlayer ?: return
+            val sideload = id?.let { sid ->
+                sideloads.firstOrNull { mpv.subtitleTrackIdForPath(it.path) == sid }
+            }
+            if (sideload != null) {
+                if (sideload.mediaId != mediaId) return
+                if (!sideload.hasEvents) {
+                    subtitleController.rejectInvalidPrimaryContent()
+                    publishSubtitlePanelState()
+                    return
+                }
+            }
+            manualTrackSelectionMediaId = mediaId
             // 次字幕由 Compose 负责；主字幕切到次字幕同一源时立即清掉次字幕，避免同句叠两次。
             val primarySourceIndex = sourceIndexForMpvSubtitleId(id)
             if (
@@ -2444,6 +2456,7 @@ constructor(
             publishSubtitlePanelState()
             return
         }
+        manualTrackSelectionMediaId = mediaId
         subtitleController.selectPrimaryPreservingCurrent(id)
         applySubtitleRoutingOnly()
     }

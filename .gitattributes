@@ -8,3 +8,4 @@
 /docs/DECISIONS.md text eol=lf
 /docs/V2_PLAN.md text eol=lf
 /docs/TASKS.md text eol=lf
+/app/phone/src/test/resources/subtitles/legacy-comment-only.ass text eol=lf whitespace=-blank-at-eof
