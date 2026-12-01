@@ -1,15 +1,19 @@
 package com.zhangwenkang.cinefin.player.local.presentation
 
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.ListenerSet
 import androidx.media3.exoplayer.source.SinglePeriodTimeline
 import com.zhangwenkang.cinefin.player.core.domain.models.PLAYER_EXTRA_MEDIA_SOURCE_ID
+import com.zhangwenkang.cinefin.player.core.domain.models.PLAYER_EXTRA_SUBTITLE_SOURCES
+import com.zhangwenkang.cinefin.player.core.domain.models.PlayerSubtitleSource
 import com.zhangwenkang.cinefin.player.local.domain.SeekFailureReason
 import com.zhangwenkang.cinefin.player.local.domain.SeekState
 import com.zhangwenkang.cinefin.player.local.domain.seekMediaIdentityFor
@@ -1343,6 +1347,133 @@ class PlaybackSessionRulesTest {
             )
         assertFalse(PlaybackSessionRules.retrySourceIsCurrent(terminal, currentKey))
         assertEquals(token, terminal.terminal.token)
+    }
+
+    @Test
+    fun `front insertion after owned START keeps FILE_LOADED and adds both server subtitles once`() {
+        assertFrontInsertionAfterOwnedStartAddsBothServerSubtitlesOnce(insertBeforeStart = false)
+    }
+
+    @Test
+    fun `front insertion before owned START keeps FILE_LOADED and adds both server subtitles once`() {
+        assertFrontInsertionAfterOwnedStartAddsBothServerSubtitlesOnce(insertBeforeStart = true)
+    }
+
+    @Test
+    fun `same URI with a different media id cannot inherit owned initial commands`() {
+        val epoch = 281L
+        val sharedUri = "https://media.example/shared-cold-start"
+        val owner = mediaItem("item-owner-a", sharedUri)
+        val other = mediaItem("item-other-b", sharedUri)
+        val player =
+            allocatedMpvPlayer(
+                sourceEpoch = epoch,
+                mediaItems = mutableListOf(owner),
+                currentIndex = 0,
+                sourcePosition = MpvSourcePositionState(sourceEpoch = epoch),
+            )
+        setField(player, "isPlayerReady", false)
+        val commands = captureCommands(player)
+        val currentCommands = listOf(arrayOf("sub-add", "owner-a.srt", "auto", "owner-a", "zh"))
+        installInitialCommands(player, currentCommands, sharedUri, index = 0)
+        setField(player, "internalMediaItems", mutableListOf(other))
+        armSourceStart(player, 0, sharedUri)
+        commands.clear()
+        val callbacks = captureEventCallbacks(player)
+
+        deliverStartFile(player, callbacks)
+
+        assertFalse(
+            "同 URI、同 epoch 但 mediaId 不同的 source 不得领取 owner commands: $commands",
+            commands.any { it == currentCommands.single().toList() },
+        )
+    }
+
+    private fun assertFrontInsertionAfterOwnedStartAddsBothServerSubtitlesOnce(
+        insertBeforeStart: Boolean
+    ) {
+        val epoch = 283L
+        val episodeUri = "https://media.example/cold-start-e2"
+        val subtitles =
+            listOf(
+                PlayerSubtitleSource(
+                    index = 0,
+                    title = "Sardinian - ASS - 外部",
+                    language = "srd",
+                    uri = "https://media.example/cold-start-e2.srd.ass",
+                    codec = "ass",
+                    isExternal = true,
+                ),
+                PlayerSubtitleSource(
+                    index = 1,
+                    title = "tc",
+                    language = "zh-Hant",
+                    uri = "https://media.example/cold-start-e2.tc.ass",
+                    codec = "ass",
+                    isExternal = true,
+                ),
+            )
+        val e2 =
+            mediaItemWithServerSubtitles(
+                mediaId = "episode-two",
+                uri = episodeUri,
+                subtitles = subtitles,
+            )
+        val e1 = mediaItem("episode-one", "https://media.example/cold-start-e1")
+        val player =
+            allocatedMpvPlayer(
+                sourceEpoch = epoch,
+                mediaItems = mutableListOf(e2),
+                currentIndex = 0,
+                sourcePosition = MpvSourcePositionState(sourceEpoch = epoch),
+            )
+        setField(player, "isPlayerReady", false)
+        setField(player, "sourceEpochReady", true)
+        setField(player, "subtitleAutoSelect", true)
+        val mpv = mockk<MPVLib>(relaxed = true)
+        every { mpv.getPropertyString("track-list") } returns "[]"
+        setField(player, "mpvLib", mpv)
+        val commands = captureCommands(player)
+        val callbacks = captureEventCallbacks(player)
+
+        player.prepare()
+        commands.clear()
+        if (insertBeforeStart) {
+            player.addMediaItems(0, mutableListOf(e1))
+            commands.clear()
+        }
+        deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+        callbacks.forEach(Runnable::run)
+        callbacks.clear()
+        if (!insertBeforeStart) {
+            player.addMediaItems(0, mutableListOf(e1))
+            commands.clear()
+        }
+
+        val generation = sourceActionGeneration(player)
+        val loaded =
+            sourceEvent(
+                MpvEvent.MPV_EVENT_FILE_LOADED,
+                1_000_000L + generation,
+                generation,
+                generation,
+            )
+        player.playbackEvent(loaded)
+        callbacks.forEach(Runnable::run)
+        callbacks.clear()
+
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals("episode-two", itemAt(player, player.currentMediaItemIndex).mediaId)
+        assertEquals(
+            "E2 FILE_LOADED 必须按稳定身份接受，并在前插 E1 后 sub-add srd/tc 各一次",
+            subtitles.map { it.uri },
+            commands.filter { it.firstOrNull() == "sub-add" }.map { it[1] },
+        )
+
+        commands.clear()
+        player.playbackEvent(loaded)
+        callbacks.forEach(Runnable::run)
+        assertTrue("重复 FILE_LOADED 不得重复 sub-add: $commands", commands.isEmpty())
     }
 
     @Test
@@ -4401,6 +4532,25 @@ class PlaybackSessionRulesTest {
                         .build()
                 )
             )
+            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(mediaUri).build())
+            .build()
+    }
+
+    private fun mediaItemWithServerSubtitles(
+        mediaId: String,
+        uri: String,
+        subtitles: List<PlayerSubtitleSource>,
+    ): MediaItem {
+        val mediaUri = TestUriFactory.uri(uri)
+        val extras = mockk<Bundle>()
+        every { extras.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID) } returns "source-$mediaId"
+        every {
+            extras.getParcelableArrayList<PlayerSubtitleSource>(PLAYER_EXTRA_SUBTITLE_SOURCES)
+        } returns ArrayList(subtitles)
+        return MediaItem.Builder()
+            .setMediaId(mediaId)
+            .setUri(mediaUri)
+            .setMediaMetadata(MediaMetadata.Builder().setExtras(extras).build())
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(mediaUri).build())
             .build()
     }

@@ -453,6 +453,7 @@ class MPVPlayer(
         val epoch: Long,
         val sourceUri: String,
         val sourceIndex: Int,
+        val sourceIdentity: String?,
     )
 
     private val initialCommandOwners = ArrayDeque<InitialCommandOwner>()
@@ -461,6 +462,7 @@ class MPVPlayer(
         val epoch: Long,
         val sourceUri: String,
         val sourceIndex: Int,
+        val sourceIdentity: String?,
         val command: Array<String>,
         val actionGeneration: Long,
         val bootstrap: Boolean = false,
@@ -924,13 +926,8 @@ class MPVPlayer(
 
     private fun takeInitialCommandsLocked(attempt: SourceStartAttempt): List<Array<String>>? {
         if (initialCommandOwners.isEmpty()) return null
-        val attemptKey = canonicalSource(attempt.sourceUri)
         if (!attemptOwnsCurrentCommandsLocked(attempt)) {
-            initialCommandOwners.removeAll {
-                it.epoch == attempt.epoch &&
-                    it.sourceIndex == attempt.sourceIndex &&
-                    (attemptKey == null || canonicalSource(it.sourceUri) == attemptKey)
-            }
+            initialCommandOwners.removeAll { attemptMatchesOwnerLocked(it, attempt) }
             return null
         }
         initialCommandOwners.clear()
@@ -941,9 +938,7 @@ class MPVPlayer(
     private fun attemptOwnsCurrentCommandsLocked(attempt: SourceStartAttempt): Boolean {
         if (attempt.epoch != sourceEpoch.get()) return false
         val owner = initialCommandOwners.lastOrNull { it.epoch == attempt.epoch } ?: return false
-        val attemptKey = canonicalSource(attempt.sourceUri) ?: return false
-        return owner.sourceIndex == attempt.sourceIndex &&
-            canonicalSource(owner.sourceUri) == attemptKey
+        return attemptMatchesOwnerLocked(owner, attempt)
     }
 
     private fun attemptMatchesCurrentSourceLocked(attempt: SourceStartAttempt): Boolean {
@@ -953,15 +948,30 @@ class MPVPlayer(
             return canonicalSource(uri) == canonicalSource(attempt.sourceUri)
         }
         val owner = initialCommandOwners.lastOrNull { it.epoch == attempt.epoch }
-        if (owner != null) {
-            return owner.sourceIndex == attempt.sourceIndex &&
-                canonicalSource(owner.sourceUri) == canonicalSource(attempt.sourceUri)
-        }
-        val currentUri =
-            internalMediaItems.getOrNull(currentMediaItemIndex)?.let(::mediaUri)?.toString()
-                ?: return false
-        return attempt.sourceIndex == currentMediaItemIndex &&
-            canonicalSource(attempt.sourceUri) == canonicalSource(currentUri)
+        if (owner != null) return attemptMatchesOwnerLocked(owner, attempt)
+        return attemptMatchesActiveSourceLocked(attempt)
+    }
+
+    private fun attemptMatchesOwnerLocked(
+        owner: InitialCommandOwner,
+        attempt: SourceStartAttempt,
+    ): Boolean {
+        if (owner.epoch != attempt.epoch) return false
+        val key = canonicalSource(attempt.sourceUri) ?: return false
+        if (canonicalSource(owner.sourceUri) != key) return false
+        return owner.sourceIdentity == attempt.sourceIdentity &&
+            (owner.sourceIdentity != null || owner.sourceIndex == attempt.sourceIndex)
+    }
+
+    private fun attemptMatchesActiveSourceLocked(attempt: SourceStartAttempt): Boolean {
+        // A preceding episode may be inserted after START, moving the same playing entry.
+        val items = internalMediaItems
+        val index = currentMediaItemIndex
+        if (attempt.sourceIndex != index && !attempt.startObserved) return false
+        val identity = sourceIdentity(items, index) ?: return false
+        val key = canonicalSource(attempt.sourceUri) ?: return false
+        val currentUri = mediaUri(items[index]).toString()
+        return identity == attempt.sourceIdentity && canonicalSource(currentUri) == key
     }
 
     private fun canonicalSource(uri: String?): String? {
@@ -1063,12 +1073,15 @@ class MPVPlayer(
                         .getOrNull(currentMediaItemIndex)
                         ?.let(::mediaUri)
                         ?.toString()
+            val ownerIdentity = sourceIdentity(internalMediaItems, sourceIndex)
             val epoch = sourceEpoch.get()
             initialCommands.clear()
             initialCommands.addAll(copiedCommands)
             initialCommandOwners.removeAll { it.epoch == epoch }
             if (ownerUri != null) {
-                initialCommandOwners.addLast(InitialCommandOwner(epoch, ownerUri, sourceIndex))
+                initialCommandOwners.addLast(
+                    InitialCommandOwner(epoch, ownerUri, sourceIndex, ownerIdentity)
+                )
             }
             initialCommandRecoveryEpoch = null
         }
@@ -1098,6 +1111,7 @@ class MPVPlayer(
                         sourceEpoch.get(),
                         ownerUri,
                         sourceIndex,
+                        sourceIdentity(internalMediaItems, sourceIndex),
                         command.copyOf(),
                         sourceStartAttemptSequence.incrementAndGet(),
                         bootstrap,
@@ -1282,6 +1296,7 @@ class MPVPlayer(
                                 attempt.epoch,
                                 attempt.sourceUri,
                                 attempt.sourceIndex,
+                                attempt.sourceIdentity,
                                 attempt.command.copyOf(),
                                 sourceStartAttemptSequence.incrementAndGet(),
                                 bootstrap = attempt.bootstrap,
