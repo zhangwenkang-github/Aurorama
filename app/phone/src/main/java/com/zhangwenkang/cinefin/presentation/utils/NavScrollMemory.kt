@@ -12,7 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.flowWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -258,9 +260,18 @@ private fun RememberLazyScrollPosition(
             scrollToItem(index, saved.offset)
         }
     }
-    LaunchedEffect(key) {
-        snapshotFlow { if (protectViewport.value) null else currentPosition() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(key, lifecycle) {
+        val positions = snapshotFlow {
+            if (protectViewport.value) null else currentPosition()
+        }
             .filterNotNull()
-            .collect { navScrollMemory.rememberLazyPosition(key, it) }
+        // Hiding the navigation rail can widen the outgoing grid during its exit animation.
+        // Only the interactive destination owns the viewport to restore on the next visit.
+        val activePositions =
+            if (endOfPaginationReached != null) {
+                positions.flowWithLifecycle(lifecycle, Lifecycle.State.RESUMED)
+            } else positions
+        activePositions.collect { navScrollMemory.rememberLazyPosition(key, it) }
     }
 }

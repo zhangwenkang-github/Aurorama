@@ -1,8 +1,11 @@
 package com.zhangwenkang.cinefin.presentation.video
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,6 +19,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
@@ -62,7 +66,12 @@ class VideoGridReturnJvmTest {
 
     @Test fun previousPageIsPrependedWhenRefreshStartsAtTail() = verifyReturn(DuringAppend.Prepend)
 
+    @Test
+    fun outgoingAdaptiveGridKeepsTheViewportBeforeNavigation() =
+        verifyReturn(DuringAppend.AdaptiveExit)
+
     private enum class DuringAppend {
+        AdaptiveExit,
         Wait,
         NavigateAgain,
         Drag,
@@ -115,7 +124,16 @@ class VideoGridReturnJvmTest {
             compose.setContent {
                 CinefinTheme {
                     val nav = rememberNavController()
-                    NavHost(nav, startDestination = "library") {
+                    val destination by nav.currentBackStackEntryAsState()
+                    val adaptive = action == DuringAppend.AdaptiveExit
+                    val width =
+                        if (adaptive && destination?.destination?.route == "detail") 660.dp
+                        else 440.dp
+                    NavHost(
+                        nav,
+                        startDestination = "library",
+                        modifier = Modifier.requiredWidth(width),
+                    ) {
                         composable("library") { entry ->
                             entryKey = "entry:${entry.id}"
                             paging = pager.collectAsLazyPagingItems()
@@ -146,6 +164,9 @@ class VideoGridReturnJvmTest {
             val before = sample("departure")
             compose.onNodeWithText(target).performClick()
             compose.waitForIdle()
+            if (action == DuringAppend.AdaptiveExit) {
+                assertEquals("viewport changed while leaving the library", original, position())
+            }
             compose.onNodeWithText("返回").performClick()
             compose.waitUntil(20_000) { targetTop() == top }
             sample("returned-cached")
@@ -189,6 +210,7 @@ class VideoGridReturnJvmTest {
                     if (prepend) listOf("90/90", "0/90") else listOf("0/90", "90/30")
             assertEquals(trace, expected, catalog.requests.toList())
             when (action) {
+                DuringAppend.AdaptiveExit,
                 DuringAppend.Prepend,
                 DuringAppend.Wait,
                 DuringAppend.NavigateAgain -> {
