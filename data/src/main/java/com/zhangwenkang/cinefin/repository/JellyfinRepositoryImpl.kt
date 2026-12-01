@@ -58,6 +58,7 @@ import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.utils.ImageCacheRules
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -598,23 +599,60 @@ class JellyfinRepositoryImpl(
                 downloadedEpisodeMapper(database.getEpisode(itemId), jellyfinApi.userId)
             }
         }
+        // Only this call's network fetch can supply a current bookmark. A cache hit may contain
+        // older UserData.
+        val fetchedBookmark = AtomicReference<Long?>()
         return cachedDto(
             key = MetadataCacheKeys.episode(itemId),
             // 旧版磁盘快照漏存 SeasonId。拒绝缺少归属的快照，由当前会话回源补齐。
             acceptSnapshot = { it.seasonId != null && it.seriesId != null },
             fetch = {
                 withContext(Dispatchers.IO) {
-                    jellyfinApi.userLibraryApi.getItem(itemId, jellyfinApi.userId!!).content
+                    jellyfinApi.userLibraryApi.getItem(itemId, jellyfinApi.userId!!).content.also {
+                        dto ->
+                        fetchedBookmark.set(dto.userData?.playbackPositionTicks)
+                    }
                 }
             },
             materialize = { dto ->
                 withContext(Dispatchers.IO) {
-                    dto.takeIf { it.id == itemId && it.type == BaseItemKind.EPISODE }
-                        ?.toFindroidEpisode(this@JellyfinRepositoryImpl, database)
-                        ?: throw IllegalStateException("该条目不是可播放的剧集")
+                    val episode =
+                        dto.takeIf { it.id == itemId && it.type == BaseItemKind.EPISODE }
+                            ?.toFindroidEpisode(this@JellyfinRepositoryImpl, database)
+                            ?: throw IllegalStateException("该条目不是可播放的剧集")
+                    episode.withAccountBookmark(fetchedBookmark.get())
                 }
             },
         )
+    }
+
+    // 详情和普通播放共用这个入口。静态剧集快照不含跨设备更新的用户进度。
+    private suspend fun FindroidEpisode.withAccountBookmark(fetchedTicks: Long?): FindroidEpisode {
+        val userId = jellyfinApi.userId ?: return this
+        val local = database.getUserData(id, userId)
+        if (local?.toBeSynced == true)
+            return copy(playbackPositionTicks = local.playbackPositionTicks)
+        if (fetchedTicks != null) return copy(playbackPositionTicks = fetchedTicks)
+        val remoteTicks =
+            try {
+                jellyfinApi.itemsApi.getItemUserData(id, userId).content.playbackPositionTicks
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return this
+            }
+        val latest = database.getUserData(id, userId)
+        val ticks =
+            if (
+                latest != null &&
+                    (latest.toBeSynced ||
+                        latest.playbackPositionTicks != local?.playbackPositionTicks)
+            ) {
+                latest.playbackPositionTicks
+            } else {
+                remoteTicks
+            }
+        return copy(playbackPositionTicks = ticks)
     }
 
     override suspend fun getMovie(itemId: UUID): FindroidMovie {

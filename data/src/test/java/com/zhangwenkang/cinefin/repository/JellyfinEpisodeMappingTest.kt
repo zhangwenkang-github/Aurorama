@@ -5,11 +5,13 @@ import android.content.SharedPreferences
 import com.zhangwenkang.cinefin.api.JellyfinApi
 import com.zhangwenkang.cinefin.database.ServerDatabaseDao
 import com.zhangwenkang.cinefin.local.LocalLibraryRepository
+import com.zhangwenkang.cinefin.models.FindroidUserDataDto
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import java.io.IOException
 import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -30,6 +32,7 @@ import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaSourceType
 import org.jellyfin.sdk.model.api.MediaStreamProtocol
 import org.jellyfin.sdk.model.api.PlayAccess
+import org.jellyfin.sdk.model.api.UserItemDataDto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -89,6 +92,64 @@ class JellyfinEpisodeMappingTest {
     @Test
     fun `cold episode detail retains a server playback denial`() =
         verifyColdEpisodeDetail(PlayAccess.NONE)
+
+    @Test
+    fun `episode resume reads the account bookmark across network memory and disk detail hits`() =
+        runBlocking {
+            val directory = Files.createTempDirectory("episode-resume-test").toFile()
+            try {
+                val store = MetadataSnapshotStore(directory)
+                val db = database()
+                var local = FindroidUserDataDto(USER_ID, EPISODE_ID, true, true, 0L)
+                coEvery { db.getUserData(EPISODE_ID, USER_ID) } answers { local }
+                coEvery { db.getCompletedSource(EPISODE_ID) } returns null
+                val api = mockk<JellyfinApi>(relaxed = true)
+                every { api.userId } returns USER_ID
+                val detail = mockk<Response<BaseItemDto>>()
+                every { detail.content } returns
+                    episodeDto()
+                        .copy(
+                            userData =
+                                UserItemDataDto(
+                                    null,
+                                    null,
+                                    null,
+                                    8_320_000_000L,
+                                    0,
+                                    false,
+                                    null,
+                                    null,
+                                    true,
+                                    "",
+                                    EPISODE_ID,
+                                )
+                        )
+                coEvery { api.userLibraryApi.getItem(EPISODE_ID, USER_ID) } returns detail
+                val bookmark = mockk<Response<UserItemDataDto>>()
+                val userData = mockk<UserItemDataDto>()
+                var ticks = 8_320_000_000L
+                every { userData.playbackPositionTicks } answers { ticks }
+                every { bookmark.content } returns userData
+                coEvery { api.itemsApi.getItemUserData(EPISODE_ID, USER_ID) } returns bookmark
+                fun device() = repository(api, db, store, testAppPreferences(SERVER_ID))
+                val warm = device()
+                assertEquals(ticks, warm.getEpisode(EPISODE_ID).playbackPositionTicks)
+                coVerify(exactly = 0) { api.itemsApi.getItemUserData(EPISODE_ID, USER_ID) }
+                ticks = 3_300_000_000L
+                assertEquals(ticks, warm.getEpisode(EPISODE_ID).playbackPositionTicks)
+                val cold = device()
+                assertEquals(ticks, cold.getEpisode(EPISODE_ID).playbackPositionTicks)
+                coVerify(exactly = 1) { api.userLibraryApi.getItem(EPISODE_ID, USER_ID) }
+                local = local.copy(playbackPositionTicks = 42L, toBeSynced = true)
+                assertEquals(42L, cold.getEpisode(EPISODE_ID).playbackPositionTicks)
+                local = local.copy(toBeSynced = false)
+                coEvery { api.itemsApi.getItemUserData(EPISODE_ID, USER_ID) } throws
+                    IOException("offline")
+                assertEquals(42L, cold.getEpisode(EPISODE_ID).playbackPositionTicks)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
 
     private fun verifyColdEpisodeDetail(access: PlayAccess) = runBlocking {
         // Sanitized S1:E2 wire shape. ParentId survives the old snapshot, whereas SeasonId does
