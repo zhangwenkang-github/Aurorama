@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <cstring>
 
 #include <mpv/client.h>
 
@@ -57,6 +58,26 @@ static void end_source_event_dispatch(MPVInstance *instance) {
     std::lock_guard<std::mutex> lock(instance->source_event_barrier_mutex);
     instance->source_event_dispatch_inflight.fetch_sub(1);
     instance->source_event_barrier_condition.notify_all();
+}
+
+// mpv selects the next playlist entry after this hook, even when opening the
+// current one failed. Keep the logical queue intact so the app can retry or
+// the user can select another episode. A newer source command takes priority.
+static void handle_after_end_file(MPVInstance *instance, mpv_event_hook *hook) {
+    if (strcmp(hook->name, "on_after_end_file") == 0) {
+        const uint64_t failed = instance->failed_open_command_generation;
+        instance->failed_open_command_generation = 0;
+        if (failed != 0 && begin_source_event_dispatch(instance)) {
+            if (failed == instance->source_command_generation.load()) {
+                const char *stop[] = {"stop", "keep-playlist", nullptr};
+                const int result = mpv_command(instance->mpv, stop);
+                if (result < 0)
+                    ALOGE("Could not stop playlist after open error: %s", mpv_error_string(result));
+            }
+            end_source_event_dispatch(instance);
+        }
+    }
+    mpv_hook_continue(instance->mpv, hook->id);
 }
 
 
@@ -169,11 +190,16 @@ void *event_thread(void *arg) {
             mp_property = (mpv_event_property*)mp_event->data;
             sendPropertyUpdateToJava(env, instance, mp_property);
             break;
+        case MPV_EVENT_HOOK:
+            handle_after_end_file(instance, static_cast<mpv_event_hook*>(mp_event->data));
+            break;
         case MPV_EVENT_START_FILE: {
             auto start_file = static_cast<mpv_event_start_file*>(mp_event->data);
             const bool deliver = begin_source_event_dispatch(instance);
             instance->active_playlist_entry_id = start_file->playlist_entry_id;
             instance->active_source_generation = ++instance->next_native_generation;
+            instance->active_source_command_generation = instance->source_command_generation.load();
+            instance->active_file_loaded = false;
             if (deliver) {
                 sendEventWithIdentityToJava(
                     env,
@@ -186,6 +212,7 @@ void *event_thread(void *arg) {
             break;
         }
         case MPV_EVENT_FILE_LOADED: {
+            instance->active_file_loaded = true;
             const bool deliver = begin_source_event_dispatch(instance);
             if (deliver) {
                 sendEventWithIdentityToJava(
@@ -202,6 +229,10 @@ void *event_thread(void *arg) {
             auto end_file = static_cast<mpv_event_end_file*>(mp_event->data);
             const bool deliver = begin_source_event_dispatch(instance);
             const bool active = end_file->playlist_entry_id == instance->active_playlist_entry_id;
+            instance->failed_open_command_generation =
+                active && !instance->active_file_loaded &&
+                end_file->reason == MPV_END_FILE_REASON_ERROR && end_file->error < 0
+                    ? instance->active_source_command_generation : 0;
             if (deliver) {
                 sendEventWithIdentityToJava(
                     env,

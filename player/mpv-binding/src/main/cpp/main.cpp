@@ -76,6 +76,10 @@ jni_func(void, nativeInit, jlong instance) {
         die(env, "mpv init failed");
         return;
     }
+    if (mpv_hook_add(mpv_instance->mpv, 0, "on_after_end_file", 0) < 0) {
+        die(env, "mpv failed to register playlist error hook");
+        return;
+    }
 
     mpv_instance->event_thread_request_exit = false;
     if (pthread_create(&mpv_instance->event_thread_id, nullptr, event_thread, mpv_instance) != 0) {
@@ -237,6 +241,8 @@ jni_func(jlongArray, nativeCommandForSource, jlong instance, jobjectArray jarray
     const bool replace = len >= 3 && strcmp(arguments[0], "loadfile") == 0 &&
                          strcmp(arguments[2], "replace") == 0;
     const bool ready = !replace || await_source_event_barrier(mpv_instance, true);
+    if (ready)
+        mpv_instance->source_command_generation.fetch_add(1);
     mpv_node result = { 0 };
     const int command_result = ready
         ? mpv_command_ret(mpv_instance->mpv, arguments, &result)

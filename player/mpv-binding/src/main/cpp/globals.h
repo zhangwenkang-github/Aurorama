@@ -18,6 +18,7 @@ struct MPVInstance {
     jobject appCtx;
     jobject surface;
     std::atomic<int64_t> next_native_generation{0};
+    std::atomic<uint64_t> source_command_generation{0};
     std::atomic<bool> source_event_barrier_active{false};
     std::atomic<int64_t> source_event_dispatch_inflight{0};
     std::mutex source_event_barrier_mutex;
@@ -28,4 +29,7 @@ struct MPVInstance {
     std::atomic<uint64_t> next_source_event_barrier_request{1};
     int64_t active_playlist_entry_id = 0;
     int64_t active_source_generation = 0;
+    uint64_t active_source_command_generation = 0;
+    uint64_t failed_open_command_generation = 0;
+    bool active_file_loaded = false;
 };
