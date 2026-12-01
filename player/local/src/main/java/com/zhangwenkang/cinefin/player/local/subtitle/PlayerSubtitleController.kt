@@ -912,7 +912,7 @@ class PlayerSubtitleController(
             }
         return LoadedSubtitle(
             cues = cues,
-            assScript = assScriptOf(content, source.codec),
+            assScript = assScriptOf(content, source.codec, cues),
         )
     }
 
@@ -923,10 +923,14 @@ class PlayerSubtitleController(
     private fun assScriptOf(
         content: String,
         codec: String,
+        cues: List<SubtitleCue>,
     ): String? =
         when (SubtitleParser.detectCodec(content) ?: codec.lowercase()) {
             "ass",
-            "ssa" -> AssSubtitleScript.normalize(content)
+            "ssa" ->
+                if (cues.isNotEmpty() || SubtitleParser.hasAssEvent(content))
+                    AssSubtitleScript.normalize(content)
+                else null
             else -> null
         }
 

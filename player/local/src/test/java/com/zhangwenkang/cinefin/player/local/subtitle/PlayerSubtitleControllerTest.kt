@@ -117,6 +117,53 @@ class PlayerSubtitleControllerTest {
         val preferences: AppPreferences,
     )
 
+    @Test fun emptyAssPreservesPrimary() = verifyInvalidAssRetry("")
+
+    @Test
+    fun eventlessAssPreservesPrimary() =
+        verifyInvalidAssRetry("[Script Info]\n[Events]\nComment: unavailable")
+
+    private fun verifyInvalidAssRetry(invalidBody: String) = runBlocking {
+        val original = source(0, "Sardinian - ASS - 外部", "srd").copy(isExternal = true)
+        val target = source(1, "tc", "").copy(isExternal = true)
+        val header = "[Script Info]\nScriptType: v4.00+\n[Events]\n"
+        val dialogue = "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,"
+        val originalBody = header + dialogue + "原字幕"
+        val recoveredBody = header + dialogue + "{\\p1}m 0 0 l 10 0 10 10{\\p0}"
+        var targetLoads = 0
+        val scope = CoroutineScope(Job())
+        val controller =
+            PlayerSubtitleController(scope, AppPreferences(FakeSharedPreferences())) {
+                if (it.index == original.index) originalBody
+                else if (++targetLoads == 1) invalidBody else recoveredBody
+            }
+        try {
+            controller.reset(
+                "dual-ass",
+                listOf(original, target),
+                defaultPrimaryIndex = original.index,
+                autoSecondary = false,
+            )
+            val before = withTimeout(5_000) { controller.overlayState.first { it.primaryManaged } }
+            controller.selectPrimaryPreservingCurrent(target.index)
+            val failed = withTimeout(5_000) { controller.overlayState.first { !it.primaryLoading } }
+            assertEquals(original.index, failed.primaryIndex)
+            assertEquals(SubtitlePrimarySwitchFailure.InvalidContent, failed.primarySwitchFailure)
+            assertEquals(before.primaryAssScript, failed.primaryAssScript)
+            assertEquals("原字幕", failed.primaryCues.single { it.isVisibleAt(2000, 0) }.text)
+            assertEquals(SubtitleRouting.Managed, resolveSubtitleRouting(failed))
+            controller.selectPrimaryPreservingCurrent(target.index)
+            val recovered =
+                withTimeout(5_000) { controller.overlayState.first { !it.primaryLoading } }
+            assertEquals(target.index, recovered.primaryIndex)
+            assertEquals(AssSubtitleScript.normalize(recoveredBody), recovered.primaryAssScript)
+            assertNull(recovered.primarySwitchFailure)
+            assertEquals(2, targetLoads)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test
     fun `主轨移到次路再移回主路都不写用户关闭态`() {
         val scope = CoroutineScope(Job())

@@ -75,7 +75,8 @@ object SubtitleParser {
             val cues =
                 when (effectiveCodec) {
                     "ass",
-                    "ssa" -> parseAss(content)
+                    "ssa" ->
+                        assEvents(content).map { it.copy(text = cleanAssText(it.text)) }.toList()
                     else -> parseTimeRanges(content)
                 }
             cues.filter { it.text.isNotBlank() && it.endMs > it.startMs }
@@ -145,9 +146,11 @@ object SubtitleParser {
         return cues
     }
 
+    /** 原始事件可由 libass 渲染，即使文字清理后没有普通字幕。 */
+    internal fun hasAssEvent(content: String): Boolean = assEvents(content).any()
+
     /** ASS / SSA：从 `[Events]` 段读 `Format:` 列序，再解析 `Dialogue:` 行 */
-    private fun parseAss(content: String): List<SubtitleCue> {
-        val cues = mutableListOf<SubtitleCue>()
+    private fun assEvents(content: String): Sequence<SubtitleCue> = sequence {
         var inEvents = false
         var fields = ASS_DEFAULT_FIELDS
 
@@ -171,14 +174,13 @@ object SubtitleParser {
                     val end = parts.getOrNull(endIndex)?.trim()?.let(::parseTimestamp)
                     if (start == null || end == null) continue
                     // Text 是最后一个字段，split 用了 limit，因此下标直接可见
-                    val text = parts.getOrNull(textIndex)?.let(::cleanAssText).orEmpty()
-                    if (text.isNotBlank()) {
-                        cues.add(SubtitleCue(start, end, text))
+                    val eventText = parts.getOrNull(textIndex) ?: continue
+                    if (eventText.isNotBlank() && end > start) {
+                        yield(SubtitleCue(start, end, eventText))
                     }
                 }
             }
         }
-        return cues
     }
 
     /** 解析 `h:mm:ss.cc` / `hh:mm:ss,mmm` / `mm:ss.mmm` */
