@@ -14,6 +14,8 @@ import com.zhangwenkang.cinefin.player.local.domain.SeekFailureReason
 import com.zhangwenkang.cinefin.player.local.domain.SeekState
 import com.zhangwenkang.cinefin.player.local.domain.seekMediaIdentityFor
 import com.zhangwenkang.cinefin.player.local.mpv.MPVPlayer
+import com.zhangwenkang.cinefin.player.local.mpv.MpvSeekEvent
+import com.zhangwenkang.cinefin.player.local.mpv.MpvSeekEventRelay
 import com.zhangwenkang.cinefin.player.local.mpv.MpvSourcePositionState
 import dev.jdtech.mpv.MPVLib
 import dev.jdtech.mpv.MPVLib.MpvEvent
@@ -744,6 +746,161 @@ class PlaybackSessionRulesTest {
         val anchored = requireNotNull(switched.restart(epoch = 2L, positionMs = 0L))
         assertEquals(0L, anchored.positionMs)
         assertEquals(1_000L, anchored.acceptPosition(epoch = 2L, positionMs = 1_000L)?.positionMs)
+    }
+
+    @Test
+    fun `initial nonzero seek confirms only the target restart`() {
+        val run = InitialRestartFixture(789_000L)
+        run.restartAt(0L)
+        run.player.eventProperty("time-pos", 1L)
+        run.drain()
+        assertEquals(listOf("789.0"), run.seeks())
+        run.assertBuffering()
+
+        // A restart already queued on the UI thread must not read a later seek's position.
+        run.queueRestartAt(1_000L)
+        run.nativePositionMs = 789_000L
+        run.drain()
+        run.assertBuffering()
+
+        run.nativeSeek()
+        run.queueRestartAt(1_000L)
+        run.nativePositionMs = 789_000L
+        run.drain()
+        run.assertBuffering()
+
+        run.restartAt(789_000L)
+        assertEquals(789_000L, run.player.currentPosition)
+        assertEquals(Player.STATE_READY, run.player.playbackState)
+        assertEquals(listOf(789_000L), run.firstFrames)
+        assertEquals(listOf(789_000L), run.restarts)
+        assertEquals(listOf(789_000L), run.discontinuities)
+        assertEquals(listOf("789.0"), run.seeks())
+
+        for (second in listOf(794L, 801L)) {
+            run.player.eventProperty("time-pos", second)
+            run.drain()
+            assertEquals(second * 1_000L, run.player.currentPosition)
+        }
+    }
+
+    @Test
+    fun `zero initial restart emits rendered first frame once`() {
+        val run = InitialRestartFixture(0L)
+        run.restartAt(0L)
+        run.restartAt(1_000L)
+        assertEquals(listOf(0L), run.firstFrames)
+        assertEquals(emptyList<String>(), run.seeks())
+    }
+
+    @Test
+    fun `retry reissues latest initial seek on the new source epoch`() {
+        val run = InitialRestartFixture(789_000L)
+        run.player.seekTo(0, 336_000L)
+        run.restartAt(0L)
+        run.restartAt(0L)
+        assertEquals(listOf("336.0"), run.seeks())
+        run.prepare()
+        run.restartAt(0L)
+        run.assertBuffering()
+        assertEquals(listOf("336.0", "336.0"), run.seeks())
+        run.nativeSeek()
+        run.restartAt(336_000L)
+        assertEquals(listOf(336_000L), run.firstFrames)
+    }
+
+    @Test
+    fun `explicit return to zero supersedes startup seek in flight`() {
+        val run = InitialRestartFixture(789_000L)
+        run.restartAt(0L)
+        run.nativeSeek()
+        run.player.seekTo(0, 0L)
+        run.restartAt(789_000L)
+        run.assertBuffering()
+        assertEquals(listOf("789.0", "0.0"), run.seeks())
+        run.nativeSeek()
+        run.restartAt(0L)
+        assertEquals(listOf(0L), run.firstFrames)
+    }
+
+    private inner class InitialRestartFixture(targetMs: Long) {
+        val player = allocatedMpvPlayerForStartFile(epoch = 269L)
+        private val commands = captureCommands(player)
+        private val callbacks = captureEventCallbacks(player)
+        val firstFrames = mutableListOf<Long>()
+        val discontinuities = mutableListOf<Long>()
+        val restarts = mutableListOf<Long>()
+        var nativePositionMs: Long? = null
+
+        init {
+            setField(player, "sourceEpochReady", true)
+            setField(player, "playbackRestartPositionMsReader", { nativePositionMs })
+            setField(player, "videoListeners", CopyOnWriteArraySet<Player.Listener>())
+            setField(
+                player,
+                "seekEventRelay",
+                MpvSeekEventRelay { event ->
+                    if (event is MpvSeekEvent.PlaybackRestarted) restarts += event.positionMs
+                },
+            )
+            val episode = mediaItem("E2", "https://media.example/episode-two.mkv")
+            setField(
+                player,
+                "timeline",
+                SinglePeriodTimeline(1_466_000_000L, true, false, false, null, episode),
+            )
+            setSuperField(player, "window", Timeline.Window())
+            player.setMediaItems(mutableListOf(episode), 0, targetMs)
+            prepare()
+            player.addListener(
+                object : Player.Listener {
+                    override fun onPositionDiscontinuity(
+                        oldPosition: Player.PositionInfo,
+                        newPosition: Player.PositionInfo,
+                        reason: Int,
+                    ) {
+                        discontinuities += newPosition.positionMs
+                    }
+
+                    override fun onRenderedFirstFrame() {
+                        firstFrames += player.currentPosition
+                    }
+                }
+            )
+        }
+
+        fun prepare() {
+            player.prepare()
+            deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+            drain()
+        }
+
+        fun nativeSeek() {
+            player.event(MpvEvent.MPV_EVENT_SEEK)
+            drain()
+        }
+
+        fun queueRestartAt(positionMs: Long) {
+            nativePositionMs = positionMs
+            player.event(MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
+        }
+
+        fun restartAt(positionMs: Long) {
+            queueRestartAt(positionMs)
+            drain()
+        }
+
+        fun drain() {
+            while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        }
+
+        fun assertBuffering() {
+            assertEquals(Player.STATE_BUFFERING, player.playbackState)
+            assertEquals(C.TIME_UNSET, player.currentPosition)
+            assertTrue(firstFrames.isEmpty() && discontinuities.isEmpty() && restarts.isEmpty())
+        }
+
+        fun seeks() = commands.filter { it.first() == "seek" }.map { it[1] }
     }
 
     @Test

@@ -61,6 +61,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.ln
 import org.json.JSONArray
 import org.json.JSONException
@@ -488,6 +489,10 @@ class MPVPlayer(
     private var initialCommandRecoveryEpoch: Long? = null
     private var initialIndex: Int = 0
     private var initialSeekTo: Long = 0L
+
+    private class InitialSeek(val targetMs: Long, var observed: Boolean = false)
+
+    private var initialSeekInFlight: InitialSeek? = null
     private var oldMediaItem: MediaItem? = null
     private var pendingServerSubtitles: List<PlayerSubtitleSource>? = null
     private val queuedServerSubtitleIndices = CopyOnWriteArraySet<Int>()
@@ -509,6 +514,9 @@ class MPVPlayer(
     private var subtitleReservation: Float? = null
     private var intentionalEndFileBudget: Int = 0
     private var suppressEndFileErrorUntilMs: Long = 0L
+    private var playbackRestartPositionMsReader: () -> Long? = {
+        mpvLib.getPropertyDouble("time-pos")?.times(C.MILLIS_PER_SECOND)?.toLong()
+    }
 
     private fun markIntentionalEndFile(count: Int = 1) {
         if (!isPlayerReady) return
@@ -697,6 +705,10 @@ class MPVPlayer(
         val playlistCommands = resolution?.playlistCommands.orEmpty()
         val publishPlaylistCommands = AtomicBoolean(playlistCommands.isNotEmpty())
         val epoch = resolution?.epoch ?: sourceEpoch.get()
+        // Capture this restart's clock before another seek can change it on the UI queue.
+        val nativeRestartMs =
+            if (eventId == MpvEvent.MPV_EVENT_PLAYBACK_RESTART) playbackRestartPositionMsReader()
+            else null
         eventPoster post@{
             if (resolution?.ignoreBody != true && !released && epoch == sourceEpoch.get()) {
                 if (publishPlaylistCommands.compareAndSet(true, false)) {
@@ -714,6 +726,9 @@ class MPVPlayer(
                     MpvEvent.MPV_EVENT_START_FILE ->
                         if (resolution?.replay == true) replayInitialCommands(epoch)
                     MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                        if (!isPlayerReady && initialSeekTo > 0 && initialSeekInFlight == null) {
+                            dispatchInitialSeek(initialSeekTo)
+                        }
                         isSeekable = mpvLib.getPropertyBoolean("seekable") == true
                         intentionalEndFileBudget = 0
                         currentDurationMs =
@@ -723,21 +738,20 @@ class MPVPlayer(
                     }
                     MpvEvent.MPV_EVENT_SEEK -> {
                         sourcePosition = sourcePosition.seekStarted(epoch) ?: return@post
+                        initialSeekInFlight?.observed = true
                         setPlayerStateAndNotifyIfChanged(playbackState = STATE_BUFFERING)
                         seekEventRelay.onSeekEvent()
                     }
                     MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                        if (!isPlayerReady && !initialRestartConfirmed(nativeRestartMs)) return@post
                         val restartedPositionMs =
-                            mpvLib
-                                .getPropertyDouble("time-pos")
-                                ?.times(C.MILLIS_PER_SECOND)
-                                ?.toLong() ?: sourcePosition.positionMs ?: return@post
+                            nativeRestartMs ?: sourcePosition.positionMs ?: return@post
                         sourcePosition =
                             sourcePosition.restart(epoch, restartedPositionMs) ?: return@post
                         publishPositionDiscontinuity(epoch)
                         if (!isPlayerReady) {
                             isPlayerReady = true
-                            seekTo(C.TIME_UNSET)
+                            setPlayerStateAndNotifyIfChanged(playbackState = STATE_READY)
                             if (playWhenReady) {
                                 Timber.d("Starting playback...")
                                 mpvLib.setPropertyBoolean("pause", false)
@@ -788,6 +802,49 @@ class MPVPlayer(
             resolution?.nextAttempt?.let(::requestSourceCommand)
         }
     }
+
+    private fun initialRestartConfirmed(positionMs: Long?): Boolean {
+        val seek = initialSeekInFlight
+        if (seek == null) {
+            if (initialSeekTo <= 0L) return true
+            // A restart can arrive before FILE_LOADED has dispatched the resume seek.
+            dispatchInitialSeek(initialSeekTo)
+            return false
+        }
+        if (
+            !seek.observed ||
+                positionMs == null ||
+                positionMs < 0 ||
+                abs(positionMs - seek.targetMs) > INITIAL_SEEK_TOLERANCE_MS
+        )
+            return false
+        initialSeekInFlight = null
+        initialSeekTo = 0L
+        return true
+    }
+
+    private fun dispatchInitialSeek(targetMs: Long) {
+        val seek = InitialSeek(targetMs)
+        initialSeekInFlight = seek
+        postCommand(absoluteSeekCommand(targetMs)) { success ->
+            if (!success) {
+                eventPoster {
+                    if (!released && initialSeekInFlight === seek) {
+                        val error =
+                            PlaybackException(
+                                "mpv 无法定位到续播位置",
+                                null,
+                                PlaybackException.ERROR_CODE_UNSPECIFIED,
+                            )
+                        listeners.sendEvent(EVENT_PLAYER_ERROR) { it.onPlayerError(error) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun absoluteSeekCommand(positionMs: Long): Array<String> =
+        arrayOf("seek", (positionMs.toDouble() / C.MILLIS_PER_SECOND).toString(), "absolute")
 
     private fun resolveSourceStartEvent(
         eventId: Int,
@@ -1952,7 +2009,9 @@ class MPVPlayer(
             postCommand(arrayOf("playlist-remove", "current"))
         }
         initialIndex = nextIndex
-        initialSeekTo = startPositionMs ?: initialSeekTo
+        if (startPositionMs != null) {
+            setInitialPosition(startPositionMs)
+        }
     }
 
     override fun addMediaItems(index: Int, mediaItems: MutableList<MediaItem>) {
@@ -2046,6 +2105,7 @@ class MPVPlayer(
                 sourceIdentity(items, index)
         val indexChanged = currentMediaItemIndex != index
         if (identityChanged) {
+            initialSeekTo = 0L
             advanceSourceEpoch()
             preserveSourceOnPrepare = false
             preparePreservedSourceOnPrepare = false
@@ -2117,6 +2177,7 @@ class MPVPlayer(
 
     private fun advanceSourceEpoch(): Long {
         val nextEpoch = sourceEpoch.incrementAndGet()
+        initialSeekInFlight = null
         sourcePosition = sourcePosition.replaceSource(nextEpoch)
         return nextEpoch
     }
@@ -2225,21 +2286,25 @@ class MPVPlayer(
         isRepeatingCurrentItem: Boolean,
     ) {
         if (mediaItemIndex == currentMediaItemIndex) {
-            val seekTo = if (positionMs != C.TIME_UNSET) positionMs else initialSeekTo
-            initialSeekTo =
-                if (isPlayerReady) {
-                    sourcePosition = sourcePosition.seekStarted(sourceEpoch.get()) ?: sourcePosition
-                    postCommand(
-                        arrayOf("seek", "${seekTo.toDouble().div(C.MILLIS_PER_SECOND)}", "absolute")
-                    )
-                    0L
-                } else {
-                    seekTo
-                }
+            val targetMs = if (positionMs == C.TIME_UNSET) initialSeekTo else positionMs
+            if (isPlayerReady) {
+                sourcePosition = sourcePosition.seekStarted(sourceEpoch.get()) ?: sourcePosition
+                postCommand(absoluteSeekCommand(targetMs.coerceAtLeast(0L)))
+                initialSeekTo = 0L
+            } else {
+                setInitialPosition(targetMs)
+            }
         } else {
+            initialSeekTo = 0L
             prepareMediaItem(mediaItemIndex)
             play()
         }
+    }
+
+    private fun setInitialPosition(positionMs: Long) {
+        initialSeekTo = positionMs.coerceAtLeast(0L)
+        val inFlight = initialSeekInFlight ?: return
+        if (inFlight.targetMs != initialSeekTo) dispatchInitialSeek(initialSeekTo)
     }
 
     /**
@@ -2630,6 +2695,7 @@ class MPVPlayer(
     companion object {
         private const val AUDIO_FOCUS_DUCKING = 0.5f
         private const val END_FILE_SUPPRESS_WINDOW_MS = 3_000L
+        private const val INITIAL_SEEK_TOLERANCE_MS = 2_000L
         private const val SOURCE_RECOVERY_LIMIT = 3
         private const val SOURCE_RECOVERY_RETRY_MS = 250L
         private val permanentAvailableCommands: Commands =
