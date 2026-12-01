@@ -10,7 +10,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.zhangwenkang.cinefin.playback.CinefinPlaybackService
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerExitFinalizationGate
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerViewModel
-import timber.log.Timber
 
 abstract class BasePlayerActivity : AppCompatActivity() {
 
@@ -32,17 +31,12 @@ abstract class BasePlayerActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
     }
 
-    override fun onStart() {
-        super.onStart()
-        startPlaybackService()
-    }
-
     override fun onResume() {
         super.onResume()
 
         if (wasPip) {
             wasPip = false
-        } else {
+        } else if (viewModel.existingPlayer != null) {
             // 起播窗口内不动播放状态，避免把「打开即播」覆盖成暂停（bug ②）
             viewModel.restorePlayWhenReady()
         }
@@ -55,6 +49,7 @@ abstract class BasePlayerActivity : AppCompatActivity() {
         if (isInPictureInPictureMode) {
             wasPip = true
         } else if (!explicitVideoExitGate.isCompleted && !isChangingConfigurations) {
+            val activePlayer = viewModel.existingPlayer ?: return
             // 起播窗口内播放器的值不可信，不回存（bug ②）
             viewModel.rememberPlayWhenReady()
             /*
@@ -62,7 +57,7 @@ abstract class BasePlayerActivity : AppCompatActivity() {
              * 离开不能把音乐静音；视频页自己的后台播放仍由开关决定。
              */
             if (!isBackgroundAudioEnabled() && !viewModel.isMusicSessionActive) {
-                viewModel.player.playWhenReady = false
+                activePlayer.playWhenReady = false
             }
             // 音乐会话的进度由音乐链路自己上报；视频页不重复写音乐条目。
             if (!viewModel.isMusicSessionActive) {
@@ -112,14 +107,6 @@ abstract class BasePlayerActivity : AppCompatActivity() {
                 }
             },
         )
-
-    private fun startPlaybackService() {
-        try {
-            startService(Intent(this, CinefinPlaybackService::class.java))
-        } catch (e: Exception) {
-            Timber.e(e, "启动播放服务失败：通知栏与后台播放不可用，页面内播放不受影响")
-        }
-    }
 
     protected fun hideSystemUI() {
         WindowCompat.getInsetsController(window, window.decorView).apply {

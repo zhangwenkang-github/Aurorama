@@ -30,10 +30,15 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -80,8 +85,10 @@ import com.zhangwenkang.cinefin.presentation.player.HitRect
 import com.zhangwenkang.cinefin.presentation.player.PlayerChromeLayout
 import com.zhangwenkang.cinefin.presentation.player.PlayerControlOverlay
 import com.zhangwenkang.cinefin.presentation.player.PlayerControlsState
+import com.zhangwenkang.cinefin.presentation.player.PlayerErrorCard
 import com.zhangwenkang.cinefin.presentation.player.PlayerFormFactor
 import com.zhangwenkang.cinefin.presentation.player.PlayerLayoutContext
+import com.zhangwenkang.cinefin.presentation.player.PlayerOverlayContainer
 import com.zhangwenkang.cinefin.presentation.player.PlayerSettingsController
 import com.zhangwenkang.cinefin.presentation.player.PlayerSubtitleOverlay
 import com.zhangwenkang.cinefin.presentation.player.SyncPlayEpisodeAction
@@ -110,6 +117,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -424,7 +432,22 @@ class PlayerActivity : BasePlayerActivity() {
                 }
                 val controlPlayer = playerInstance.value
                 if (controlPlayer == null) {
-                    binding.controlOverlay.visibility = View.INVISIBLE
+                    val error =
+                        uiState.playerError.takeUnless { layout.chrome == PlayerChromeLayout.Pip }
+                    SideEffect {
+                        binding.controlOverlay.setMissingPlayerErrorVisible(error != null)
+                    }
+                    if (error != null) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            PlayerErrorCard(
+                                error = error,
+                                onBack = ::finishPlayback,
+                                onRetry = viewModel::retryPlayerError,
+                                onSwitchBackend = ::requestBackendSwitch,
+                                onRescanLocalLibrary = ::rescanLocalLibrary,
+                            )
+                        }
+                    }
                     return@CinefinTheme
                 }
                 PlayerControlOverlay(
@@ -583,6 +606,7 @@ class PlayerActivity : BasePlayerActivity() {
                                 visible ||
                                     panelOpen ||
                                     locked ||
+                                    errorVisible ||
                                     buffering ||
                                     skipChipVisible ||
                                     debugOverlayVisible ||
@@ -709,6 +733,11 @@ class PlayerActivity : BasePlayerActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    // 等到成功绑定再启动服务，避免 MediaSession 在起播失败时再次构造内核。
+                    snapshotFlow { playerInstance.value }.first { it != null }
+                    realignPlaybackSession()
+                }
                 launch {
                     viewModel.uiState.collect { uiState ->
                         val active = viewModel.existingPlayer
@@ -1018,12 +1047,18 @@ class PlayerActivity : BasePlayerActivity() {
              * 骨架切换后要重算整层可见性：平板侧栏 / 竖屏内容区 / 小窗控制条是常驻内容，
              * 控制层淡出时它们不能跟着一起退出合成（否则内容栏消失且点不动）。
              */
-            binding.controlOverlay.visibility =
-                if (layout.chrome.keepsComposition() || controlsState.visible) {
-                    View.VISIBLE
-                } else {
-                    View.INVISIBLE
-                }
+            if (playerInstance.value != null) {
+                binding.controlOverlay.visibility =
+                    if (
+                        layout.chrome.keepsComposition() ||
+                            controlsState.visible ||
+                            binding.controlOverlay.errorVisible
+                    ) {
+                        View.VISIBLE
+                    } else {
+                        View.INVISIBLE
+                    }
+            }
             applySystemUiVisibility()
             // 画面区尺寸变了：裁剪 / 旋转的缩放系数要跟着重算
             applyVideoTransform()
@@ -1923,4 +1958,11 @@ class PlayerActivity : BasePlayerActivity() {
             }
         }
     }
+}
+
+internal fun PlayerOverlayContainer.setMissingPlayerErrorVisible(visible: Boolean) {
+    // 错误卡在整窗居中，交给 Compose 处理点击，不受播放手势、锁屏键或控制条命中区限制。
+    panelOpen = visible
+    errorVisible = visible
+    visibility = if (visible) View.VISIBLE else View.INVISIBLE
 }

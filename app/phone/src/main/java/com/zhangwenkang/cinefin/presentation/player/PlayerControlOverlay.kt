@@ -1249,6 +1249,19 @@ fun PlayerControlOverlay(
         // 底栏实测高度（dp）：跳过提示条 / SyncPlay 提示条按它上浮，避免压在工具行上
         val bottomBarHeight = with(density) { bottomBarHeightPx.toDp() }
 
+        val compactError = uiState.playerError?.takeIf { layout.isCompact && showPlayerError }
+        if (compactError != null) {
+            PlayerErrorCard(
+                error = compactError,
+                onBack = onBack,
+                onRetry = onRetry,
+                onSwitchBackend = onSwitchBackend,
+                onRescanLocalLibrary = onRescanLocalLibrary,
+                modifier = Modifier.align(Alignment.Center),
+            )
+            return@BoxWithConstraints
+        }
+
         if (layout.isCompact) {
             // 小窗：标题行 + 工具行 + 细进度条。「更多」取消后，工具行横向可滚，兜住全部入口（不缩水也不越界）
             PlayerCompactBar(
@@ -2318,7 +2331,7 @@ private fun SeekFailureCard(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlayerErrorCard(
+internal fun PlayerErrorCard(
     error: PlayerErrorInfo,
     onBack: () -> Unit,
     onRetry: () -> Unit,
@@ -2351,6 +2364,7 @@ private fun PlayerErrorCard(
                 .clip(shape)
                 .background(colors.surfaceContainer.copy(alpha = 0.96f))
                 .border(1.dp, colors.outline, shape)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = CinefinSpacing.Space6, vertical = CinefinSpacing.Space5),
     ) {
         Text(

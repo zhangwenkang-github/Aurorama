@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.TextUtils
+import android.view.View
 import android.widget.Toast
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -27,6 +28,7 @@ import com.zhangwenkang.cinefin.player.local.presentation.PlayerHolder
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerViewModel
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.repository.PlaybackSourceAttemptContext
+import com.zhangwenkang.cinefin.setMissingPlayerErrorVisible
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -34,6 +36,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
+import io.mockk.verifyOrder
 import java.io.IOException
 import java.util.Collections
 import java.util.UUID
@@ -80,6 +83,59 @@ class PlayerSourceFailureRecoveryTest {
         Dispatchers.resetMain()
         unmockkAll()
     }
+
+    @Test
+    fun `missing engine failure takes touch focus and retry initializes the original item`() =
+        runBlocking {
+            val harness = harness(hangSource = true)
+            val holder = harness.playerHolder
+            val restoredPlayer = requireNotNull(holder.existingPlayer)
+            every { holder.existingPlayer } returns null
+            every { holder.player } throws UnsatisfiedLinkError("mpv unavailable")
+            val host = mockk<PlayerOverlayContainer>(relaxUnitFun = true)
+            host.setMissingPlayerErrorVisible(harness.viewModel.uiState.value.playerError != null)
+
+            harness.viewModel.initializePlayer(
+                itemId = ITEM_ID,
+                itemKind = BaseItemKind.MOVIE.serialName,
+                startFromBeginning = false,
+                playbackSessionId = "engine-construction",
+            )
+
+            val error = requireNotNull(harness.viewModel.uiState.value.playerError)
+            assertEquals("BACKEND_SWITCH_FAILED", error.codeName)
+            assertFalse(error.canSwitchBackend)
+            assertNull(harness.viewModel.existingPlayer)
+            host.setMissingPlayerErrorVisible(true)
+            verifyOrder {
+                host.panelOpen = false
+                host.visibility = View.INVISIBLE
+                host.panelOpen = true
+                host.visibility = View.VISIBLE
+            }
+
+            var installed = false
+            every { holder.existingPlayer } answers { if (installed) restoredPlayer else null }
+            every { holder.player } answers
+                {
+                    installed = true
+                    restoredPlayer
+                }
+            harness.viewModel.retryPlayerError()
+            pump(harness.dispatcher)
+            assertNull(harness.viewModel.uiState.value.playerError)
+            coVerify(exactly = 1) {
+                harness.playlistManager.getInitialItem(
+                    itemId = ITEM_ID,
+                    itemKind = BaseItemKind.MOVIE,
+                    mediaSourceIndex = any(),
+                    preferredMediaSourceId = any(),
+                    startFromBeginning = false,
+                    startPositionMs = any(),
+                    sourceAttempt = any(),
+                )
+            }
+        }
 
     @Test
     fun `source resolution failure publishes persistent player error`() = runBlocking {
@@ -413,6 +469,7 @@ class PlayerSourceFailureRecoveryTest {
             )
         return Harness(
             viewModel,
+            playerHolder,
             playlistManager,
             sourceCalls,
             toastCalls,
@@ -432,6 +489,7 @@ class PlayerSourceFailureRecoveryTest {
 
     private data class Harness(
         val viewModel: PlayerViewModel,
+        val playerHolder: PlayerHolder,
         val playlistManager: PlaylistManager,
         val sourceCalls: AtomicInteger,
         val toastCalls: AtomicInteger,

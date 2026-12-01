@@ -104,9 +104,11 @@ constructor(
         return handled && super.dispatchTouchEvent(ev)
     }
 
-    private fun shouldHandle(x: Float, y: Float): Boolean {
+    internal fun shouldHandle(x: Float, y: Float): Boolean {
         if (panelOpen) return true
         if (chrome == PlayerChromeLayout.Pip) return false
+        // 小窗播放失败时，整页只保留可滚的错误卡，卡片优先于旧的锁定状态和底栏命中带。
+        if (chrome == PlayerChromeLayout.Compact && errorVisible) return true
 
         if (locked) {
             return lockTargetRect().contains(x, y)
