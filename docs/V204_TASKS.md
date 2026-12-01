@@ -1,23 +1,36 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态**。正式候选为 `c8e37409`。K60 保留正式包，Pad 已同签覆盖对应的原生轨诊断包。上一包 `9460e117` 跨机续播正反各一次，Pad mpv 显式选择零对白旧 ASS 两次覆盖原主轨，K60 Exo 一次保轨并实际出字。已修 mpv 选轨，正式双包、格式、JNI 和 2077 项相关单测通过。新包 K60 连续三轮保轨通过，Pad 坏轨拒绝有两轮完整通过；另一冷启动在点击前已缺原主字幕，阻塞连续验收。2.0.4 [暂缓发布](#发布条件)。[B/C 实测与候选](#bc-首差返修与候选) · [A 实播返回](#a--93-项动漫库实播返回)。
+> **状态**。2.0.4 正式候选为 `015862fe`。Pad 冷开丢原主字幕已在同一集的好坏开局中定因。前插上一集后，原集下标改变，旧下标使已归属的文件加载回调被忽略。已修复，格式、2,080 项相关单测、正式双包和 JNI 门禁通过。双机机内均为新正式 ARM64。Pad 的三轮冷开、坏轨保留原文和 SAF 新坏轨拒绝均已通过。K60 的 C 与两机 A、B 的最终轮次待验。2.0.4 [暂缓发布](#发布条件)。[B/C 实测与候选](#bc-首差返修与候选) · [A 实播返回](#a--93-项动漫库实播返回)。
 
 **本次发布授权与阶段交接**。用户已授权 2.0.4 在全部发布门禁通过后对齐 master、普通 push、创建 v2.0.4 标签并发布经核验的双 APK。每阶段由当任主负责人更新此处和项目焦点，自动创建一个新会话，以目标模式接过下一阶段，直至发布成功并复核远端标签与双 APK。用户允许在本次推进中按任务需要将部分 DeepSeek 工作交给 GPT-6.2 Astra。
 
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：接任 Aurorama 2.0.4 Pad 冷开丢原主字幕的定因、返修和复验；所有仓库命令指定 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支 codex/v2.0.4。先 get_goal，如无活动目标立即 create_goal，含本阶段实测返修及下一目标交接，不设 token 预算。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md「B/C 首差、返修与候选」与发布条件 → 共享 Engramory 索引。QA 根 F:\Develop\code_data\qa\v204-bc-1202；确认 HEAD、双机机内包和停播。
-3. 现状：正式 c8e37409（ARM64 7cb496afe85c、universal 00c7cdde77f5）。K60 保留正式包；Pad 已同签覆盖同源码诊断包 aa6f78cde261，机内全 SHA 已核。上一包 B 跨机正反各一次。Pad 新包点空 ASS 已保轨、画面与实播连续两轮；另一次缺本机推进；新一段尚未点坏轨即遇冷开主未分配。两台旧 QA 项须留到最终包完成三轮再经 App 清理。K60 c8e37409 Exo 连续三次保轨并实显原文，SAF 新导入拒绝通过；两机停播，无进程及媒体会话。
-4. 首步：看 pad-c-mpv-retest/run-20261202-032643-406051/native-compare.json 与 lead-final/pad-track-http.json。Pad 正常冷开原生挂 srd 设 sid=2 并发现 tc；异常开局只见 QA sid=1，E2 时钟从 17:18 到 17:26，主未分配持续至少 40 秒。直接用已装诊断包，按 lead-final/mpv-attach-trace/README.md 先开 AuroraSubTrace 采样，再从真实单集详情进入，取同一集一好一坏，按 sourceEpoch 对齐源列表、FILE_LOADED、sub-add 入队/完成、track-list 发现和 sid。测试服无对应逐请求 HTTP 状态。查第一个不同值，补真实回归、有据返修；诊断轮独立计数，随后换回正式包。
-5. 待验：最终包 B 用 b-final-live/paired-usage.md 在两机交替三轮，Pad 约 500s、K60 约 700s，正常退出独立双 GET。自然卡只点一次适用切核，同集、同源、队列、位置、供流分别核实，普通续播、自然卡与受控测试分别计数。C 用真实原主独有台词、同屏时钟、保轨与本机推进取证；另测新坏文件经 SAF 被拒，最终按 App 删除本次 QA，恢复原设置。
-6. 门禁：Pad mpv/自动、K60 Exo/480p·720kbps，同测试账号错开。最终候选 A 两机各三轮，脚本 a-final-live/run.ps1；矩阵逐项见 matrix-final-review/matrix.md，PC-10 仍需一加 ColorOS 16.0.10 本候选实测。生产只读、设备红线和源码/格式/JNI/签名门见 AGENTS.md。实现优先 DeepSeek，本次授权部分派 GPT-6.2 Astra。
-7. 交接发布：每阶段更新状态、项目焦点和七段提示词，自动创建并确认下一目标模式会话，直至全部发布门禁通过后按既有授权对齐 master、普通 push、打 v2.0.4 标签并发布双 APK，重新下载远端双包核完整 SHA-256。
+1. 角色与工作区：你接任 Aurorama 2.0.4 正式候选的 K60 C 与双机 B。所有仓库命令指定 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支 codex/v2.0.4。先 get_goal，无活动目标就 create_goal，本阶段实测及下一目标交接均纳入，不设 token 预算。向用户报告已激活及承担范围后立即执行。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md「B/C 首差、返修与候选」与发布条件 → 共享 Engramory 索引。QA 根 F:\Develop\code_data\qa\v204-bc-1202，HEAD 以现场 git 为准。
+3. 现状：源码 015862fe，正式 ARM64 6ffbe547ceb7、universal 624f1c164a39。全仓格式、2,080 项相关单测、JNI、签名双包通过。Pad 冷开缺原主字幕已定位队列前插使同集下标失配，正式 Pad C 连续 3/3 保轨实显原文，本机推进齐，新坏文件 SAF 拒绝也通过。第 3 轮有自行重开，首次附加先于重开。两机已同签覆盖、完整哈希相同、05:00 停播且无 App 进程/媒体会话，旧 QA 项和原件保留。
+4. 首卡 K60 C：用 QA 下已绑定新包的 k60-c-015862fe/、前次 k60-c-c8e37409/ 证据和 next-rounds.md，从测试服 E2《剑》详情连续三轮。实读点坏轨前后原主独有台词及同屏时钟，单击旧 QA 内联拒绝、保留原组合、每次两个本机 PLAYING 推进点。另验新坏文件 SAF 拒绝。两机最终 C 均通过后，经 App 移除各机本轮旧 QA，仅清理本次确切的 Download 原件，复核原设置及停播。
+5. 下一卡 B：本候选 015862fe/manifest.json。两机交替按 b-final-live/paired-usage.md，用 paired.py 0..6 --manifest <绝对路径> --series 015862fe-b1，Pad 种点约 500 秒，K60 约 700 秒，各连续三次；正常退出后两种 GET 独立回读。每轮同集、同源、队列、位置、供流实证。自然错误卡出现时只点一次适用切核，记录原位和两次推进，普通续播、自然切核、受控测试分别计数。遇新的可修缺陷找首差，红绿回归、有据修复、更换候选后按候选重验。
+6. 门禁与分工：Pad mpv / 自动，K60 Exo / 480p · 720 kbps。测试账号只限一台播放，生产永久只读、设备与发布纪律按 AGENTS.md。DeepSeek 独立 CLI 本次实返 402 Insufficient Balance，已有本次授权按需派 GPT-6.2 Astra。后续 A 须用 a-final-live/run.ps1 -Role pad|k60 -Manifest <本候选清单> 各三轮。PC-01 至 PC-12 逐项看 matrix-final-review/matrix.md；PC-10 的一加 ColorOS 16.0.10 设备或本候选实测记录已向用户索取。
+7. 交接发布：每阶段更新状态、焦点和七段提示词，自动创建并实际确认下一目标模式会话接棒。全部门禁通过后按已有授权对齐 master、普通 push、打 v2.0.4 标签、发布双 APK，重下远端双包逐一核完整 SHA-256。
 ```
 
 ### B/C 首差、返修与候选
 
+
+**Pad 冷开主字幕归属。** 在同一台 Pad、测试服《冰海战记》S1:E2《剑》、mpv / 自动下，先开诊断采样再从单集详情播放。第一版诊断包的两次冷开均交入两条文本源，但首次 `FILE_LOADED` 被忽略。一轮到 96 秒仍未分配主轨（17:19 → 17:33），另一轮在约 74 秒后重新准备，第二代成功挂入两轨。后者按重新加载恢复记录。详见仓外 QA 的 `pad-cold-trace-phase/difference.md`。
+
+同签归属诊断包 `4615550508c2` 给出同一代次的好坏对照。正常轮在 04:23:59 确认加载时，E2 仍位于下标 0，此后挂 srd、tc，选中原主 `sid=2`，屏幕 18:45 → 18:58。故障轮的 `START_FILE` 已认领 E2。04:27:51.091，队列前插一项，E2 从下标 0 移到 1，条目、片源 ID、URI、epoch 2 均保持一致。04:27:53.223，同一播放器收到 generation 1 的 `FILE_LOADED`，以旧下标判成 `sourceMismatch`，两条服务端字幕均未提交。面板到 60.4 秒仍显示主未分配、次 tc，E2 屏幕 20:04 → 20:16。详见 `cold-owner-probe/owner-comparison.json` 和 `live/round-{2,3}/`。以上均为诊断轮。
+
+**源码返修 `015862fe`。** mpv 在发起加载时保存条目、片源与 URI 的身份。同代已认领的条目在队列中移位后仍可完成加载。目标集启动时保留初始命令的归属，跨集及延迟旧代回调仍受原生代次和身份检查约束。真实播放器入口的回归重放了 E2 的两条服务端 ASS 和前插 E1，覆盖前插发生在 START 前后、重复送达同一 FILE_LOADED 及相同 URI 的不同条目。修前两种前插都实际产生零条 sub-add，见 `cold-remap-repair/confirmed-red.xml`。
+
+
+**正式构建与入机。** `015862fe` 的 ARM64 为 `6ffbe547ceb78dcf6bda87ee1ecc983e0c2dfbf94c6d798768d75165dc71e35d`，universal 为 `624f1c164a39b86c3a000a39854b09346276b2bd75dac520527fab1267add197`。均为 2.0.4（11）、正式证书 v2 单签，ABI 已核验，两个包的全部 DEX 均查无本次和网格诊断标记。全仓 ktfmt、JNI 8/41、数据层 544、播放器核心 112、本地播放器 751、手机端 673 项通过，失败、错误及跳过均为零。两机经同签保留数据安装，各自的机内完整哈希与正式 ARM64 相同。QA 见 `015862fe/manifest.json`、`release-015862fe.log`、`cold-remap-repair/{candidate-junit,official-install}.json`。Graphify 增量更新成功，五处既有解析提示与上一候选相同。
+
+**015862fe 正式 Pad C 连续三轮。** 在测试服、mpv / 自动、同一 E2 的三次进程冷开中，首次视频打开均发现 srd、选中 sid=2 并发现 tc。每轮只点一次旧空 ASS 的「主」，面板显示内联拒绝并保留 Sardinian / tc。点前、点后共六张图均实读到 16:18 的原主独有简体「才这么小就能打伤比他大四五岁的孩子」，与该秒内的繁体次轨区分。随后同集 PLAYING 屏钟分别为 16:27 → 16:29、16:36 → 16:44、16:29 → 16:31。第 3 轮的首次 srd、sid=2 和 tc 均早于播放器自行第二次打开视频。该轮也曾缓冲超过 75 秒，随后在同进程定位到对白并取得两个真实推进点。三个冷开及旧坏轨 C 计 3/3。证据在 `cold-remap-repair/pad-final-live/round-{1,2,3}/`。
+
+Pad 随后通过系统文件选择器选择本次新坏 ASS，04:58:32 实际提示「文件内容不是受支持的 SRT / ASS / WebVTT 字幕」。当场和重开后新文件都未入列，旧 QA 项与原组合保留，两份 Download 原件仍在。05:00 独立核过双机机内包和停播状态，均无正式或调试进程、无 App 媒体会话。K60 维持 Exo / 480p · 720 kbps，Pad 为 mpv / 自动。最终候选的 K60 C 三轮结束后再经 App 清理。详见 `cold-remap-repair/pad-final-live/result.md` 与 `cold-remap-repair/stage-handoff.json`。
 
 **新包 Pad 实播与冷开首差。** Pad mpv / 自动的前两次显式坏轨切换都在面板显示失败并保留 Sardinian 主轨、tc 次轨。逐张读图，前后均能用同屏时钟与简体原文排除繁体次轨；随后同集分别 16:45 → 16:54 和 16:45 → 16:56。另一次已确认拒绝和原文，缺少两个本机推进点，未计入。新一段冷开时尚未点击坏轨即见新首差，连续三轮未达成。
 
