@@ -1,15 +1,15 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-12-01）**。源码 `42683409` 的 1490 项单测及候选构建门禁已过。Pad 新包三轮自然切核依次为通过、失败、失败。两次失败均在 E2 的 1106 秒，最近连续通过 0 次。K60 自然切核 0/3。[两轮真机时序与证据](#pad-新包-1106-秒两轮复测) · [首轮与夹具](#2026-12-01-非零续播首帧)。
+> **状态（2026-12-01）**。Pad 两轮 E2 的 1106 秒失败均已追到视频硬解输入。主 MKV 跳到相同字节，MediaCodec 收到目标前的包，随后输入间隔最长达 13–15 秒。优先排查供流。新包自然切核仍为一过两失，最近连续通过 0 次。源码 `42683409` 既有 1490 项单测及构建门禁已过。K60 自然 0/3。[供流与解码取证](#pad-1106-秒供流与解码取证) · [原始三轮](#pad-新包-1106-秒两轮复测)。
 
 ## 下会话开工提示词
 
 ```
 1. 角色与工作区：你是当任主负责人。工作树 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支 codex/v2.0.4。独立取证优先派 DeepSeek。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md「Pad 新包 1106 秒两轮复测」→ 共享 Engramory 索引。
-3. 现状：Pad 源码 42683409，1490 项单测、格式、Release、JNI、慢 HLS 与 789 秒解码帧夹具已过。新包三轮一过两失，两次失败均在 1106000 ms。K60 仍为 c4225165，自然 0/3，历史受控恢复 1 次。
-4. 本会话任务：定位 Pad 的 1106 秒 seek 后停顿。首步并排读 F:\Develop\code_data\qa\v204-b-initial-restart\pad\runs\20261201-followup-110156 下 round-01、round-02 的 native-device-review.json、native.jsonl、network.jsonl 和 pad-play.jsonl，并与本节 1013.984 秒通过记录对照。
-5. 围绕首个差异取证。若现有日志不足以区分供流与解码，用同一测试服 E2 原片只读核对目标附近的 Range 响应、实际字节和目标解码帧。记录证据能定位到哪一步，保留仍未证实的原因。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md「Pad 1106 秒供流与解码取证」→ 共享 Engramory 索引。
+3. 现状：Pad 为 42683409，三轮一过两失。两轮失败都到达同一 MKV 偏移 1048115784，硬解输入长间隔。K60 为 c4225165，自然 0/3，历史受控恢复 1 次。
+4. 本会话任务：对照同一 Pad、候选 libmpv、同一 E2 的原 HTTPS 路径和预先备好目标原始字节的本地供流。首步读 F:\Develop\code_data\qa\v204-pad-seek-1106 的证据，复用原片目标窗口与既有原生夹具，保留主轨、定位方式和硬解/输出设置。
+5. 同轮对齐目标 Range 实收字节随时间、主 demux 缓存、MediaCodec 输入/输出 PTS、目标首帧及 restart。定位差异后再决定是否局部修改取流或切核逻辑。受控对照单列。
 6. 门禁与纪律见 AGENTS.md。两机同账号同片错开。切前 E2、非零位置、单击、seek 后目标首帧及 restart、首个有效 UI 与后续两点仍为真机门槛。A/C/E 和其余 B 矩阵待验，发布另行授权。
 7. 交接：两机测试服 HTTPS/443、停播。Pad mpv/自动，K60 Exo/480p · 720 kbps。按 AGENTS.md 更新台账、焦点和接续提示词。
 ```
@@ -67,6 +67,35 @@ Pad 安装包与 `42683409` universal 归档哈希一致。两轮各自从停播
 新包三轮累计 1 过、2 失，连续三次门禁未过。脱敏证据目录为 `F:\Develop\code_data\qa\v204-b-initial-restart\pad\runs\20261201-followup-110156`。每轮的 `events.jsonl` 记录入场、单击与退出，`native-device-review.json` 保留设备日志时刻，`pad-play.jsonl` 可复核每次 UI 和媒体会话。安装包核对见 `preflight-verified/preflight-summary.json`。
 
 11:28 复核两机均在同一测试账号、测试服 HTTPS/443，均无 App 进程和媒体会话。Pad 为 mpv/自动，K60 为 ExoPlayer/480p · 720 kbps。K60 本卡全程停播，自然切核仍为 0/3，历史受控恢复 1 次。末态见证据目录的 `final.json` 及 `final-state-verified/events.jsonl`。
+
+### Pad 1106 秒供流与解码取证
+
+两次失败和一次通过都先在片头 restart，再对切前位置发起精确 seek。通过轮的首个字幕 `lavf` 回扫到 0 后还记录了第二对字幕 seek，随后显示目标首帧。两轮失败也都出现第一对回扫。Pad 原始日志标明 `refresh track 0 (sub)`。主视频由 `mkv` 执行 seek。三轮按设备时钟对齐，UI 以实际 POSITION 文案和播放态为准。归档 `network.jsonl` 只有请求分类和时刻，缺少响应头和正文计数。
+
+| Pad 目标 | 主视频和硬解实测 | seek 后结果 |
+|---|---|---|
+| 1013.984 秒 | 10:42:44.927 开始精确 seek，2.438 秒后显示首帧 | restart 位于 1014.013 秒，UI 依次 16:55、17:02、17:09 |
+| 1106 秒，第 2 轮 | 11:12:30.119 跳到字节 1048115784，32.358 主 MKV 完成 seek。33.008 硬解输入 PTS 1101.851 秒。长间隔告警中最高 PTS 为 1102.727 秒，最长间隔 12.985 秒 | 后续完整统计窗有解码输出和丢帧，渲染计数为 0。未见目标首帧或 restart |
+| 1106 秒，第 3 轮 | 11:24:01.175 跳到同一字节，03.676 主 MKV 完成 seek。04.193 硬解输入 PTS 1101.851 秒。长间隔告警中最高 PTS 为 1102.435 秒，最长间隔 14.513 秒 | 同样有输出和丢帧，后续统计窗渲染计数为 0。未见目标首帧或 restart |
+
+两轮 seek 后均有两次 AImageReader 等帧超时。MediaCodec 的 PTS 只在长输入间隔告警时打印，不能据此还原所有输入帧。首个硬解统计窗跨过片头，含一次 Render。原始日志按 PID、设备时刻和组件脱敏保存在 `F:\Develop\code_data\qa\v204-pad-seek-1106\device` 的 `pad-history-filtered.json`、`pad-history-codec.json`。
+
+**同源对照**。测试服 HTTPS/443，S1:E2《剑》，条目和原片指纹均为 `e19389b16c`。MKV 总长 1,399,777,483 字节。先按视频 cue 找到起始 cluster，再逐个解析完整 cluster 和视频块。下表的所需字节从该 cluster 开始顺序计至首个到达或越过目标 PTS 的视频块末尾，含交错的其他轨道。
+
+| 目标 | 前一关键帧 → 目标帧 | 到目标块末尾的字节数 | Pad 单次开放 Range（限时 45 秒） | 同一 Pad 离线硬解 |
+|---|---|---:|---|---|
+| 1013.984 秒 | 1012.845 → 1014.013 秒 | 1,877,135 | 从 966816517 起，HTTP 206，实收 900,728 字节。7 个完整视频块，最高 PTS 1013.221 秒 | 281 ms 输出 1014.013 秒帧 |
+| 1106 秒 | 1101.851 → 1106.022 秒 | 4,205,727 | 从 1048115784 起，HTTP 206，实收 867,960 字节。12 个完整视频块，最高 PTS 1102.435 秒 | 718 ms 输出 1106.022 秒帧 |
+
+两份开放 Range 的 `Content-Range` 均从请求偏移到 1399777482，分母均为 1399777483。正文在 Pad 本机计数、计算 SHA-256，与电脑独立重取的同长度范围逐份匹配。1106 秒请求的 45 秒样本只覆盖目标块所需字节的 20.6%，最高完整包 PTS 恰与第 3 轮长间隔告警的最高 PTS 一致。另一处偏移也复现了慢传。该对照来自稍后的独立 QA 请求，缺少两次原 App 请求逐秒实收字节，仍无法把瓶颈分配到服务器、传输路径或 mpv 的读取节奏。
+
+电脑分段取得两处完整原片窗口，逐段校验 206、范围和正文长度，将原 HEVC 包直接转封装。Pad 核对片段哈希后，使用与故障现场相同的组件 `OMX.qcom.video.decoder.hevc` 连续解码至目标。两处均得到 1920×1080、3,110,400 字节的输出缓冲区，SHA-256 前缀分别为 `a9f66853cf67` 和 `765922359532`。计时从硬解启动后开始，PTS 按片段首个同步样本映回原片。电脑 FFmpeg 独立得到相同的两处帧时间，RGB24 像素摘要见 `device/pc-offline-rgb.json`。这个对照覆盖了硬件解码，App 的 mpv、Surface、字幕及真实 UI 仍须在线验收。
+
+独立电脑 FFmpeg 在线复核从同一偏移拿到 HTTP 206。该请求共向解码器转发 6,029,312 字节，该轮解出 4 帧。1106.022 秒帧的 RGB24 全帧哈希与上述离线转封装路径一致。较早一次电脑在线取帧超时，不同请求的端到端交付速度有波动。
+
+证据根目录为 `F:\Develop\code_data\qa\v204-pad-seek-1106`。在 `device` 中查看 `pad-verified-*.json`（Pad 本机计数）、`frontier.json`（正文哈希与包 PTS）、`bounded/clips.json`（连续 cluster 与目标块）、`pad-offline.json`（硬解输出与耗时）、`remote-rgb-crosscheck.json`（电脑在线取帧复核）。运行 `python clip_probe.py --bounded` 和 `python decode_pad.py` 可复查片段与硬解。早期 `pad-range-*.json` 在 adb 转发后计数，未通过哈希复核，已剔除。两机 App 均停播，沿用 11:28 已核对的测试服与内核、码率。自然验收次数无变化。
+
+本项目使用 mpv 0.41.0。上游精确 seek 从前一关键帧解码到目标，期间允许丢弃目标前帧。播放器在首帧送往视频输出并等待显示后才记首帧，初始加载也能触发 restart。这解释了为什么片头 restart、目标前丢帧及 UI 显示总时长均不能单独验收。整套播放器重写暂缓，保留双内核和现有真机门槛。[精确 seek](https://github.com/mpv-player/mpv/blob/41f6a645068483470267271e1d09966ca3b9f413/DOCS/man/options.rst#L295-L328) · [显示首帧](https://github.com/mpv-player/mpv/blob/41f6a645068483470267271e1d09966ca3b9f413/player/video.c#L1178-L1193) · [轨道刷新](https://github.com/mpv-player/mpv/blob/41f6a645068483470267271e1d09966ca3b9f413/demux/demux.c#L3684-L3714)。
 
 ## 2026-12-01 测试服原片自然错误卡
 
