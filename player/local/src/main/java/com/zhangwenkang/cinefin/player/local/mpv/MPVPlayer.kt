@@ -51,6 +51,7 @@ import com.zhangwenkang.cinefin.player.local.domain.cropScale
 import com.zhangwenkang.cinefin.player.local.domain.mpvResizeProperties
 import com.zhangwenkang.cinefin.player.local.presentation.mpvMediaInfo
 import com.zhangwenkang.cinefin.player.local.presentation.normalizeEnginePosition
+import com.zhangwenkang.cinefin.player.local.subtitle.SideloadedSubtitleStore
 import dev.jdtech.mpv.MPVLib
 import dev.jdtech.mpv.MPVLib.MpvEvent
 import dev.jdtech.mpv.MPVLib.MpvFormat
@@ -499,6 +500,7 @@ class MPVPlayer(
     private var pendingServerSubtitles: List<PlayerSubtitleSource>? = null
     private val queuedServerSubtitleIndices = CopyOnWriteArraySet<Int>()
     private val pendingServerSubtitleIndices = CopyOnWriteArraySet<Int>()
+    private val failedSideloadPaths = CopyOnWriteArraySet<String>()
     private val failedSubtitleSources = CopyOnWriteArraySet<Int>()
     private val appContext: Context = context.applicationContext
     /** W5-T10 L7：`content://` 外挂字幕在 sub-add 前落临时副本（libmpv 打不开内容 URI）。 */
@@ -1464,7 +1466,8 @@ class MPVPlayer(
     internal fun pendingSubtitleSourceIndices(): Set<Int> =
         queuedServerSubtitleIndices + pendingServerSubtitleIndices
 
-    internal fun failedSubtitleSourceIndices(): Set<Int> = failedSubtitleSources
+    internal fun failedSubtitleSourceIndices(): Set<Int> =
+        failedSubtitleSources + failedSideloadPaths.mapNotNull(externalSubtitleSourceIndices::get)
 
     internal fun subtitleSourceIndexForTrack(trackId: Int): Int? {
         val externalPath = externalSubtitleTrackIds.entries.firstOrNull { it.value == trackId }?.key
@@ -1601,8 +1604,8 @@ class MPVPlayer(
             if (!success) {
                 handler.post {
                     if (epoch != sourceEpoch.get()) return@post
-                    pendingSideloadedSubtitleAdds -= path
-                    sourceIndex?.let { failedSubtitleSources += it }
+                    if (!pendingSideloadedSubtitleAdds.remove(path)) return@post
+                    failedSideloadPaths += path
                     notifyTracksChanged()
                 }
             }
@@ -1612,16 +1615,26 @@ class MPVPlayer(
     fun isSubtitleFileAttached(path: String): Boolean =
         externalSubtitleTrackIds.containsKey(path) || pendingSideloadedSubtitleAdds.contains(path)
 
+    internal fun updateSideloadSourceIndices(paths: List<String>) {
+        failedSideloadPaths.retainAll(paths.toSet())
+        paths.forEachIndexed { position, path ->
+            externalSubtitleSourceIndices[path] = SideloadedSubtitleStore.INDEX_BASE + position
+        }
+    }
+
     fun removeSubtitleFile(path: String) {
         if (released) return
+        val epoch = sourceEpoch.get()
         pendingSideloadedSubtitleAdds.remove(path)
         commandHandler.post {
+            if (released || epoch != sourceEpoch.get()) return@post
             runCatching {
-                if (!externalSubtitleTrackIds.containsKey(path)) {
-                    updateExternalSubtitleTracks(mpvLib.getPropertyString("track-list"))
-                }
-                externalSubtitleTrackIds[path]?.let { id ->
-                    postCommand(arrayOf("sub-remove", id.toString()))
+                val tracks = parseMpvSubtitleTracks(mpvLib.getPropertyString("track-list"))
+                val id = tracks.firstOrNull { it.fileName == path }?.id ?: return@post
+                if (!commandsClosed.get() && epoch == sourceEpoch.get()) {
+                    if (!mpvLib.command(arrayOf("sub-remove", id.toString()))) {
+                        Timber.w("mpv 未能卸载侧载字幕轨 %d", id)
+                    }
                 }
             }
                 .onFailure { Timber.w(it, "mpv 移除侧载字幕失败") }
@@ -1645,6 +1658,7 @@ class MPVPlayer(
         externalSubtitleTrackIds.clear()
         externalSubtitleTrackIds.putAll(parsed)
         pendingSideloadedSubtitleAdds.removeAll(parsed.keys)
+        failedSideloadPaths.removeAll(parsed.keys)
     }
 
     private fun maybeAddServerSubtitles() {
@@ -2182,6 +2196,7 @@ class MPVPlayer(
         externalSubtitleTrackIds.clear()
         externalSubtitleSourceIndices.clear()
         pendingSideloadedSubtitleAdds.clear()
+        failedSideloadPaths.clear()
         queuedServerSubtitleIndices.clear()
         pendingServerSubtitleIndices.clear()
         failedSubtitleSources.clear()

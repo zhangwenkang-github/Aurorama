@@ -263,6 +263,34 @@ class PlayerSubtitleController(
         }
     }
 
+    internal fun replaceSideloadSources(mediaId: String, remaining: List<PlayerSubtitleSource>) {
+        if (this.mediaId != mediaId) return
+        val base = SideloadedSubtitleStore.INDEX_BASE
+        val previous = sources
+        fun remap(index: Int?): Int? {
+            if (index == null || index < base) return index
+            val uri = previous.firstOrNull { it.index == index }?.uri ?: return null
+            return remaining.firstOrNull { it.uri == uri }?.index
+        }
+
+        sources = previous.filter { it.index < base } + remaining
+        val primary = remap(primaryIndex)
+        val secondary = remap(secondaryIndex)
+        val changed = primary != primaryIndex || secondary != secondaryIndex
+        // A parsed file and an in-flight switch both belong to the original file at that index.
+        previous
+            .filter { it.index >= base && remap(it.index) != it.index }
+            .forEach { subtitleCache.remove(subtitleCacheKey(it)) }
+        if (
+            primary != primaryIndex || remap(pendingPrimarySwitchIndex) != pendingPrimarySwitchIndex
+        ) {
+            applyPrimary(primary, persist = false)
+        }
+        if (secondary != secondaryIndex) applySecondary(secondary, persist = false)
+        if (changed && manualSelectionActive) rememberManualSelection()
+        publish()
+    }
+
     /** 手动选主字幕；null = 关闭 */
     fun selectPrimary(index: Int?) {
         primarySwitchFailure = null

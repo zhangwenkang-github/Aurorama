@@ -21,6 +21,7 @@ import com.zhangwenkang.cinefin.player.local.mpv.MPVPlayer
 import com.zhangwenkang.cinefin.player.local.mpv.MpvSeekEvent
 import com.zhangwenkang.cinefin.player.local.mpv.MpvSeekEventRelay
 import com.zhangwenkang.cinefin.player.local.mpv.MpvSourcePositionState
+import com.zhangwenkang.cinefin.player.local.subtitle.SideloadedSubtitleStore
 import dev.jdtech.mpv.MPVLib
 import dev.jdtech.mpv.MPVLib.MpvEvent
 import dev.jdtech.mpv.MpvSourceCommandBackend
@@ -1387,6 +1388,30 @@ class PlaybackSessionRulesTest {
             "同 URI、同 epoch 但 mediaId 不同的 source 不得领取 owner commands: $commands",
             commands.any { it == currentCommands.single().toList() },
         )
+    }
+
+    @Test
+    fun `remaining failed sideload follows its path across removal and reimport`() {
+        val base = SideloadedSubtitleStore.INDEX_BASE
+        val player = allocatedMpvPlayerForStartFile(1L)
+        val removed = "/files/old.ass"
+        val remaining = "/files/remaining.ass"
+        player.updateSideloadSourceIndices(listOf(removed, remaining))
+        setField(player, "failedSubtitleSources", CopyOnWriteArraySet(listOf(3)))
+        val handler = mockk<Handler>()
+        every { handler.post(any()) } answers
+            {
+                firstArg<Runnable>().run()
+                true
+            }
+        setField(player, "handler", handler)
+        // A closed command queue delivers an actual failed sub-add completion.
+        player.addSubtitleFile(remaining, select = false, sourceIndex = base + 1)
+        assertEquals(setOf(3, base + 1), player.failedSubtitleSourceIndices())
+        player.updateSideloadSourceIndices(listOf(remaining))
+        assertEquals(setOf(3, base), player.failedSubtitleSourceIndices())
+        player.updateSideloadSourceIndices(listOf(removed, remaining))
+        assertEquals(setOf(3, base + 1), player.failedSubtitleSourceIndices())
     }
 
     private fun assertFrontInsertionAfterOwnedStartAddsBothServerSubtitlesOnce(
@@ -4599,6 +4624,7 @@ class PlaybackSessionRulesTest {
         setField(player, "queuedServerSubtitleIndices", CopyOnWriteArraySet<Int>())
         setField(player, "pendingServerSubtitleIndices", CopyOnWriteArraySet<Int>())
         setField(player, "failedSubtitleSources", CopyOnWriteArraySet<Int>())
+        setField(player, "failedSideloadPaths", CopyOnWriteArraySet<String>())
         setField(player, "latestSubtitleTrackEntries", emptyList<Any>())
         setField(player, "pendingSideloadedSubtitleAdds", CopyOnWriteArraySet<String>())
         setField(player, "currentTracks", Tracks.EMPTY)

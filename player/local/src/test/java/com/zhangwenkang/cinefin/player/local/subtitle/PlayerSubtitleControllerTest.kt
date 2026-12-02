@@ -117,6 +117,43 @@ class PlayerSubtitleControllerTest {
         val preferences: AppPreferences,
     )
 
+    @Test
+    fun `removing a preceding sidecar preserves the remaining selection and its cues`() =
+        runBlocking {
+            val scope = CoroutineScope(coroutineContext + Job())
+            val controller =
+                PlayerSubtitleController(scope, AppPreferences(FakeSharedPreferences())) {
+                    "1\n00:00:00,000 --> 00:00:02,000\n${it.title}\n"
+                }
+            val (first, second) = sideloadSources
+            try {
+                controller.reset("episode", sources + sideloadSources, autoSecondary = false)
+                controller.selectPrimary(first.index)
+                controller.assignSecondary(second.index)
+                withTimeout(5000) {
+                    controller.overlayState.first { state ->
+                        state.primaryCues.firstOrNull()?.text == first.title &&
+                            state.secondaryCues.firstOrNull()?.text == second.title
+                    }
+                }
+                val retained = second.copy(index = first.index)
+                controller.replaceSideloadSources("episode", listOf(retained))
+                val after =
+                    withTimeout(5000) {
+                        controller.overlayState.first {
+                            it.secondaryCues.firstOrNull()?.text == second.title
+                        }
+                    }
+                assertEquals(sources + retained, after.sources)
+                assertNull(after.primaryIndex)
+                assertEquals(retained.index, after.secondaryIndex)
+                controller.replaceSideloadSources("other-episode", emptyList())
+                assertEquals(after, controller.overlayState.value)
+            } finally {
+                scope.cancel()
+            }
+        }
+
     @Test fun emptyAssPreservesPrimary() = verifyInvalidAssRetry("")
 
     @Test

@@ -9,6 +9,7 @@ import android.text.TextUtils
 import android.util.SparseBooleanArray
 import android.view.View
 import android.widget.Toast
+import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -19,6 +20,9 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.Tracks
 import com.zhangwenkang.cinefin.api.JellyfinApi
+import com.zhangwenkang.cinefin.player.core.domain.models.PlayerItem
+import com.zhangwenkang.cinefin.player.core.domain.models.PlayerSubtitleSource
+import com.zhangwenkang.cinefin.player.core.playback.EngineTrackType
 import com.zhangwenkang.cinefin.player.local.domain.PlaybackCoordinatorImpl
 import com.zhangwenkang.cinefin.player.local.domain.PlaybackPositionWriter
 import com.zhangwenkang.cinefin.player.local.domain.PlaylistManager
@@ -28,6 +32,7 @@ import com.zhangwenkang.cinefin.player.local.mpv.MPVPlayer
 import com.zhangwenkang.cinefin.player.local.presentation.PlaybackSeekSink
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerHolder
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerViewModel
+import com.zhangwenkang.cinefin.player.local.subtitle.SideloadedSubtitleStore
 import com.zhangwenkang.cinefin.player.local.subtitle.SubtitlePrimarySwitchFailure
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.repository.PlaybackSourceAttemptContext
@@ -55,6 +60,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -143,6 +149,182 @@ class PlayerSourceFailureRecoveryTest {
         assertNull(harness.viewModel.subtitlePanelState.value.primarySwitchFailure)
         harness.viewModel.assignSubtitlePrimary(11)
         verify(exactly = 1) { mpv.selectSubtitleTrack(11) }
+    }
+
+    private data class RemovalFixture(
+        val harness: Harness,
+        val player: MPVPlayer,
+        val old: File,
+        val sources: List<PlayerSubtitleSource>,
+        val rowId: Int,
+    ) {
+        suspend fun remove(afterRequest: () -> Unit = {}) {
+            val vm = harness.viewModel
+            val scope = vm.viewModelScope.coroutineContext.job
+            val existing = scope.children.toSet()
+            vm.removeSideloadedSubtitle(rowId)
+            val operation = (scope.children.toSet() - existing).single()
+            afterRequest()
+            withTimeout(5000) {
+                while (!operation.isCompleted) {
+                    harness.dispatcher.scheduler.runCurrent()
+                    delay(5)
+                }
+            }
+        }
+    }
+
+    @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+    private suspend fun removalFixture(): RemovalFixture {
+        val media = MediaItem.Builder().setMediaId(ITEM_ID.toString()).build()
+        val directory = File(folder.root, "player_subtitles/$ITEM_ID").apply { mkdirs() }
+        val old = File(directory, "C-PAD-LEGACY.zh-Hans.ass")
+        old.writeBytes(
+            requireNotNull(javaClass.getResource("/subtitles/legacy-comment-only.ass")).readBytes()
+        )
+        val sourceFile =
+            folder.newFile("subtitle.srt").apply {
+                writeText("1\n00:00:00,000 --> 00:00:02,000\n对白\n")
+            }
+        val sources =
+            listOf("Sardinian - ASS - 外部", "tc").mapIndexed { index, label ->
+                PlayerSubtitleSource(
+                    index + 3,
+                    label,
+                    "zh",
+                    sourceFile.toURI().toString(),
+                    "srt",
+                    isExternal = true,
+                )
+            }
+        val episode =
+            PlayerItem(
+                "剑",
+                ITEM_ID,
+                "episode-source",
+                0,
+                parentIndexNumber = 1,
+                indexNumber = 2,
+                subtitleSources = sources,
+            )
+        val h = harness(mediaItem = media, filesDir = folder.root)
+        every { h.playlistManager.getPlayerItem(ITEM_ID) } returns episode
+        every { h.playerHolder.backend } returns PlayerViewModel.PLAYER_BACKEND_MPV
+        mockkConstructor(SparseBooleanArray::class)
+        justRun { anyConstructed<SparseBooleanArray>().append(any(), any()) }
+        val mpv = mockk<MPVPlayer>(relaxed = true)
+        every { h.playerHolder.player } returns mpv
+        every { h.playerHolder.existingPlayer } returns mpv
+        every { mpv.currentMediaItem } returns media
+        every { mpv.currentTimeline } returns Timeline.EMPTY
+        every { mpv.currentSubtitleSelection() } returns "2"
+        every { mpv.hasObservedTrackList() } returns true
+        mockkStatic(TextUtils::class)
+        every { TextUtils.isEmpty(any()) } answers { firstArg<CharSequence?>().isNullOrEmpty() }
+        val oldIndex = SideloadedSubtitleStore.INDEX_BASE
+        val labels = mapOf(2 to sources[0].title, 3 to sources[1].title, 7 to old.name)
+        val visible = mutableListOf(2, 3, 7)
+        every { mpv.currentTracks } answers
+            {
+                Tracks(
+                    visible.map { sid ->
+                        Tracks.Group(
+                            TrackGroup(
+                                Format.Builder()
+                                    .setId(sid.toString())
+                                    .setSampleMimeType("text/vtt")
+                                    .build()
+                            ),
+                            false,
+                            intArrayOf(C.FORMAT_HANDLED),
+                            booleanArrayOf(sid == 2),
+                        )
+                    }
+                )
+            }
+        every { mpv.subtitleTrackEntries() } answers
+            {
+                visible.map { sid ->
+                    com.zhangwenkang.cinefin.player.local.mpv.MpvTrackEntry(
+                        sid,
+                        EngineTrackType.SUBTITLE,
+                        "zh",
+                        labels.getValue(sid),
+                        "ass",
+                        true,
+                        false,
+                        false,
+                    )
+                }
+            }
+        every { mpv.subtitleSourceIndexForTrack(any()) } answers
+            {
+                mapOf(2 to 3, 3 to 4, 7 to oldIndex)[firstArg()]
+            }
+        every { mpv.isSubtitleFileAttached(old.absolutePath) } answers { 7 in visible }
+        every { mpv.subtitleTrackIdForPath(old.absolutePath) } answers
+            {
+                7.takeIf { it in visible }
+            }
+        every { mpv.removeSubtitleFile(old.absolutePath) } answers
+            {
+                visible.remove(7)
+                Unit
+            }
+        val vm = h.viewModel
+        vm.onMediaItemTransition(media, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+        pump(h.dispatcher)
+        val controller = vm.subtitleController
+        controller.syncPrimaryIndex(3)
+        controller.assignSecondary(4)
+        vm.attachToExistingSession()
+        val row = vm.subtitlePanelState.value.tracks.single { it.label == old.name }
+        assertEquals(7, row.primaryActionId)
+        return RemovalFixture(h, mpv, old, sources, row.id)
+    }
+
+    @Test
+    fun `removing an mpv sideload drops its panel row in the same episode session`() = runBlocking {
+        val fixture = removalFixture()
+        val (h, mpv, old, sources) = fixture
+        val vm = h.viewModel
+        val controller = vm.subtitleController
+        fixture.remove()
+        assertFalse("persistent sideload file", old.exists())
+        verify(exactly = 1) { mpv.removeSubtitleFile(old.absolutePath) }
+        val panel = vm.subtitlePanelState.value.tracks
+        assertFalse(
+            "removed sideload remains in the live panel: $panel",
+            panel.any { it.label == old.name },
+        )
+        assertEquals(sources.map { it.title }, panel.map { it.label })
+        assertEquals(3, controller.overlayState.value.primaryIndex)
+        assertEquals(4, controller.overlayState.value.secondaryIndex)
+    }
+
+    @Test
+    fun `failed store deletion preserves the current panel and native tracks`() = runBlocking {
+        val fixture = removalFixture()
+        val (h, mpv, old) = fixture
+        val before = h.viewModel.subtitlePanelState.value.tracks
+        // A nonempty directory at the cached file path makes File.delete() fail.
+        assertTrue(old.delete())
+        assertTrue(old.mkdir())
+        File(old, "keep").writeText("fixture")
+        fixture.remove()
+        assertTrue(old.isDirectory)
+        assertEquals(before, h.viewModel.subtitlePanelState.value.tracks)
+        verify(exactly = 0) { mpv.removeSubtitleFile(any()) }
+    }
+
+    @Test
+    fun `an old episode deletion completion leaves the new episode player alone`() = runBlocking {
+        val fixture = removalFixture()
+        val (_, mpv, old) = fixture
+        val next = MediaItem.Builder().setMediaId("episode-three").build()
+        fixture.remove { every { mpv.currentMediaItem } returns next }
+        assertFalse(old.exists())
+        verify(exactly = 0) { mpv.removeSubtitleFile(any()) }
     }
 
     @After

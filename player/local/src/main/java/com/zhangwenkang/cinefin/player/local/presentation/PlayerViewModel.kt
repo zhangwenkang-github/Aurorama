@@ -2595,15 +2595,20 @@ constructor(
             }
             if (!playerAccess.isOpen()) return@launch
             val activePlayer = playerAccess.existingPlayer() ?: return@launch
-            sideloads = runCatching { sideloadStore.list(mediaId) }.getOrDefault(emptyList())
+            if (currentPlaybackMediaId() != mediaId) {
+                onResult(true, record.displayName)
+                return@launch
+            }
+            sideloads = sideloadStore.list(mediaId)
             Timber.d("侧载字幕导入：%s（语言=%s）", record.displayName, record.language)
-            if (playerBackend == PLAYER_BACKEND_MPV) {
+            if (activePlayer is MPVPlayer) {
+                refreshMpvSideloadSources(mediaId, activePlayer)
                 val sourceIndex =
                     sideloads
                         .indexOfFirst { it.path == record.path }
                         .takeIf { it >= 0 }
                         ?.plus(SideloadedSubtitleStore.INDEX_BASE)
-                (activePlayer as? MPVPlayer)?.addSubtitleFile(
+                activePlayer.addSubtitleFile(
                     record.path,
                     select = true,
                     sourceIndex = sourceIndex,
@@ -2631,14 +2636,17 @@ constructor(
         if (!playerAccess.isOpen()) return
         val mediaId = currentPlaybackMediaId() ?: return
         val record = resolveSideloadedRecord(optionId) ?: return
+        if (record.mediaId != mediaId) return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching { sideloadStore.remove(record) } }
-            if (!playerAccess.isOpen()) return@launch
+            val removed = withContext(Dispatchers.IO) { sideloadStore.remove(record) }
+            if (!removed || !playerAccess.isOpen()) return@launch
             val activePlayer = playerAccess.existingPlayer() ?: return@launch
-            sideloads = runCatching { sideloadStore.list(mediaId) }.getOrDefault(emptyList())
+            if (currentPlaybackMediaId() != mediaId) return@launch
+            sideloads = sideloadStore.list(mediaId)
             Timber.d("侧载字幕已移除：%s", record.displayName)
-            if (playerBackend == PLAYER_BACKEND_MPV) {
-                (activePlayer as? MPVPlayer)?.removeSubtitleFile(record.path)
+            if (activePlayer is MPVPlayer) {
+                refreshMpvSideloadSources(mediaId, activePlayer)
+                activePlayer.removeSubtitleFile(record.path)
             } else {
                 val item = currentPlaybackItem()
                 applySubtitlePipelineForMedia(mediaId, pipelineSourcesFor(mediaId, item))
@@ -2646,6 +2654,11 @@ constructor(
             }
             publishSubtitlePanelState()
         }
+    }
+
+    private fun refreshMpvSideloadSources(mediaId: String, mpv: MPVPlayer) {
+        mpv.updateSideloadSourceIndices(sideloads.map { it.path })
+        subtitleController.replaceSideloadSources(mediaId, sideloads.toSubtitleSources())
     }
 
     private fun resolveSideloadedRecord(optionId: Int): SideloadedSubtitle? =
@@ -2761,11 +2774,11 @@ constructor(
         )
 
     /** 侧载字幕 → 自研管线的字幕源（序号从 [SideloadedSubtitleStore.INDEX_BASE] 起，避开 Jellyfin 的 0..n） */
-    private fun sideloadSourcesFor(mediaId: String): List<PlayerSubtitleSource> = runCatching {
-        sideloadStore.list(mediaId)
-    }
-        .getOrDefault(emptyList())
-        .mapIndexed { position, record ->
+    private fun sideloadSourcesFor(mediaId: String): List<PlayerSubtitleSource> =
+        sideloadStore.list(mediaId).toSubtitleSources()
+
+    private fun List<SideloadedSubtitle>.toSubtitleSources(): List<PlayerSubtitleSource> =
+        mapIndexed { position, record ->
             PlayerSubtitleSource(
                 index = SideloadedSubtitleStore.INDEX_BASE + position,
                 title = record.displayName,
@@ -3164,6 +3177,12 @@ constructor(
         return entries.mapNotNull { entry ->
             val (group, format) = groupsBySid[entry.id] ?: return@mapNotNull null
             val sourceIndex = mpv.subtitleSourceIndexForTrack(entry.id)
+            if (
+                sourceIndex != null &&
+                    sourceIndex >= SideloadedSubtitleStore.INDEX_BASE &&
+                    sideloads.none { mpv.subtitleTrackIdForPath(it.path) == entry.id }
+            )
+                return@mapNotNull null
             NativeSubtitleTrackUi(
                 id = entry.id,
                 sourceIndex = sourceIndex,
