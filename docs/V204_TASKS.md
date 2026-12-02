@@ -1,28 +1,32 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态**。正式候选 `015862fe` 的 Pad 与 K60 已各连续三轮验证坏轨拒绝后保留原主字幕、画面实显和本机推进，新坏文件经 SAF 导入均被拒绝。清理时发现 Pad 的 mpv 会在当前面板保留已删除侧载字幕的同名行。冷开及再次从详情进入均只剩原轨。下一阶段先修同会话残行，再在正式候选重验。双机 B、A 与剩余发布矩阵待验，2.0.4 [暂缓发布](#发布条件)。[本轮实测](#bc-首差返修与候选) · [A 实播返回](#a--93-项动漫库实播返回)。
+> **状态（2026-12-02 18:10 交接核查）**。上任会话因额度耗尽停止。Pad 的 mpv 移除侧载后当前面板残行已有未提交修复，改动在 `MPVPlayer.kt`、`PlayerViewModel.kt`、`PlayerSubtitleController.kt` 和 `PlayerSourceFailureRecoveryTest.kt`。旧版行为红与返修定向绿均有 JUnit 记录。最近正式源码仍为 `015862fe`，两机均为该正式 ARM64，双机 C 各 3/3、各自新坏文件 SAF 拒绝已验。当前工作树仍待完整质量门、新正式双包和真机重验；B、A、PC 矩阵及发布继续由新负责人推进。[首差与候选](#bc-首差返修与候选) · [发布条件](#发布条件)。
 
-**本次发布授权与阶段交接**。用户已授权 2.0.4 在全部发布门禁通过后对齐 master、普通 push、创建 v2.0.4 标签并发布经核验的双 APK。每阶段由当任主负责人更新此处和项目焦点，自动创建一个新会话，以目标模式接过下一阶段，直至发布成功并复核远端标签与双 APK。用户允许在本次推进中按任务需要将部分 DeepSeek 工作交给 GPT-6.2 Astra。
+**本次发布授权与分工**。用户已授权全部发布门禁通过后对齐 master、普通 push、打 v2.0.4 标签、发布双 APK 并重下核完整 SHA-256。每阶段由当任负责人更新台账和项目焦点，创建并确认下一负责人接手。子代理一律使用 DeepSeek。18:11 按 AGENTS.md 通过独立 CLI 派发只读任务，实际 provider 为 `deepseek`、模型为 `deepseek-flash`，服务端返回 `402 Insufficient Balance`。DeepSeek 暂不可用时由负责人直接接手。
 
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：接任 Aurorama 2.0.4 的 Pad 移除残行返修、正式候选及后续发布链路。所有仓库命令指定 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支 codex/v2.0.4。先 get_goal，无活动目标则 create_goal，本阶段返修、正式验收与创建并确认下一目标交接纳入，不设 token 预算。报告激活并执行。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md「B/C 首差、返修与候选」及发布条件 → 共享 Engramory 索引。QA 根 F:\Develop\code_data\qa\v204-bc-1202。源码 015862fe，HEAD 以 git log 为准。
-3. 实测：015862fe 的 Pad 和 K60 均连续 3/3 保轨实显原主且本机推进，两机新坏文件 SAF 拒绝已验。双机 App 内已移除旧 QA，4 份确切 Download 原件均清理。05:32 独立核两机正式完整 SHA 6ffbe547…、无进程及 App 媒体会话，设置 Pad mpv/自动、K60 Exo/480p · 720 kbps。QA k60-c-015862fe/{result.json,stage-handoff.json}、cold-remap-repair/pad-cleanup-015862fe/。
-4. 首卡：Pad 点「移除侧载字幕」后当前面板保留同名「仅次字幕」行，原组合仍 Sardinian / tc；冷开与再进均恢复为两原轨。详见本节首差与 QA/mpv-remove-source-repair。修复当前 E2 会话的来源同步，验证落盘、原生卸载、原主次及剩余侧载文件身份，保护乱序回调/跨集与删除失败。优先使用工作树中已有的真实 ViewModel 回归。通过格式、相关单测、JNI、双正式签名包，更新 Graphify。
-5. 正式实机：同签保数据入机前，按本节所列隔离预置方法准备两机旧侧载 QA；单独绑定临时包与正式包 SHA。仅在最终正式 ARM64 完整哈希核对后开始新一轮，复验 Pad 同会话移除及重进、两机 C 各 3 次与各自新 SAF 拒绝。两机同账号轮流播，原设置及停播复核，生产永久只读，设备红线见 AGENTS.md。
-6. 后续：双机 B 用 b-final-live/paired.py 0..6 --manifest <新正式清单绝对路径> --series <新源码>-b1，Pad 约 500 秒、K60 约 700 秒，逐次正常退出双 GET。自然卡只点一次，核同位及两推进，普通、自然、受控分别计数。A 用 a-final-live/run.ps1 -Role pad|k60 -Manifest <清单> 各三轮。PC-01..12 核 matrix-final-review/matrix.md，PC-10 的一加 ColorOS 16.0.10 设备或同包实测已向用户索取。DeepSeek CLI 本次 402，用户允许按需用 GPT-6.2 Astra。
-7. 交接发布：每阶段更新状态、焦点和七段提示词，自动创建并实际确认下一目标会话接管。所有门禁通过后按已有授权对齐 master、普通 push、打 v2.0.4 标签、发布双 APK，重新下载逐包核完整 SHA-256。
+1. 角色与工作区：你接任 Aurorama 2.0.4 发布负责人，独占本阶段工作树、Gradle、两机和测试账号。所有仓库命令指定 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支 codex/v2.0.4。直接接管本轮验收及后续发布，回传接管范围和首个实际动作，然后继续执行。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md 本状态块、首差及发布条件 → 共享 Engramory 索引。QA 根 F:\Develop\code_data\qa\v204-bc-1202。子代理一律 DeepSeek；GPT 负责人依 AGENTS.md 用独立 CLI 的 deepseek profile。2026-12-02 18:11 实测 provider=deepseek、model=deepseek-flash 返回 402 Insufficient Balance。如仍不可用，记录后由负责人直接推进，不改派 GPT。
+3. 现场：最近正式源码 015862fe；设备端 ARM64 完整 SHA 与该归档一致，18:10 双机均无 App 进程或媒体会话。旧正式包 Pad/K60 的 C 各 3/3，SAF 各通过；两机旧 QA 及原件已清理。Pad 同会话移除残行在正式包已复现。返修涉及三个生产文件和一个测试文件，全部在当前工作树未提交；请保留并复核现有 diff。
+4. 首卡：从 git diff --stat 和 mpv-remove-source-repair/handoff-1810/ 的定向结果接起；对照 confirmed-red.xml，复核同集移除、原主次、剩余侧载重排、删除失败与跨集延迟回调。完成 ktfmtCheck、相关四模块单测、构建/JNI，提交经复核源码并更新 Graphify；以实际源码提交归档全新同签正式双 APK、签名和哈希。旧候选的 2,080 项计数仅归旧包。
+5. 真机：使用 mpv-remove-source-repair/seed-prep、c-final/ 和本节旧文件预置说明，先验证半成品工具再用。同源码隔离预置包只用于准备旧 QA，覆盖回最终正式 ARM64 并逐机核完整 SHA 后才计数。测试服 E2《剑》两机错开，Pad mpv/自动，K60 Exo/480p · 720 kbps。新候选 C 各三轮、两机新坏文件 SAF、Pad 移除后同会话与重进；核实原组合、推进及清理，生产永久只读。
+6. 之后：B 用 b-final-live/paired.py 0..6 --manifest <新正式清单> --series <新源码>-b1，Pad 约 500 秒、K60 约 700 秒，正常退出双 GET。自然卡只点一次，核原位与两次推进，普通/自然/受控分别计数。A 用 a-final-live/run.ps1 -Role pad|k60 -Manifest <新清单> 各三轮。按 matrix-final-review/matrix.md 执行 PC-01..12；一加 ColorOS 16.0.10 的 PC-10 设备或同候选实测仍待补。
+7. 交接发布：每阶段更新状态、焦点和七段提示词，按阶段创建并确认下一负责人会话已接管。全部门禁通过后，按已有授权先对齐 master、普通 push、打 v2.0.4 标签、发布双 APK，再从远端重新下载，对照最终清单逐包核完整 SHA-256。
 ```
 
 ### B/C 首差、返修与候选
+
+**额度中断后的工作树与发布现场。** 三处生产改动分别处理 mpv 原生侧载轨的源序号与卸载、ViewModel 的删除结果及异步跨集保护，以及字幕控制器按文件 URI 更新来源与保留现有选择。当前工作树的四文件补丁已备份到 `mpv-remove-source-repair/handoff-1810/worktree-fix.patch`，与工作树逆向校验通过。原来的 `regression.patch` 只含红测。本次在当前工作树重新执行 `:app:phone:testLibreDebugUnitTest --tests '*PlayerSourceFailureRecoveryTest'`，JUnit 9/9 通过，含从正式移除入口复现的残行用例，失败、错误、跳过均为零。独立日志和 XML 在 `mpv-remove-source-repair/handoff-1810/{targeted.log,targeted.xml}`。新包预置和 C 验收入口在 `mpv-remove-source-repair/{seed-prep,c-final}/`；本次离线 replay 读通旧候选两机各三轮。新源码尚无正式包清单、完整构建门或真机结论。
+
+18:10 只读核实 Pad、K60 均在线，机内 ARM64 完整 SHA-256 匹配下文 `015862fe` 归档，均无正式或调试 App 进程、无 App 媒体会话。上次核实的设置为 Pad mpv / 自动、K60 Exo / 480p · 720 kbps。远端 master 仍为 `0735849c`，未见远端候选分支、v2.0.4 标签或 GitHub Release。PC-10 的一加实机证据仍缺。
 
 **当前首差 · Pad 移除侧载后的面板。** 05:26 在测试服 E2 的字幕面板只对旧 QA 点一次「移除侧载字幕」。同名行从与原生轨对应的条目变为两条原轨之后的「仅次字幕」，仍有移除按钮，原主 Sardinian、次 tc 保留。05:30:49 进程冷开后的首次核对、05:31:36 从 E2 详情再进，均仅见原轨，未再点击移除。K60 当前播放器移除后和重进都只剩两原轨。两机均已逐个清理并回读本次四份 Download 原件。05:32:24 独立核过机内正式全哈希，无 App 进程及 App 媒体会话，设置仍是 Pad mpv / 自动、K60 Exo / 480p · 720 kbps。QA 见 `cold-remap-repair/pad-cleanup-015862fe/{20261202-052336,20261202-052811}/` 与 `k60-c-015862fe/stage-handoff.json`。
 
 mpv 的移除分支重新枚举侧载并卸载原生轨；面板还会从字幕控制器的当前来源列表构建候选项。当来源仍在列表且没有可绑定的原生轨，同名行会转为「仅次字幕」。修复验收须包括点击后原会话内列表收敛、原主次组合和其它侧载身份正确，并核对重进。此首差独立于坏轨单击拒绝门禁。
 
-真实 `PlayerViewModel.removeSideloadedSubtitle` 入口的定向回归已在旧源码上复现该问题。它实际删除 Store 中的旧 ASS，模拟原生轨 7 卸载，保留原主与次轨。面板随后仍发布 `id=100000` 的同名行，`primaryActionId=null`、`secondaryActionId=100000`、`capability=SecondaryOnly`。断言在核实文件消失、原生卸载一次之后失败。测试使用两条可读服务端字幕的本地替身，真机 E2 两条原轨均为 ASS。仓外 `mpv-remove-source-repair/` 内有行为红的 XML 与单文件测试补丁，早期夹具设置错误的日志单列。接手时从工作树中的测试直接修至绿。
+真实 `PlayerViewModel.removeSideloadedSubtitle` 入口的定向回归已在旧源码上复现该问题。它实际删除 Store 中的旧 ASS，模拟原生轨 7 卸载，保留原主与次轨。面板随后仍发布 `id=100000` 的同名行，`primaryActionId=null`、`secondaryActionId=100000`、`capability=SecondaryOnly`。断言在核实文件消失、原生卸载一次之后失败。测试使用两条可读服务端字幕的本地替身，真机 E2 两条原轨均为 ASS。仓外 `mpv-remove-source-repair/` 内有行为红的 XML 与单文件测试补丁，早期夹具设置错误的日志单列。返修后的定向绿与待验边界见本节顶部。
 
 **换包复验的旧文件预置。** 两份旧 QA 已按要求清理，正式 SAF 已会拒绝重新导入。可在隔离工作树基于**待验的新源码**构建一次性同签预置包，沿用 `lead-final/mpv-attach-trace/README.md` 的 ARM64 构建和 `cold-remap-repair/official-install.json` 的保数据覆盖流程。只在指定测试服 E2 的 `filesDir/player_subtitles/<item.itemId.toString()>/` 下限名、限内容新建，保留 UUID 连字符，并拒绝覆盖其它文件。Pad 旧件实算 `41f858d805e6…`，K60 为 `fc97b933e8ee…`，均可从两机各自 QA fixtures 重新核全串。预置方式已静态查证，尚待实机。完成即同签覆盖回独立构建的正式 ARM64，逐机核全哈希后才计正式轮次。复验保留真实新坏文件的 SAF 入口。
 
