@@ -1,22 +1,32 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-12-02 21:07）**。正式候选 `d97c45b1` 的双机 C 各三轮、新坏 SAF、旧字幕同会话移除及正常重进全部通过。四份 Download 原件已核 SHA 清理，两机正式包、原设置与停播复核通过。下一卡 B 双机续播，随后 A 与 PC 矩阵余项。[双机移除证据](#bc-首差返修与候选) · [发布条件](#发布条件)。
+> **状态（2026-12-02 22:12）**。正式候选 `d97c45b1` 双机 C 已过。B 前三批均完成 Pad 种点和 K60 首轮。Pad 反向分别遇到定位后采样时间不足、推进被过滤、宿主会话查询超时，尚缺完整双机三轮。仓外驱动已返修，14 项回归通过，双机正式包已停播。下一卡 B 独立批次 `d97c45b1-b4`，再验 A 和 PC 矩阵。[双机证据](#bc-首差返修与候选) · [发布条件](#发布条件)。
 
 **本次发布授权与分工**。用户已授权全部门禁通过后对齐 master、普通 push、打 v2.0.4 标签、发布双 APK 并重下核完整 SHA-256。按阶段更新台账、焦点和接续会话。子代理一律使用 DeepSeek。18:11 独立 CLI 实测 `deepseek/deepseek-flash` 返回 `402 Insufficient Balance`，本阶段由负责人直接执行。
 
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：你是 Aurorama 2.0.4 接任验收与发布负责人，独占 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama（codex/v2.0.4）、Gradle、Pad、K60 和测试账号。所有仓库命令显式指定该工作树。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md 顶部、首差与发布条件 → 共享 Engramory 索引。QA 根为 F:\Develop\code_data\qa\v204-bc-1202。DeepSeek 独立 CLI 最近返回 402，恢复前负责人直接操作。
-3. 现状：正式源码 d97c45b1，清单 QA/d97c45b1/manifest.json，文档 HEAD 查 git log。双机 C 各三轮、真实新坏 SAF、旧轨同会话移除与正常重进已通过。四份 Download 原件已逐路径核 SHA 删除。21:07 双机已核正式 ARM64、测试服、原设置并停播。本候选 C 证据在 QA/mpv-remove-source-repair/c-final/d97c45b17e22-c1。
-4. 首卡 B：在 QA 实际运行 python -B -X utf8 b-final-live/prepare_season.py --role pad --manifest d97c45b1/manifest.json，再准备 k60，均须看见唯一「2. 剑」且停播。首个设备结果回传。若旧驱动首页或季集定位失败，保留并读 UI；Pad 见 seed-prep/play_seed.py 的 pad_detail，K60 折叠侧栏齿轮、播放器条目需完整滚入可点区，已验入口见 c-final/removal_final_state.py（两目录均在 QA/mpv-remove-source-repair 下）。
-5. 在 QA 按步骤执行 python -B -X utf8 b-final-live/paired.py N --manifest d97c45b1/manifest.json --series d97c45b1-b1，N=0..6。Pad 种点/续播约 500 秒，K60 约 700 秒。逐步核前后双 GET、同集同源、真实入场和两次推进；首差留现场，区分驱动、产品及供流，定位后返修重验。自然错误卡只点一次，切核原位与两个推进单记，按 paired-usage.md 处理受影响批次。
-6. 接续：A 用 QA/a-final-live/run.ps1 -Role pad 或 k60 -Manifest <正式清单> 各连续三轮。PC-01..12 的同包补项见 QA/matrix-final-review/after-remove-candidate.md，优先复用正式证据。PC-10 一加已有有声/暂停续播/锁屏；Pad、K60 补对照，耳机插拔/焦点抢占尚未操作。
-7. 交接与发布：按 AGENTS.md 每阶段更新焦点、台账和七段提示词，创建并确认下一负责人实际接管，直至发布条件达成。按已有授权对齐 master、普通 push、打 v2.0.4 标签、发布双正式 APK，再从远端重下逐包核完整 SHA-256。
+1. 角色与工作区：接任 Aurorama 2.0.4 验收及发布负责人，独占 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama（codex/v2.0.4）、Gradle、Pad、K60 和测试账号。仓库命令显式指定此工作树。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md 的 B/C 首差、发布条件 → 共享 Engramory 索引。QA 根 F:\Develop\code_data\qa\v204-bc-1202。独立 DeepSeek 最近 402，恢复前负责人直接操作。
+3. 现状：正式源码 d97c45b1，清单 QA/d97c45b1/manifest.json，文档 HEAD 查 git。双机 C 各三轮和移除、SAF、清理已过。B 前三批都在 Pad 反向轮中断；最后一次为宿主 /Sessions 读超时。仓外驱动已将会话采样移出设备/UI 循环，14 项离线回归通过。22:12 已核两机无进程/会话、正式哈希、测试服 E2 无活动，书签双读 711002 ms。末态在 QA/b-final-live/d805612e401f46a8b3c5df674b058af78b188a52b4896da014c0ca7d77cedec1/d97c45b1-b3/handoff-stopped.json。
+4. 第一动作：在 QA 根实际运行 pwsh -NoProfile -File b-final-live/run_paired.ps1 -Manifest d97c45b1/manifest.json -Series d97c45b1-b4。该入口先准备 Pad/K60，再按 0..6 串行调用原 paired.py。首份新 Pad ready.json 或更早的设备首差回传；持续监测到结束。批次可用 -StartStep 和 -LastStep 从已验证边界衔接。
+5. B 验收：验同集同源、双 GET、首次实际位置、两个推进、队列和供流；自然卡只点一次独立计。正常返回后先记录 PAUSED/NONE 静止会话，再结束残留以满足两机无会话。采样或供流失败保留原始证据，定位首差；只要上次失败改变了本机或服务端书签，另开完整 series。0..6 七步齐全后检查 paired-review.json，全批普通轮各三次才计。用户可接受的缓冲按实测记录。
+6. 接续 A 与矩阵：QA/a-final-live/run.ps1 -Role pad 或 k60 -Manifest <本次正式清单> 各连续三轮。PC-01..12 按 QA/matrix-final-review/after-remove-candidate.md 和 docs/TEST_PLAN.md §8；一加已有有声/暂停续播/锁屏，Pad、K60 对照及耳机插拔/焦点抢占尚待。优先复用正式样本。
+7. 收口与发布：按 AGENTS.md 每阶段更新焦点、台账和本提示词，创建下一负责人并确认其实际接管，持续至门禁达成。按已有授权先对齐 master，普通 push、打 v2.0.4 标签、发布双正式 APK，远端重下逐包核完整 SHA-256。
 ```
 
 ### B/C 首差、返修与候选
+
+**22:12 · B 第三批与接续。** `d97c45b1-b3` 的 Pad 种点在四次 I/O 重连后从 623 秒书签实播 624→633→642 秒；定位前确认 E02《剑》队列，定位后 500→509→518 秒，退出双读 520000 ms。K60 首轮实际 520007→522875→525876 ms，退出双读 710579 ms。Pad 反向两读 710579 ms，系统 position=-1，采到一份 PLAYING 屏钟 710 秒。随后 **宿主** GET `/Sessions` 读超时 20 秒，驱动进 finally 正常退出；未点错误卡或定位。退出双读 711002 ms，缺两次有效推进。本机书签已被这次尝试更新，第四批重新种点。仓外驱动把只读会话轮询放到独立线程，退出前停止轮询，缺少同源响应仍判缺证；用一次 ReadTimeout 后取得成功响应的回归验证，14/14 通过。22:12:29 复核双机正式哈希、无进程和媒体会话，测试服 E2 无活动，两处书签均为 711002 ms。见第三批 `handoff-stopped.json`、`step2-pad-220857296412/round.json` 及前两步通过票。A、PC 余项和远端发布待完成。
+
+**12 月 2 日 · B 正式配对首批。** 双机核对机内 ARM64 全哈希、测试服、唯一的第一季「2. 剑」行及停播状态。Pad 准备记录在 QA `b-final-live/prepare-season/pad-220477fd157b4a64aca7d40c21252e9f/ready.json`，K60 在同目录 `k60-23c1ed81ccd04143a9602a3cfd9c0945/ready.json`。K60 旧驱动的设备目录取树失败；直接读 UI 后按两张季卡的名称选第一季，将屏幕下沿的 E2 行滚进可点区。两次导航失败时均未起播。
+
+正式批次 `b-final-live/d805612e401f46a8b3c5df674b058af78b188a52b4896da014c0ca7d77cedec1/d97c45b1-b1/` 保留原始记录。Pad 从零入场，屏钟 0→7→16 秒，定位后 500→502→510 秒，退出后 E2 详情及 UserData 同为 521000 ms。K60 下一轮两读均为 521000，实际 PLAYING 为 521010→523820→526381，队列索引 1、共 48 项；定位后 700357→703242→706244，正常退出两读均为 709179 ms。两轮条目/源指纹均为 `e19389b16c`。K60 同窗可见 960×540 TS/H.264/AAC 和 libx264 写片。
+
+Pad 反向首轮两读均为 709179 ms；原码流 I/O 重连后，mpv 报 709.208 秒 restart，屏钟 723→733→743 秒。21:40:20 才点到 500 秒，整轮 150 秒观察窗已耗尽；21:40:22 退出后的两读均为 500000 ms，缺定位后两个推进及队列，未写 step-2 通过票。保留同轮 `round.json`、`network.jsonl` 及 `mpv-events.txt`。正常退出到详情后 Pad 有 PAUSED 空队列，K60 有 NONE 空队列。保留两次不变的状态后才结束残留进程，下一次真实入场重新核双机哈希及无媒体会话。由于书签已改变，完整配对另开 `d97c45b1-b2`；仓外驱动改为入场、定位后分别观察 210 秒，真实推进、队列和双 GET 判据保持原口径，12 项驱动回归通过。
+
+第二批 `d97c45b1-b2` 的 Pad 种点保存 527000 ms；K60 入场 527017→529895→533183 ms，退出后两处均为 706257 ms。Pad 反向两读 706257 ms，入场屏钟 708→717→726 秒。定位后第一份 PLAYING 屏钟为 522 秒，随后 539、550 秒；旧采样器要求每个点都在 500±30 秒内，后两点被过滤，队列采集也未触发。操作者确认实际进度已越过取样窗后从播放器正常返回，双 GET 623000 ms，超出本轮种点范围。原批次无 step-2 通过票。仓外驱动改为先查 Pad 队列，再做一次定位；首点仍须在目标前后 30 秒内，两次实测推进各至少 1.8 秒且不能跳过实际经过的时长加 4 秒。用该轮真轨迹及反例复核，13 项驱动回归通过。新批次使用 `b-final-live/run_paired.ps1` 串行执行，保留逐步双机哈希、双 GET、退播及真实队列门禁。
 
 **12 月 2 日 21:07 · 正式双机移除与清理通过。** Pad 在测试服 E2《剑》、PID 6592 对旧 QA 单击移除一次。未关面板，完整轨道列表从三条变成两条，保留主 Sardinian / 次 tc，旧名与移除按钮消失，未出现「仅次字幕」。系统位置 −1，以 E2 PLAYING 夹住取树，未定位的屏钟为 22:00 → 22:07 → 22:16。正常返回有唯一「播放媒体」的《剑》详情，再点击重进 PlayerActivity，重进面板仍是两条原轨，屏钟 00:07 → 00:15 → 00:23。此次重进只验字幕与推进，跨设备书签留给 B。
 
