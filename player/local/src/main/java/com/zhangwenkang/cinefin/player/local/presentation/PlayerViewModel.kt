@@ -644,7 +644,11 @@ constructor(
 
     // Latest known item snapshot used to close outgoing progress.
     private var lastProgressItemId: UUID? = null
-    private var lastProgressMediaSourceId: String? = null
+    private var lastProgressMediaItem: MediaItem? = null
+    private val lastProgressMediaSourceId: String?
+        get() =
+            lastProgressMediaItem?.mediaMetadata?.extras?.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID)
+
     private var lastProgressPositionMs: Long = 0L
     private var lastProgressDurationMs: Long = 0L
     private var lastStopReportedItemId: UUID? = null
@@ -764,7 +768,7 @@ constructor(
                 explicitSeekRequestGeneration = explicitSeek?.second,
                 explicitSeekSourceEpoch = explicitSeek?.third,
                 persistedResumeMs = persistedResumePositionMs(mediaItem?.mediaId, currentSourceId),
-                crossItemSeekInFlight = seekSink.isCrossItemSeekInFlight,
+                seekOwnsBuffering = seekSink.seekOwnsBuffering,
             )
         val plan =
             watchdog.evaluate(
@@ -1430,12 +1434,26 @@ constructor(
     @OptIn(DelicateCoroutinesApi::class)
     private fun finalizePlaybackSession(action: PlayerExitAction) {
         val activePlayer = playerHolder.existingPlayer
-        val mediaId = activePlayer?.currentMediaItem?.mediaId
-        val position =
-            sessionOwner.playbackSessionState.lastEnginePositionMs
-                ?: confirmedPosition(activePlayer)
-        val duration = activePlayer?.duration ?: C.TIME_UNSET
+        val mediaItem = activePlayer?.currentMediaItem
+        val mediaId = mediaItem?.mediaId
         val itemId = mediaId?.let { raw -> runCatching { UUID.fromString(raw) }.getOrNull() }
+        val sourceId = mediaItem?.mediaMetadata?.extras?.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID)
+        val sameSnapshot =
+            itemId != null &&
+                itemId == lastProgressItemId &&
+                (mediaItem == lastProgressMediaItem ||
+                    (!sourceId.isNullOrBlank() && sourceId == lastProgressMediaSourceId))
+        val session = sessionOwner.playbackSessionState
+        val position =
+            confirmedPosition(activePlayer)
+                ?: session.lastEnginePositionMs?.takeIf {
+                    session.key == currentPlaybackSessionKey(activePlayer, mediaItem)
+                }
+                ?: lastProgressPositionMs.takeIf { sameSnapshot }
+        val duration =
+            activePlayer?.duration?.takeUnless { it == C.TIME_UNSET }
+                ?: lastProgressDurationMs.takeIf { sameSnapshot }
+                ?: C.TIME_UNSET
         // Only the page-owned session reports a stop; attached music remains music-owned.
         if (
             action != PlayerExitAction.PRESERVE_MUSIC &&
@@ -1534,12 +1552,7 @@ constructor(
     /** 记录「已知的当前条目位置」，供切集 / 退出时给上一条补停止上报（W20） */
     private fun recordProgressSnapshot(itemId: UUID, positionMs: Long, durationMs: Long) {
         lastProgressItemId = itemId
-        lastProgressMediaSourceId =
-            playerHolder.existingPlayer
-                ?.currentMediaItem
-                ?.mediaMetadata
-                ?.extras
-                ?.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID)
+        lastProgressMediaItem = playerHolder.existingPlayer?.currentMediaItem
         lastProgressPositionMs = positionMs
         lastProgressDurationMs = durationMs
     }
@@ -4658,7 +4671,7 @@ internal data class PlaybackSessionInput(
     val explicitSeekRequestGeneration: Long? = null,
     val explicitSeekSourceEpoch: Long? = null,
     val persistedResumeMs: Long? = null,
-    val crossItemSeekInFlight: Boolean = false,
+    val seekOwnsBuffering: Boolean = false,
 )
 
 internal data class PlaybackSessionState(
@@ -4753,10 +4766,10 @@ internal object PlaybackSessionRules {
             input.enginePositionMs?.let { engine ->
                 next.lastEnginePositionMs?.let { engine > it } == true
             } == true || next.wasLoading && !loading && input.isPlaying && input.isReady
-        // A cross-item seek is a fresh cold source (~40–65s to first frame); the progress watchdog
-        // must not fire a recovery terminal while that load is legitimately silent.
+        // Let the seek confirmation deadline run before the general stall watchdog can reopen the
+        // source.
         val progressAtMs =
-            if (progressed || input.crossItemSeekInFlight) nowElapsedMs
+            if (progressed || input.seekOwnsBuffering) nowElapsedMs
             else next.lastProgressAtMs ?: nowElapsedMs
         next =
             next.copy(

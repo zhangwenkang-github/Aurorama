@@ -182,13 +182,11 @@ internal constructor(
     val state: SeekState
         get() = coordinator.state
 
-    /**
-     * A cross-item switch is loading a whole new source, so the progress watchdog must not treat
-     * the silent minutes that follow as a stall.
-     */
-    val isCrossItemSeekInFlight: Boolean
+    /** The seek owns recovery while mpv is fetching its target or a new queue item is loading. */
+    internal val seekOwnsBuffering: Boolean
         get() {
             if (coordinator.state !is SeekState.Seeking) return false
+            if (engineProvider() == SeekEngine.MPV) return true
             return when (activeTarget?.intent) {
                 is PlayerViewModel.SeekIntent.MediaItem,
                 is PlayerViewModel.SeekIntent.AdjacentMediaItem -> true
@@ -331,13 +329,19 @@ internal constructor(
             )
         publish()
         armDeadline()
+        // mpv stores an absolute target during prepare and validates it against the first restart.
+        val canSetInitialTarget =
+            fraction == null &&
+                engineProvider() == SeekEngine.MPV &&
+                player.playbackState == Player.STATE_BUFFERING
         if (
-            !isSeekRequestReady(
-                playerAttached = true,
-                durationMs = duration,
-                playbackState = player.playbackState,
-                currentPositionMs = player.currentPosition,
-            )
+            !canSetInitialTarget &&
+                !isSeekRequestReady(
+                    playerAttached = true,
+                    durationMs = duration,
+                    playbackState = player.playbackState,
+                    currentPositionMs = player.currentPosition,
+                )
         ) {
             pendingSeek =
                 if (fraction != null) PendingSeek.Fraction(fraction)

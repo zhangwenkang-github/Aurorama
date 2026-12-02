@@ -20,6 +20,48 @@ import org.junit.Test
 
 class PlaybackSeekSinkTest {
     @Test
+    fun `mpv reload receives the absolute target before its first frame`() {
+        val player =
+            FakePlayer(
+                mediaItem = directItem("E2", "E2"),
+                playbackState = Player.STATE_BUFFERING,
+                durationMs = C.TIME_UNSET,
+                currentPositionMs = C.TIME_UNSET,
+            )
+        val sink =
+            PlaybackSeekSink(
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                engineProvider = { SeekEngine.MPV },
+                clock = { 0L },
+                mediaIdentityProvider = ::testIdentity,
+                mediaSourceUriProvider = ::testSourceUri,
+            )
+        sink.attach(player.player)
+        sink.requestSeek(500_126L, "progress-recovery-user-target")
+        assertEquals(listOf("seekTo"), player.calls.filter { it == "seekTo" })
+        assertEquals(500_126L, player.currentPositionMs)
+        assertTrue(sink.state is SeekState.Seeking)
+        sink.onPlayerReleased()
+    }
+
+    @Test
+    fun `mpv same item seek retains the source while waiting for its target frame`() {
+        val player = FakePlayer(mediaItem = directItem("E2", "E2"), durationMs = 1_466_465L)
+        val sink =
+            PlaybackSeekSink(
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                engineProvider = { SeekEngine.MPV },
+                clock = { 0L },
+                mediaIdentityProvider = ::testIdentity,
+                mediaSourceUriProvider = ::testSourceUri,
+            )
+        sink.attach(player.player)
+        sink.submit(PlayerViewModel.SeekIntent.Absolute(500_126L))
+        assertTrue(sink.seekOwnsBuffering)
+        sink.onPlayerReleased()
+    }
+
+    @Test
     fun `two media session facades share one coordinator generation and source cursor`() {
         var now = 1_000L
         val firstItem = directItem("item-a", "source-a")
@@ -1096,36 +1138,36 @@ class PlaybackSeekSinkTest {
             )
         sink.attach(player.player)
 
-        assertFalse(sink.isCrossItemSeekInFlight)
+        assertFalse(sink.seekOwnsBuffering)
 
         sink.submit(PlayerViewModel.SeekIntent.Absolute(30_000L))
         assertTrue("unexpected state: ${sink.state}", sink.state is SeekState.Seeking)
-        assertFalse(sink.isCrossItemSeekInFlight)
+        assertFalse(sink.seekOwnsBuffering)
 
         player.playbackState = Player.STATE_BUFFERING
         player.currentPositionMs = 0L
         sink.submit(PlayerViewModel.SeekIntent.MediaItem(1, 0L))
-        assertTrue(sink.isCrossItemSeekInFlight)
+        assertTrue(sink.seekOwnsBuffering)
 
         sink.submit(PlayerViewModel.SeekIntent.AdjacentMediaItem(forward = true))
-        assertTrue(sink.isCrossItemSeekInFlight)
+        assertTrue(sink.seekOwnsBuffering)
 
         player.emitSeekAccepted(positionMs = 0L, mediaItem = secondItem)
         assertTrue("unexpected state: ${sink.state}", sink.state is SeekState.Seeking)
-        assertTrue(sink.isCrossItemSeekInFlight)
+        assertTrue(sink.seekOwnsBuffering)
 
         player.emitMediaItemTransition(secondItem)
-        assertTrue(sink.isCrossItemSeekInFlight)
+        assertTrue(sink.seekOwnsBuffering)
 
         now = 5_100L
         player.emitPlaybackReady(positionMs = 0L)
         assertTrue("unexpected state: ${sink.state}", sink.state is SeekState.Confirmed)
-        assertFalse(sink.isCrossItemSeekInFlight)
+        assertFalse(sink.seekOwnsBuffering)
 
         identityAvailable = false
         sink.submit(PlayerViewModel.SeekIntent.Absolute(10_000L))
         assertTrue("unexpected state: ${sink.state}", sink.state is SeekState.Failed)
-        assertFalse(sink.isCrossItemSeekInFlight)
+        assertFalse(sink.seekOwnsBuffering)
     }
 
     private class FakePlayer(

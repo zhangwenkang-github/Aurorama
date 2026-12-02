@@ -164,7 +164,7 @@ class PlaybackSessionRulesTest {
 
     @Test
     fun `cross item seek in flight never produces a progress terminal`() {
-        val inFlight = input(isPlaying = false, isBuffering = true, crossItemSeekInFlight = true)
+        val inFlight = input(isPlaying = false, isBuffering = true, seekOwnsBuffering = true)
         val initial = advance(inFlight, 0L)
         val atStallDeadline =
             advance(inFlight, PlaybackSessionRules.STALL_TIMEOUT_MS, initial.first)
@@ -182,7 +182,7 @@ class PlaybackSessionRulesTest {
         val initial = advance(stalled, 0L)
         val terminal = advance(stalled, PlaybackSessionRules.STALL_TIMEOUT_MS, initial.first)
 
-        val explicitOff = stalled.copy(crossItemSeekInFlight = false)
+        val explicitOff = stalled.copy(seekOwnsBuffering = false)
         val offInitial = advance(explicitOff, 0L)
         val offTerminal =
             advance(explicitOff, PlaybackSessionRules.STALL_TIMEOUT_MS, offInitial.first)
@@ -198,7 +198,7 @@ class PlaybackSessionRulesTest {
                 isPlaying = false,
                 isBuffering = true,
                 enginePositionMs = 5_000L,
-                crossItemSeekInFlight = true,
+                seekOwnsBuffering = true,
             )
         val initial = advance(inFlight, 0L)
         val midLoad = advance(inFlight, 40_000L, initial.first)
@@ -798,6 +798,36 @@ class PlaybackSessionRulesTest {
             run.drain()
             assertEquals(second * 1_000L, run.player.currentPosition)
         }
+    }
+
+    @Test
+    fun `backward seek keeps the last playable clock through a non target restart`() {
+        val run = InitialRestartFixture(705_986L)
+        run.restartAt(0L)
+        run.nativeSeek()
+        run.restartAt(705_997L)
+        run.player.eventProperty("time-pos", 730L)
+        run.drain()
+
+        run.player.seekTo(0, 500_126L)
+        run.nativeSeek()
+        run.restartAt(0L)
+        run.player.eventProperty("time-pos", 1L)
+        run.drain()
+        assertEquals(730_000L, PlayerViewModel.confirmedPosition(run.player))
+        assertEquals(Player.STATE_BUFFERING, run.player.playbackState)
+        assertEquals(listOf(705_997L), run.restarts)
+
+        run.restartAt(500_135L)
+        assertEquals(500_135L, PlayerViewModel.confirmedPosition(run.player))
+        run.player.eventProperty("time-pos", 502L)
+        run.drain()
+        assertEquals(502_000L, PlayerViewModel.confirmedPosition(run.player))
+
+        run.player.seekTo(0, 0L)
+        run.nativeSeek()
+        run.restartAt(0L)
+        assertEquals(0L, PlayerViewModel.confirmedPosition(run.player))
     }
 
     @Test
@@ -4488,7 +4518,7 @@ class PlaybackSessionRulesTest {
         explicitSeekRequestGeneration: Long? = null,
         explicitSeekSourceEpoch: Long? = null,
         persistedResumeMs: Long? = null,
-        crossItemSeekInFlight: Boolean = false,
+        seekOwnsBuffering: Boolean = false,
     ) =
         PlaybackSessionInput(
             key = key,
@@ -4504,7 +4534,7 @@ class PlaybackSessionRulesTest {
             explicitSeekRequestGeneration = explicitSeekRequestGeneration,
             explicitSeekSourceEpoch = explicitSeekSourceEpoch,
             persistedResumeMs = persistedResumeMs,
-            crossItemSeekInFlight = crossItemSeekInFlight,
+            seekOwnsBuffering = seekOwnsBuffering,
         )
 
     private fun terminalAtDeadline(

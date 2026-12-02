@@ -2,6 +2,7 @@ package com.zhangwenkang.cinefin.presentation.player
 
 import android.app.Application
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.media3.common.C
@@ -24,6 +25,7 @@ import com.zhangwenkang.cinefin.player.local.presentation.PlayerSegmentCallbackC
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerViewModel
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -105,6 +107,43 @@ class PlaybackRecoveryCopyTest {
             assertEquals(0, harness.playerProbe.seekCalls.get())
             assertEquals(0, harness.playerProbe.playCalls.get())
             assertNull(harness.viewModel.uiState.value.playerError)
+        } finally {
+            Dispatchers.resetMain()
+            unmockkAll()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun explicitExitDuringReloadReportsTheLastPlayableClockAndDuration() {
+        Dispatchers.setMain(StandardTestDispatcher())
+        mockkStatic(SystemClock::class)
+        every { SystemClock.elapsedRealtime() } returns 10_000L
+        try {
+            val repository = mockk<JellyfinRepository>(relaxed = true)
+            val harness = playerViewModelHarness(repository)
+            val item = UUID.randomUUID()
+            val readyTimeline = mockk<Timeline>(relaxed = true)
+            every { readyTimeline.isEmpty } returns false
+            val uri = mockk<Uri>()
+            every { uri.toString() } returns "https://media.example/e2.mkv"
+            harness.playerProbe.apply {
+                mediaItem = MediaItem.Builder().setMediaId(item.toString()).setUri(uri).build()
+                timeline = readyTimeline
+                playbackState = Player.STATE_READY
+                positionMs = 730_000L
+                durationMs = 1_466_465L
+            }
+            harness.viewModel.updatePlaybackProgress()
+            harness.playerProbe.apply {
+                playbackState = Player.STATE_BUFFERING
+                positionMs = C.TIME_UNSET
+                durationMs = C.TIME_UNSET
+            }
+            assertTrue(harness.viewModel.onExplicitVideoExit())
+            coVerify(timeout = 2_000, exactly = 1) {
+                repository.postPlaybackStop(item, 7_300_000_000L, 49)
+            }
         } finally {
             Dispatchers.resetMain()
             unmockkAll()
@@ -380,7 +419,9 @@ class PlaybackRecoveryCopyTest {
         assertEquals(1, playerProviderCalls)
     }
 
-    private fun playerViewModelHarness(): PlayerViewModelHarness {
+    private fun playerViewModelHarness(
+        repository: JellyfinRepository = mockk(relaxed = true)
+    ): PlayerViewModelHarness {
         val lazyPlayerGetterCalls = AtomicInteger()
         val lazyPlayerCreations = AtomicInteger()
         val playerProbe = PlayerProbe()
@@ -418,7 +459,7 @@ class PlaybackRecoveryCopyTest {
         val viewModel =
             PlayerViewModel(
                 application = mockk<Application>(relaxed = true),
-                repository = mockk<JellyfinRepository>(relaxed = true),
+                repository = repository,
                 playbackPositionWriter = mockk<PlaybackPositionWriter>(relaxed = true),
                 appPreferences = AppPreferences(sharedPreferences),
                 playerHolder = playerHolder,
@@ -463,6 +504,7 @@ class PlaybackRecoveryCopyTest {
         var timeline: Timeline = Timeline.EMPTY
         var playbackState: Int = Player.STATE_IDLE
         var positionMs: Long = 0L
+        var durationMs: Long = C.TIME_UNSET
         var mediaItemIndex: Int = 0
         var mediaItemCount: Int = 0
         var resetIndexOnPrepare: Boolean = false
@@ -495,7 +537,7 @@ class PlaybackRecoveryCopyTest {
                 "getCurrentTracks" -> Tracks.EMPTY
                 "getCurrentTimeline" -> timeline
                 "getAvailableCommands" -> Player.Commands.EMPTY
-                "getDuration" -> C.TIME_UNSET
+                "getDuration" -> durationMs
                 "getCurrentPosition",
                 "getBufferedPosition" -> positionMs
                 "getPlaybackState" -> playbackState

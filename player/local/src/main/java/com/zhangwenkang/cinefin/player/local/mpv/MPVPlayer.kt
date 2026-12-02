@@ -69,6 +69,8 @@ import org.json.JSONException
 import org.json.JSONObject
 import timber.log.Timber
 
+private const val MPV_SEEK_TOLERANCE_MS = 2_000L
+
 interface MpvSeekEventListener {
     fun onMpvSeekAccepted()
 
@@ -81,6 +83,7 @@ internal data class MpvSourcePositionState(
     val cacheEndMs: Long? = null,
     val pendingDiscontinuityFromMs: Long? = null,
     val isAnchored: Boolean = false,
+    val seekTargetMs: Long? = null,
 ) {
     val bufferedPositionMs: Long?
         get() =
@@ -91,22 +94,23 @@ internal data class MpvSourcePositionState(
     fun replaceSource(epoch: Long): MpvSourcePositionState = MpvSourcePositionState(epoch)
 
     fun acceptPosition(epoch: Long, positionMs: Long): MpvSourcePositionState? = takeIf {
-        sourceEpoch == epoch && isAnchored
+        sourceEpoch == epoch && isAnchored && seekTargetMs == null
     }
         ?.let { normalizeEnginePosition(positionMs)?.let(::copyPosition) }
 
     fun acceptCache(epoch: Long, cacheEndMs: Long): MpvSourcePositionState? = takeIf {
-        sourceEpoch == epoch && isAnchored && positionMs != null
+        sourceEpoch == epoch && isAnchored && seekTargetMs == null && positionMs != null
     }
         ?.let { normalizeEnginePosition(cacheEndMs)?.let { copy(cacheEndMs = it) } }
 
-    fun seekStarted(epoch: Long): MpvSourcePositionState? = takeIf {
+    fun seekStarted(epoch: Long, targetMs: Long? = seekTargetMs): MpvSourcePositionState? = takeIf {
         sourceEpoch == epoch
     }
-        ?.copy(cacheEndMs = null, pendingDiscontinuityFromMs = positionMs)
+        ?.copy(cacheEndMs = null, pendingDiscontinuityFromMs = positionMs, seekTargetMs = targetMs)
 
     fun restart(epoch: Long, positionMs: Long): MpvSourcePositionState? = takeIf {
-        sourceEpoch == epoch
+        sourceEpoch == epoch &&
+            (seekTargetMs == null || abs(positionMs - seekTargetMs) <= MPV_SEEK_TOLERANCE_MS)
     }
         ?.let { normalizeEnginePosition(positionMs)?.let(::copyRestart) }
 
@@ -125,6 +129,7 @@ internal data class MpvSourcePositionState(
             cacheEndMs = null,
             pendingDiscontinuityFromMs = this.positionMs ?: positionMs,
             isAnchored = true,
+            seekTargetMs = null,
         )
 }
 
@@ -752,7 +757,11 @@ class MPVPlayer(
                     MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                         if (!isPlayerReady && !initialRestartConfirmed(nativeRestartMs)) return@post
                         val restartedPositionMs =
-                            nativeRestartMs ?: sourcePosition.positionMs ?: return@post
+                            nativeRestartMs
+                                ?: sourcePosition.positionMs?.takeIf {
+                                    sourcePosition.seekTargetMs == null
+                                }
+                                ?: return@post
                         sourcePosition =
                             sourcePosition.restart(epoch, restartedPositionMs) ?: return@post
                         publishPositionDiscontinuity(epoch)
@@ -820,7 +829,7 @@ class MPVPlayer(
             !seek.observed ||
                 positionMs == null ||
                 positionMs < 0 ||
-                abs(positionMs - seek.targetMs) > INITIAL_SEEK_TOLERANCE_MS
+                abs(positionMs - seek.targetMs) > MPV_SEEK_TOLERANCE_MS
         )
             return false
         initialSeekInFlight = null
@@ -2322,8 +2331,10 @@ class MPVPlayer(
         if (mediaItemIndex == currentMediaItemIndex) {
             val targetMs = if (positionMs == C.TIME_UNSET) initialSeekTo else positionMs
             if (isPlayerReady) {
-                sourcePosition = sourcePosition.seekStarted(sourceEpoch.get()) ?: sourcePosition
-                postCommand(absoluteSeekCommand(targetMs.coerceAtLeast(0L)))
+                val target = targetMs.coerceAtLeast(0L)
+                sourcePosition =
+                    sourcePosition.seekStarted(sourceEpoch.get(), target) ?: sourcePosition
+                postCommand(absoluteSeekCommand(target))
                 initialSeekTo = 0L
             } else {
                 setInitialPosition(targetMs)
@@ -2497,7 +2508,8 @@ class MPVPlayer(
 
     /** Read the native pause and clock after this source's first confirmed restart. */
     internal fun confirmedPausedPosition(): Long? {
-        if (!isPlayerReady || confirmedPosition() == null) return null
+        if (!isPlayerReady || sourcePosition.seekTargetMs != null || confirmedPosition() == null)
+            return null
         if (mpvLib.getPropertyBoolean("pause") != true) return null
         return nativePositionMs()
     }
@@ -2743,7 +2755,6 @@ class MPVPlayer(
     companion object {
         private const val AUDIO_FOCUS_DUCKING = 0.5f
         private const val END_FILE_SUPPRESS_WINDOW_MS = 3_000L
-        private const val INITIAL_SEEK_TOLERANCE_MS = 2_000L
         private const val SOURCE_RECOVERY_LIMIT = 3
         private const val SOURCE_RECOVERY_RETRY_MS = 250L
         private val permanentAvailableCommands: Commands =
