@@ -1,22 +1,30 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-12-02 22:40）**。正式候选 `d97c45b1` 双机 C 已过。B 第四批 Pad 种点、K60 首轮通过。Pad 反向正确续播，单次定位后没有两次推进，正常退出两处书签均变为 0。已保存真机与测试服时间线，双机停播。下一卡定位缓冲重试中位置归零的首差，再开完整批次。A 和 PC 矩阵仍待验证。[双机证据](#bc-首差返修与候选) · [发布条件](#发布条件)。
+> **状态（2026-12-02 23:32）**。新正式候选 `e5834195` 已在双机覆盖，构建、JNI、格式与 3753 项单测通过。Pad 退出上报已核到测试服收到 31000 ms，书签双读 0 符合该位置低于续播阈值。新批 B 第 0 步定位目标 500.126 秒，210 秒内解码输入只走到约 491 秒，无目标后推进，未通过。双机已停、测试服 E2 无活动。下一阶段定位这一段供流与解码预滚，再跑新包 B、C、A 和 PC 矩阵。[双机证据](#bc-首差返修与候选) · [发布条件](#发布条件)。
 
 **本次发布授权与分工**。用户已授权全部门禁通过后对齐 master、普通 push、打 v2.0.4 标签、发布双 APK 并重下核完整 SHA-256。按阶段更新台账、焦点和接续会话。子代理一律使用 DeepSeek。18:11 独立 CLI 实测 `deepseek/deepseek-flash` 返回 `402 Insufficient Balance`，本阶段由负责人直接执行。
 
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：接任 Aurorama 2.0.4 验收及发布负责人，独占 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama（codex/v2.0.4）、Gradle、Pad、K60 和测试账号。仓库命令显式指定此工作树。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md 的 B/C 首差、发布条件 → 共享 Engramory 索引。QA 根 F:\Develop\code_data\qa\v204-bc-1202。独立 DeepSeek 最近 402，恢复前负责人直接操作。
-3. 现状：正式源码 d97c45b1。双机 C 各三轮、坏 SAF、移除和清理通过。B 第四批见 QA/b-final-live/d805612e401f46a8b3c5df674b058af78b188a52b4896da014c0ca7d77cedec1/d97c45b1-b4。0、1 通过，2 缺定位后推进且退出双读 0。22:40 两机已停、正式哈希一致、测试服无 E2 活动。
-4. 第一动作：用本批 step2-pad-223102704150/{round.json,mpv-events.txt,network.jsonl,server-events.json} 追踪 22:33:29 定位、22:33:58 mpv 零位 restart、22:34:04 起持续 BUFFERING、22:37 退出双读 0。核同源重试与退出上报的确切位置来源，必要时补脱敏诊断或可重放用例。确认原因后处理并真机复核，书签已变，新完整批次从 0 开始；若改源码，按新正式清单重新验收。
-5. B 验收：验同集同源、双 GET、首次实际位置、两个推进、队列和供流；自然卡只点一次独立计。正常返回后先记录 PAUSED/NONE 静止会话，再结束残留以满足两机无会话。采样或供流失败保留原始证据，定位首差；只要上次失败改变了本机或服务端书签，另开完整 series。0..6 七步齐全后检查 paired-review.json，全批普通轮各三次才计。用户可接受的缓冲按实测记录。
-6. 接续 A 与矩阵：QA/a-final-live/run.ps1 -Role pad 或 k60 -Manifest <本次正式清单> 各连续三轮。PC-01..12 按 QA/matrix-final-review/after-remove-candidate.md 和 docs/TEST_PLAN.md §8；一加已有有声/暂停续播/锁屏，Pad、K60 对照及耳机插拔/焦点抢占尚待。优先复用正式样本。
-7. 收口与发布：按 AGENTS.md 每阶段更新焦点、台账和本提示词，创建下一负责人并确认其实际接管，持续至门禁达成。按已有授权先对齐 master，普通 push、打 v2.0.4 标签、发布双正式 APK，远端重下逐包核完整 SHA-256。
+1. 角色与工作区：你是 Aurorama 2.0.4 当任验收发布负责人。独占 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama（codex/v2.0.4）、Gradle、Pad、K60 和测试账号。仓库命令显式指向该工作树。独立 DeepSeek 最近 402，恢复前负责人直接操作。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md 的 B/C 首差、发布条件 → 共享 Engramory 索引。QA 根 F:\Develop\code_data\qa\v204-bc-1202；新正式清单 e5834195/manifest.json。
+3. 现状：e5834195 修复 mpv 定位中非目标时钟、同源重开目标及退出上报。3753 项单测、构建/JNI、格式、签名及双机安装哈希已过。旧候选 C 双机各三轮及坏 SAF、移除仅作历史。新包 B 第一批 e5834195-b1 步骤 0 未通过，1–6 未执行。23:31 两机无进程、无媒体会话，测试服 E2 无活动，双读 0。
+4. 首卡：先读 b4-seek-repair/{new-b1-decoder.json,e5834195-b1-server-stops.json,new-b1-handoff.json}。Pad 23:25:39.599 从字节 517287849 读取，2.666 秒后 MKV seek done。解码输入在 23:25:43 为 487.320 秒，到 23:29:09 为 491.074 秒；未到用户的 500.126 秒。正常退出测试服实收 31000 ms（片长 1466465 ms，MinResumePct=5）。优先在该精确字节/时间窗区分实际 HTTPS 到字节、容器关键帧到目标的字节跨度与解码消耗。可复用 ../v204-pad-seek-1106 的同 libmpv / 本地原速与线上对照，用 500 秒和新源数据；受控取证与正式 B 分开。解决后真机核目标帧与两推进。勿只反复跑完整批次或从零书签推断零上报。
+5. B：已验条件同原卡。用 b-final-live/run_paired.ps1 传本次清单和新 Series 从 0 起做完整 0..6。核同集同源、双 GET、首次实际位置、两推进、队列与供流；自然卡只点一次且独立统计。正常返回先记 PAUSED/NONE 静止再收设备。确认 paired-review.json，双机普通轮各三次。缓冲实测记时。改源码后重建双正式包、核 SHA，从新清单重新验收。
+6. 后续门禁：同包 C 双机各三轮、真实坏 SAF、同会话移除重进和文件清理参考 QA/mpv-remove-source-repair/c-final/README.md。A 用 a-final-live/run.ps1 -Role pad 或 k60 -Manifest <正式清单> 各三轮。PC-01..12 按 matrix-final-review/after-remove-candidate.md 和 docs/TEST_PLAN.md §8；一加有旧包音乐有声/暂停续播/锁屏对照，补正式对照、耳机与焦点。
+7. 交接及授权：按 AGENTS.md 更新焦点、台账和下一会话提示词，在每个独立阶段创建下一负责人并确认实际接管，持续至通过。前四批和新包失败均保留原判。发布沿用本次授权，先对齐 master 再普通 push、打 v2.0.4 标签、发布双正式 APK，远端重新下载逐包核完整 SHA-256。
 ```
 
 ### B/C 首差、返修与候选
+
+**新候选 B 首轮与下一处停顿。** 新清单 `e5834195/manifest.json`，两机正式 ARM64 SHA-256 为 `c899ac78802073ec1b1a369fbc9b23a5c9b20be08c0f0968bcd9b0e65fa3bae3`。23:24 双机均核测试服季页。「2. 剑」从零书签进入，Pad 屏钟 0→12→18 秒，确认队列后向 500.126 秒定位一次。23:25:39.599 请求第 517287849 字节，23:25:42.265 MKV 完成 seek。随后 MediaCodec 间歇收到 HEVC 帧，记录到的输入 PTS 从 487.320 秒至 491.074 秒，最后一次间隔达 17.774 秒。观察窗内没有新 restart 或定位后推进。未取得目标段实际 HTTP 字节速率。完整旧文件下载、四路 Range 的其他目标测试不可替代本窗对照。
+
+23:29 正常退出有客户端 Stopped POST；测试服记录 `stopped playback … at "31000"ms`，按客户端毫秒乘 10000 对应 310000000 ticks，此处读的是服务端解析结果。E2 全长 1466465 ms，测试服 MinResumePct=5，31 秒约占 2.1%，双 GET 均为 0。该轮没有将 500 秒显示目标作为实播书签。23:31 保留 Pad 两次相同 NONE、position=-1、空队列，确认 K60 无会话，再结束残留进程；双机机内完整哈希一致、无进程/媒体会话，测试服 E2 无活动。证据见 QA `b4-seek-repair/{new-b1-decoder.json,e5834195-b1-server-stops.json,resume-config.json,new-b1-handoff.json}` 及 `b-final-live/<ARM64 SHA>/e5834195-b1/step0-pad-232419352128/{round.json,pad-http-clock.json}`。本批不计通过。
+
+**第四批归零与返修 `e5834195`。** 从 Pad 第四批原进程补取了白名单事件。22:33:28.969 的 500.126 秒定位同时到达 MKV 和 lavf；22:33:50.270 主播放器结束当前文件，22:33:50.505 发生 I/O 重连。22:33:58.962 原生零位重启后，22:33:59.626 客户端 POST UserData，7 毫秒后 POST Progress；随后服务端会话从 763 秒降至 1 秒。22:34:00.977 的零位 seek 属于 lavf 的 cascade。测试服原日志能读到同批前两步停止位置 509000、705986 ms。失败轮既无客户端 Stopped 路由记录，也无服务端停止位置，退出双读 0。未采到第四批 HTTP 正文；不能从回读推定退出发送了零 ticks。
+
+20 秒通用无推进重试可在 mpv 30 秒定位期限内重开正在取数的源。重开后的绝对定位原先等待就绪；回调重放验证，目标尚为 500126 ms 时，零位 restart 与随后 1 秒的 `time-pos` 能将已确认的 730000 ms 覆盖为 1000 ms。播放中定时器可将这个时钟同时用于两类上报。另在真实 ViewModel 退出入口重放了同条目重载、时长未知的分支，旧版漏发 Stopped。修复后，mpv 在 prepare 期间接收已知绝对目标，定位确认窗口由 seek 本身负责；非目标 restart 保留最后已播放位置，允许用户手动回到零。退出按当前源选择已确认的位置及时长。退出用例实取 7300000000 ticks，合法回零、首帧和后续推进有独立断言。四个行为红测及绿测、正式清单、十模块 3753 项单测与双 APK 核验在 QA `b4-seek-repair/` 和 `e5834195/manifest.json`。旧包 C 和前四批 B 的历史结论保留。
 
 **22:40 · B 第四批。** 第一次 Pad 准备核过正式 ARM64、测试服和唯一「2. 剑」行，当时无播放器和 App 媒体会话，原件在 QA `b-final-live/prepare-season/pad-2a2451b612814ca4a76df7f289261ce8/ready.json`。本批 Pad 种点的入场屏钟为 713→719→725 秒，定位后 500→502→508 秒，退出双读 509000 ms。K60 首轮从 509019→511880→514882 ms，正常退出双读 705986 ms，均取得通过票。
 
