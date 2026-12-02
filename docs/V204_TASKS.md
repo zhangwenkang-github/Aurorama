@@ -1,22 +1,28 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-12-02 20:31）**。正式候选 `d97c45b1` 的 Pad 和 K60 均已连续三轮通过坏轨单击验收，双机真实新坏 SAF 拒绝及正常重进也通过。两机停播，预置旧件和四份 Download 原件保留。下一卡为 Pad 同会话移除、K60 移除及双机清理，随后做 B、A 和 PC 余项。[正式 K60 实播](#bc-首差返修与候选) · [发布条件](#发布条件)。
+> **状态（2026-12-02 21:07）**。正式候选 `d97c45b1` 的双机 C 各三轮、新坏 SAF、旧字幕同会话移除及正常重进全部通过。四份 Download 原件已核 SHA 清理，两机正式包、原设置与停播复核通过。下一卡 B 双机续播，随后 A 与 PC 矩阵余项。[双机移除证据](#bc-首差返修与候选) · [发布条件](#发布条件)。
 
 **本次发布授权与分工**。用户已授权全部门禁通过后对齐 master、普通 push、打 v2.0.4 标签、发布双 APK 并重下核完整 SHA-256。按阶段更新台账、焦点和接续会话。子代理一律使用 DeepSeek。18:11 独立 CLI 实测 `deepseek/deepseek-flash` 返回 `402 Insufficient Balance`，本阶段由负责人直接执行。
 
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：你是 Aurorama 2.0.4 接任验收及发布负责人。独占 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama（codex/v2.0.4）、Gradle、Pad、K60 和测试账号。所有仓库命令显式指定该工作树。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md 顶部、首差和发布条件 → 共享 Engramory 索引。QA 为 F:\Develop\code_data\qa\v204-bc-1202。DeepSeek 独立 CLI 上次返回 402，恢复前由负责人直接操作。
-3. 现状：源码 d97c45b1，文档 HEAD 用 git log 核。正式包 QA/d97c45b1/manifest.json。双机同包 C 坏轨各连续三轮，真实新坏 SAF 及正常重进均完成。系列 QA/mpv-remove-source-repair/c-final/d97c45b17e22-c1。两机仍保留私有旧 ASS 与四份 Download 原件。
-4. 本会话首卡：从 QA 执行 python -B -X utf8 mpv-remove-source-repair/c-final/pad_remove_live.py start，回传真实设备结果，继续同入口 remove、follow（逐步核结果）。只单击旧 QA 一次，保留同 PID/E2 面板完整列表；若旧名变成「仅次字幕」或主次/推进异常，保留现场，定位返修。核正常退播放重进及两次推进。
-5. 设备顺序：Pad 完成并停播后运行 python -B -X utf8 mpv-remove-source-repair/c-final/k60_remove_live.py 3 start，再同入口 3 remove。两个脚本是本轮按正式清单适配的仓外入口，第一次运行需核 UI。均通过后才用同目录 clean_originals.py 逐个核路径、SHA 并删四原件。复核正式包、设置和双机停播。
-6. 接续：B 从 QA/b-final-live/prepare_season.py --role pad|k60 --manifest <正式清单> 开始，再 paired.py 0..6 --manifest <正式清单> --series d97c45b1-b1。Pad 500 秒、K60 700 秒，双 GET。自然错误卡只点一次，原位与两次推进另计。A 用 a-final-live/run.ps1 -Role pad|k60 -Manifest <正式清单> 各三轮；PC-01..12 见 matrix-final-review。PC-10 一加已有有声/暂停续播/锁屏，Pad、K60 补对照，耳机插拔/焦点抢占尚未操作。
-7. 交接与发布：按 AGENTS.md 每阶段更新焦点、台账与七段提示词，创建并确认下一负责人实际接管，直到门禁达成。获授权后按既定顺序对齐 master、普通 push、打 v2.0.4 标签、发布两只正式 APK，从远端重下逐包核完整 SHA-256。
+1. 角色与工作区：你是 Aurorama 2.0.4 接任验收与发布负责人，独占 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama（codex/v2.0.4）、Gradle、Pad、K60 和测试账号。所有仓库命令显式指定该工作树。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md 顶部、首差与发布条件 → 共享 Engramory 索引。QA 根为 F:\Develop\code_data\qa\v204-bc-1202。DeepSeek 独立 CLI 最近返回 402，恢复前负责人直接操作。
+3. 现状：正式源码 d97c45b1，清单 QA/d97c45b1/manifest.json，文档 HEAD 查 git log。双机 C 各三轮、真实新坏 SAF、旧轨同会话移除与正常重进已通过。四份 Download 原件已逐路径核 SHA 删除。21:07 双机已核正式 ARM64、测试服、原设置并停播。本候选 C 证据在 QA/mpv-remove-source-repair/c-final/d97c45b17e22-c1。
+4. 首卡 B：在 QA 实际运行 python -B -X utf8 b-final-live/prepare_season.py --role pad --manifest d97c45b1/manifest.json，再准备 k60，均须看见唯一「2. 剑」且停播。首个设备结果回传。若旧驱动首页或季集定位失败，保留并读 UI；Pad 见 seed-prep/play_seed.py 的 pad_detail，K60 折叠侧栏齿轮、播放器条目需完整滚入可点区，已验入口见 c-final/removal_final_state.py（两目录均在 QA/mpv-remove-source-repair 下）。
+5. 在 QA 按步骤执行 python -B -X utf8 b-final-live/paired.py N --manifest d97c45b1/manifest.json --series d97c45b1-b1，N=0..6。Pad 种点/续播约 500 秒，K60 约 700 秒。逐步核前后双 GET、同集同源、真实入场和两次推进；首差留现场，区分驱动、产品及供流，定位后返修重验。自然错误卡只点一次，切核原位与两个推进单记，按 paired-usage.md 处理受影响批次。
+6. 接续：A 用 QA/a-final-live/run.ps1 -Role pad 或 k60 -Manifest <正式清单> 各连续三轮。PC-01..12 的同包补项见 QA/matrix-final-review/after-remove-candidate.md，优先复用正式证据。PC-10 一加已有有声/暂停续播/锁屏；Pad、K60 补对照，耳机插拔/焦点抢占尚未操作。
+7. 交接与发布：按 AGENTS.md 每阶段更新焦点、台账和七段提示词，创建并确认下一负责人实际接管，直至发布条件达成。按已有授权对齐 master、普通 push、打 v2.0.4 标签、发布双正式 APK，再从远端重下逐包核完整 SHA-256。
 ```
 
 ### B/C 首差、返修与候选
+
+**12 月 2 日 21:07 · 正式双机移除与清理通过。** Pad 在测试服 E2《剑》、PID 6592 对旧 QA 单击移除一次。未关面板，完整轨道列表从三条变成两条，保留主 Sardinian / 次 tc，旧名与移除按钮消失，未出现「仅次字幕」。系统位置 −1，以 E2 PLAYING 夹住取树，未定位的屏钟为 22:00 → 22:07 → 22:16。正常返回有唯一「播放媒体」的《剑》详情，再点击重进 PlayerActivity，重进面板仍是两条原轨，屏钟 00:07 → 00:15 → 00:23。此次重进只验字幕与推进，跨设备书签留给 B。
+
+K60 首次停在折叠侧栏首页，按文字未命中「客户端设置」；实查齿轮可进设置，滚动到完整可点的「播放器」后核到测试服、ExoPlayer / 480p · 720 kbps。沿同一 PID 22203 正常进入 E2。20:58:32 对旧 QA 单击一次，面板滚查到「字幕选项」，当场及正常重进均只见 Sardinian 和 tc，主 tc / 次未分配。移除前后均在缓冲，实际位置分别为 24,457、26,372 ms。重进后屏钟 00:31 → 00:40 → 00:49，各点树前后均为 E2 PLAYING，随后正常退播。
+
+QA 系列 `mpv-remove-source-repair/c-final/d97c45b17e22-c1` 下，`{pad,k60}/remove/` 保存单击、前后面板、重进与推进，Pad 另存 `returned-detail.json` 与 `reentry.json`。仓外驱动已补 Pad 正常重进留证和按位置选推进来源，K60 入口适配了部分可见的设置行及折叠侧栏返回首页。双机通过后 `original-cleanup.json` 逐一记录四个原件的路径、删除前 SHA 和删除后缺失；`{pad,k60}/remove/post-cleanup/verified.json` 再核测试服、原内核及码率、正式 ARM64 完整 SHA 与两文件缺失。21:07 两机均无 App 进程和媒体会话。
 
 **12 月 2 日 20:31 · 正式 K60 C 与双机交接。** 在正式 ARM64 上从无进程、无媒体会话冷开测试服《冰海战记》第一季 E2《剑》。每轮均核 ExoPlayer / 480p · 720 kbps，单击预置旧件的「主」一次，面板当场提示「新主字幕内容为空或不受支持，已保留原字幕与播放。」主轨一直为 tc，次轨未分配。六次同屏实读均只匹配轨 1，截图已删。点前和点后的对白分别在受控定位后观察，最后的三个屏钟点之间未定位，各点取树前后均为本机 E2 PLAYING。
 
