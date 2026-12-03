@@ -686,6 +686,56 @@ class PlayerSourceFailureRecoveryTest {
         harness.playerHolder.seekSink.onPlayerReleased()
     }
 
+    @Test
+    fun timedOutSeekKeepsItsTargetAcrossNetworkErrors() {
+        val target = 469_347L
+        var playbackState = Player.STATE_READY
+        val harness =
+            harness(mediaItem = stalledEpisode(), realSeekSink = true) { player ->
+                every { player.currentMediaItemIndex } returns 1
+                every { player.mediaItemCount } returns 2
+                every { player.duration } returns 1_466_000L
+                every { player.currentPosition } answers
+                    {
+                        if (playbackState == Player.STATE_READY) target - 500L else 710_296L
+                    }
+                every { player.bufferedPosition } returns target
+                every { player.playWhenReady } returns false
+                every { player.playbackState } answers { playbackState }
+            }
+        val scheduler = harness.dispatcher.scheduler
+        every { SystemClock.elapsedRealtime() } answers { 10_000L + scheduler.currentTime }
+        val vm = harness.viewModel
+        val sink = harness.playerHolder.seekSink
+        scheduler.runCurrent()
+        vm.requestSeek(target, "progress-bar")
+        playbackState = Player.STATE_IDLE
+        scheduler.advanceTimeBy(36_000L)
+        assertEquals(target, (sink.state as SeekState.Failed).targetMs)
+        vm.onPlayerError(startupSourceTimeout())
+        scheduler.runCurrent()
+        assertEquals(target, (sink.state as SeekState.Seeking).targetMs)
+        val player = requireNotNull(harness.playerHolder.existingPlayer)
+        verify(exactly = 0) { player.seekTo(1, 710_296L) }
+        assertEquals(1, harness.prepareCalls.get())
+        verify(exactly = 0) { player.play() }
+        scheduler.advanceTimeBy(4_000L)
+        vm.onPlayerError(startupSourceTimeout())
+        scheduler.runCurrent()
+        assertNull(vm.uiState.value.playerError)
+        assertEquals(2, harness.prepareCalls.get())
+        scheduler.advanceTimeBy(4_000L)
+        vm.onPlayerError(startupSourceTimeout())
+        scheduler.runCurrent()
+        assertEquals(startupSourceTimeout().errorCodeName, vm.uiState.value.playerError?.codeName)
+        vm.retryPlayerError()
+        scheduler.runCurrent()
+        assertEquals(target, (sink.state as SeekState.Seeking).targetMs)
+        assertEquals(3, harness.prepareCalls.get())
+        verify(exactly = 0) { player.play() }
+        sink.onPlayerReleased()
+    }
+
     private fun stalledEpisode(): MediaItem {
         val extras =
             mockk<Bundle>(relaxed = true) {
@@ -705,6 +755,7 @@ class PlayerSourceFailureRecoveryTest {
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
         )
 
+    @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
     private fun harness(
         hangSource: Boolean = false,
         mediaItem: MediaItem? = null,
@@ -760,6 +811,8 @@ class PlayerSourceFailureRecoveryTest {
             }
         val seekSink = mockk<PlaybackSeekSink>(relaxed = true)
         every { seekSink.stateFlow } returns MutableStateFlow(SeekState.Idle)
+        every { seekSink.ownedSeekTargetMs(any()) } returns null
+        every { seekSink.failOwnedNetworkSeek(any()) } returns null
         configurePlayer(player)
         val playlistManager = mockk<PlaylistManager>(relaxed = true)
         val playerHolder = mockk<PlayerHolder>(relaxed = true)

@@ -20,6 +20,66 @@ import org.junit.Test
 
 class PlaybackSeekSinkTest {
     @Test
+    fun `idle seek retry keeps pause and rejects a different episode before transition callback`() {
+        val episode = directItem("E2", "E2")
+        val player = FakePlayer(mediaItem = episode, playWhenReady = false)
+        val sink =
+            PlaybackSeekSink(
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                engineProvider = { SeekEngine.EXOPLAYER },
+                clock = { 0L },
+                mediaIdentityProvider = ::testIdentity,
+                mediaSourceUriProvider = ::testSourceUri,
+            )
+        sink.attach(player.player)
+        sink.requestSeek(45_000L, "progress-bar")
+        sink.coordinator.onTick(40_000L)
+        player.playbackState = Player.STATE_IDLE
+        player.mediaItem = directItem("E3", "E3")
+        val before = player.calls.toList()
+        sink.retrySeek()
+        assertFalse(sink.retryOwnedFailedSeek(player.player))
+        assertEquals(before, player.calls)
+        player.mediaItem = episode
+        player.prependItem(directItem("E1", "E1"))
+        assertEquals(45_000L, sink.ownedSeekTargetMs(player.player))
+        sink.retrySeek()
+        assertEquals(45_000L, player.currentPositionMs)
+        assertTrue(player.calls.contains("prepare"))
+        assertFalse(player.playWhenReady)
+        player.emitSeekAccepted(45_000L)
+        player.emitPlaybackReady(45_100L)
+        assertTrue(sink.state is SeekState.Confirmed)
+        sink.onPlayerReleased()
+    }
+
+    @Test
+    fun `unowned source fingerprint cannot inherit a timed out seek on the same episode`() {
+        val episode = directItem("E2", "E2")
+        val otherSource = directItem("E2", "E2", uri = "https://media.example/other.m3u8")
+        val player = FakePlayer(mediaItem = episode)
+        val sink =
+            PlaybackSeekSink(
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                engineProvider = { SeekEngine.EXOPLAYER },
+                clock = { 0L },
+                mediaIdentityProvider = { item ->
+                    testIdentity(item)?.let {
+                        if (item === otherSource) it.copy(sourceFingerprint = "other") else it
+                    }
+                },
+                mediaSourceUriProvider = ::testSourceUri,
+            )
+        sink.attach(player.player)
+        sink.requestSeek(45_000L, "progress-bar")
+        sink.coordinator.onTick(40_000L)
+        player.emitMediaItemTransition(otherSource)
+        assertEquals(null, sink.ownedSeekTargetMs(player.player))
+        assertFalse(sink.retryOwnedFailedSeek(player.player))
+        sink.onPlayerReleased()
+    }
+
+    @Test
     fun `mpv reload receives the absolute target before its first frame`() {
         val player =
             FakePlayer(
@@ -1243,6 +1303,11 @@ class PlaybackSeekSinkTest {
                     }
                 }
             } as Player
+
+        fun prependItem(item: MediaItem) {
+            mediaItems.add(0, item)
+            currentIndex++
+        }
 
         fun emitSeekAccepted(
             positionMs: Long,

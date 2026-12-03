@@ -556,6 +556,7 @@ constructor(
     private var lastNetworkErrorPositionMs: Long? = null
     private var lastNetworkErrorAtMs = 0L
     private var networkRetryAttempts = 0
+    private var networkSeekFailure: Pair<PlayerErrorInfo, SeekState.Failed>? = null
 
     /** 字幕/音轨的智能选择引擎：按语言优先级自动选轨，并记住用户的手动选择 */
     private val trackSelectionEngine = TrackSelectionEngine(appPreferences)
@@ -2050,9 +2051,16 @@ constructor(
             // A handled fallback keeps the error card hidden.
             if (handleCodecFallback(error)) return
         }
-        seekSink.onEngineError(mediaIdentity = seekMediaIdentity(), retryable = true)
+        val failedSeek =
+            if (isNetworkOrSourceError(error)) {
+                playerAccess.existingPlayer()?.let(seekSink::failOwnedNetworkSeek)
+            } else null
+        if (failedSeek == null) {
+            seekSink.onEngineError(mediaIdentity = seekMediaIdentity(), retryable = true)
+        }
         val canSwitchBackend = PlaybackErrorClassification.isCodecCapabilityError(error.errorCode)
-        val startupSourceFailed = !_uiState.value.fileLoaded && !canSwitchBackend
+        val startupSourceFailed =
+            !_uiState.value.fileLoaded && !canSwitchBackend && failedSeek == null
         if (startupSourceFailed) {
             sessionOwner.failLastSourceIntent()
             errorPolicy.onStartupSourceFailed()
@@ -2065,6 +2073,7 @@ constructor(
                 canSwitchBackend = canSwitchBackend,
             )
         }
+        networkSeekFailure = failedSeek?.let { seek -> errorPolicy.current?.let { it to seek } }
         publishPlayerError()
         refreshPlaybackSession()
     }
@@ -2076,7 +2085,8 @@ constructor(
         val activePlayer = playerAccess.existingPlayer() ?: return false
         val mediaId = activePlayer.currentMediaItem?.mediaId ?: return false
         val nowMs = SystemClock.elapsedRealtime()
-        val startupSourcePhase = !_uiState.value.fileLoaded
+        val ownedTarget = seekSink.ownedSeekTargetMs(activePlayer)
+        val startupSourcePhase = !_uiState.value.fileLoaded && ownedTarget == null
         if (startupSourcePhase) {
             // 起播期：转码冷启动 30–60s 才回一次错，按 30s 墙钟窗口清零会让预算永远不可达。
             if (!errorPolicy.shouldRetryStartupSource(mediaId)) {
@@ -2093,7 +2103,8 @@ constructor(
                     ?: _uiState.value.playbackSession.lastConfirmedPositionMs
             val previousPosition = lastNetworkErrorPositionMs
             val recoveredBetweenFailures =
-                nowMs - lastNetworkErrorAtMs > NETWORK_RETRY_WINDOW_MS &&
+                ownedTarget == null &&
+                    nowMs - lastNetworkErrorAtMs > NETWORK_RETRY_WINDOW_MS &&
                     position != null &&
                     previousPosition != null &&
                     position - previousPosition >= 1_000
@@ -2123,15 +2134,14 @@ constructor(
         val retryAttempt =
             if (startupSourcePhase) errorPolicy.startupSourceAttempts else networkRetryAttempts
         if (!playerAccess.isOpen()) return false
-        val position =
-            (seekSink.state as? SeekState.Seeking)?.targetMs
-                ?: currentResumePositionMs(activePlayer)
+        if (seekSink.retryOwnedFailedSeek(activePlayer)) return true
+        val position = ownedTarget ?: currentResumePositionMs(activePlayer)
         val item = items.firstOrNull { it.itemId.toString() == mediaId }
         val isTranscode = item != null && isTranscodeStreamUri(item.mediaSourceUri)
         val restartTranscodeSession =
             isTranscode && playerBackend == PLAYER_BACKEND_EXOPLAYER && retryAttempt > 1
         val seekLease = seekSink.coordinator.captureRequestLease()
-        if (restartTranscodeSession && seekLease != null) {
+        if (restartTranscodeSession && seekLease != null && ownedTarget != null) {
             if (!playerAccess.isOpen()) return false
             Timber.w(
                 "网络错误（%s）第 %d 次：转码流带位置重开会话 target=%d",
@@ -3521,6 +3531,17 @@ constructor(
         // 2.0.3-A Bug 11：用户显式重试 = 重新给内核切换兜底一次机会
         playerHolder.backendSwitchCircuitBreaker.reset()
         val playerError = errorPolicy.current
+        val failedSeek = networkSeekFailure?.takeIf { it.first === playerError }?.second
+        if (failedSeek != null && seekSink.state == failedSeek) {
+            val player = playerAccess.existingPlayer()
+            if (player != null && seekSink.retryOwnedFailedSeek(player)) {
+                networkSeekFailure = null
+                errorPolicy.clear()
+                publishPlayerError()
+                refreshPlaybackSession()
+                return
+            }
+        }
         val sourceIntent =
             sessionOwner.failedSourceIntent?.takeIf {
                 playerError?.codeName == PLAYER_ERROR_SOURCE_RESOLUTION_FAILED ||
@@ -3545,8 +3566,11 @@ constructor(
         playerAccess.withExistingPlayer { activePlayer ->
             Timber.d("Retrying player error on backend=$playerBackend")
             retryPlaybackAt(
-                position = currentResumePositionMs(activePlayer),
+                position =
+                    seekSink.ownedSeekTargetMs(activePlayer)
+                        ?: currentResumePositionMs(activePlayer),
                 activePlayer = activePlayer,
+                resume = activePlayer.playWhenReady,
             )
         }
     }
@@ -4222,7 +4246,16 @@ constructor(
 
     fun retrySeek() {
         if (!playerAccess.isOpen()) return
-        seekSink.retrySeek()
+        val boundError = networkSeekFailure
+        if (
+            boundError != null &&
+                boundError.first === errorPolicy.current &&
+                boundError.second == seekSink.state
+        ) {
+            retryPlayerError()
+        } else {
+            seekSink.retrySeek()
+        }
     }
 
     fun skipSegment(segment: FindroidSegment) {

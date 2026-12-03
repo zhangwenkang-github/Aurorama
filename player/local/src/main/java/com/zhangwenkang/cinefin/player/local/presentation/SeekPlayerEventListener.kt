@@ -357,14 +357,66 @@ internal constructor(
         requestSeek(base + deltaMs, source)
     }
 
-    fun retrySeek() {
+    internal fun ownedSeekTargetMs(player: Player): Long? {
+        if (player !== attachedPlayer) return null
+        val target = activeTarget ?: return null
+        if (target.intent !is PlayerViewModel.SeekIntent.Absolute) return null
+        val current = coordinator.state
+        val identity =
+            when (current) {
+                is SeekState.Seeking -> current.mediaIdentity
+                is SeekState.Failed ->
+                    current.mediaIdentity?.takeIf {
+                        current.retryable && current.reason != SeekFailureReason.SOURCE_CHANGED
+                    }
+                else -> null
+            } ?: return null
+        val ownedFingerprint =
+            target.replacementSourceFingerprint ?: target.mediaIdentity.sourceFingerprint
+        if (
+            identity.itemId != target.mediaIdentity.itemId ||
+                identity.mediaSourceId != target.mediaIdentity.mediaSourceId ||
+                identity.sourceFingerprint != ownedFingerprint
+        )
+            return null
+        val binding = current.progressRecoverySeekBinding() ?: return null
+        return binding.targetMs.takeIf {
+            binding.requestGeneration == target.requestGeneration &&
+                binding.sourceEpoch == coordinator.sourceEpoch &&
+                identity == mediaIdentity(player.currentMediaItem)
+        }
+    }
+
+    internal fun failOwnedNetworkSeek(player: Player): SeekState.Failed? {
+        if (ownedSeekTargetMs(player) == null) return null
+        if (state is SeekState.Seeking) {
+            failActiveSeek(SeekFailureReason.ENGINE_ERROR, retryable = true)
+        }
+        return state as? SeekState.Failed
+    }
+
+    internal fun retryOwnedFailedSeek(player: Player): Boolean {
+        if (coordinator.state !is SeekState.Failed || ownedSeekTargetMs(player) == null)
+            return false
+        retrySeek(reopenEngine = true)
+        return true
+    }
+
+    fun retrySeek() = retrySeek(reopenEngine = attachedPlayer?.playbackState == Player.STATE_IDLE)
+
+    private fun retrySeek(reopenEngine: Boolean) {
         val failed = coordinator.state as? SeekState.Failed
         val previousTarget = activeTarget?.takeIf { target ->
             failed != null && target.requestGeneration == failed.requestGeneration
         }
+        val player = attachedPlayer ?: return failUnsupported()
+        if (
+            previousTarget?.intent is PlayerViewModel.SeekIntent.Absolute &&
+                ownedSeekTargetMs(player) == null
+        )
+            return
         val generation = coordinator.retryRequest(clock()) ?: return
         val retry = coordinator.state as? SeekState.Seeking ?: return
-        val player = attachedPlayer ?: return failUnsupported()
         val item = player.currentMediaItem ?: return failUnsupported()
         clearPendingSeek()
         cancelTranscodeWork()
@@ -418,14 +470,15 @@ internal constructor(
         publish()
         armDeadline()
         if (
-            isSeekRequestReady(
-                playerAttached = true,
-                durationMs = player.duration,
-                playbackState = player.playbackState,
-                currentPositionMs = player.currentPosition,
-            )
+            reopenEngine ||
+                isSeekRequestReady(
+                    playerAttached = true,
+                    durationMs = player.duration,
+                    playbackState = player.playbackState,
+                    currentPositionMs = player.currentPosition,
+                )
         ) {
-            executeCurrent(player, "seek-retry")
+            executeCurrent(player, "seek-retry", reopenEngine)
         } else {
             pendingSeek = PendingSeek.Absolute(retry.targetMs)
             pendingGeneration = generation
@@ -529,7 +582,7 @@ internal constructor(
         requestMediaItemSeek(targetIndex, 0L, source)
     }
 
-    private fun executeCurrent(player: Player, source: String) {
+    private fun executeCurrent(player: Player, source: String, reopenEngine: Boolean = false) {
         val target = activeTarget ?: return failUnsupported()
         val current = coordinator.state as? SeekState.Seeking
         if (current == null || current.requestGeneration != target.requestGeneration) return
@@ -571,8 +624,11 @@ internal constructor(
                 is PlayerViewModel.SeekIntent.AdjacentMediaItem ->
                     if (intent.forward) player.seekToNextMediaItem()
                     else player.seekToPreviousMediaItem()
-                else -> player.seekTo(targetMs)
+                else ->
+                    if (reopenEngine) player.seekTo(target.mediaItemIndex, targetMs)
+                    else player.seekTo(targetMs)
             }
+            if (reopenEngine) player.prepare()
         }
             .onFailure {
                 PlaybackDiag.log(
@@ -821,12 +877,6 @@ internal constructor(
                 // The rebuild suspends; use the transport intent that is current at the mutation
                 // point instead of replaying the value captured before the network wait.
                 val playWhenReady = livePlayer.playWhenReady
-                publish()
-                bridge.onSessionReplaced(replacement)
-                livePlayer.replaceMediaItem(index, replacement.mediaItem)
-                livePlayer.seekTo(index, targetMs)
-                livePlayer.prepare()
-                if (playWhenReady) livePlayer.play() else livePlayer.pause()
                 activeTarget =
                     activeTarget
                         ?.takeIf { it.requestGeneration == lease.requestGeneration }
@@ -834,6 +884,12 @@ internal constructor(
                             replacementSourceFingerprint =
                                 replacement.mediaIdentity.sourceFingerprint
                         ) ?: activeTarget
+                publish()
+                bridge.onSessionReplaced(replacement)
+                livePlayer.replaceMediaItem(index, replacement.mediaItem)
+                livePlayer.seekTo(index, targetMs)
+                livePlayer.prepare()
+                if (playWhenReady) livePlayer.play() else livePlayer.pause()
                 Timber.d(
                     "转码 seek 重开会话：item=%s target=%d source=%s index=%d attempts=%d",
                     mediaId,
