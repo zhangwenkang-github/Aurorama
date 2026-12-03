@@ -3566,11 +3566,8 @@ constructor(
         playerAccess.withExistingPlayer { activePlayer ->
             Timber.d("Retrying player error on backend=$playerBackend")
             retryPlaybackAt(
-                position =
-                    seekSink.ownedSeekTargetMs(activePlayer)
-                        ?: currentResumePositionMs(activePlayer),
+                position = currentResumePositionMs(activePlayer),
                 activePlayer = activePlayer,
-                resume = activePlayer.playWhenReady,
             )
         }
     }
