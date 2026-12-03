@@ -816,7 +816,7 @@ constructor(
         progressRecoveryOwnership.cancel()
     }
 
-    /** 原内核有限重试耗尽：仍停留在同一会话时发布一次就地错误，保留重试 / 切换内核入口。 */
+    /** 原内核有限重试耗尽时，同一会话在原页提供重试和退出。 */
     private fun publishExhaustedPlaybackFailure(sessionKey: String?) {
         if (sessionOwner.playbackSessionState.key != sessionKey) return
         if (errorPolicy.onPlaybackProgressExhausted() == null) return
@@ -3926,7 +3926,7 @@ constructor(
 
     private fun publishAutomaticRecoveryFailureOnce() {
         if (!playerAccess.isOpen()) return
-        if (errorPolicy.onPlaybackProgressExhausted() == null) return
+        if (errorPolicy.onPlaybackProgressExhausted(canSwitchBackend = true) == null) return
         publishPlayerError()
         refreshPlaybackSession()
     }

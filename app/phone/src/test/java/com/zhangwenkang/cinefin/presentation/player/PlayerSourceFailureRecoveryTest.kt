@@ -20,6 +20,7 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.Tracks
 import com.zhangwenkang.cinefin.api.JellyfinApi
+import com.zhangwenkang.cinefin.player.core.domain.models.PLAYER_EXTRA_MEDIA_SOURCE_ID
 import com.zhangwenkang.cinefin.player.core.domain.models.PlayerItem
 import com.zhangwenkang.cinefin.player.core.domain.models.PlayerSubtitleSource
 import com.zhangwenkang.cinefin.player.core.playback.EngineTrackType
@@ -596,6 +597,107 @@ class PlayerSourceFailureRecoveryTest {
             assertNull(harness.viewModel.uiState.value.playerError)
         }
 
+    @Test
+    fun stalledEpisodeExposesRetryAfterItsBoundedAttempts() {
+        val target = 469_347L
+        var buffering = false
+        val harness =
+            harness(mediaItem = stalledEpisode()) { player ->
+                every { player.currentTimeline } returns
+                    mockk<Timeline> { every { isEmpty } returns false }
+                every { player.currentMediaItemIndex } returns 1
+                every { player.mediaItemCount } returns 48
+                every { player.playWhenReady } returns true
+                every { player.isPlaying } answers { !buffering }
+                every { player.playbackState } answers
+                    {
+                        if (buffering) Player.STATE_BUFFERING else Player.STATE_READY
+                    }
+                every { player.currentPosition } returns target
+                every { player.bufferedPosition } returns target
+            }
+        val scheduler = harness.dispatcher.scheduler
+        every { SystemClock.elapsedRealtime() } answers { 10_000L + scheduler.currentTime }
+        val sink = harness.playerHolder.seekSink
+        every { sink.state } returns SeekState.Idle
+        scheduler.runCurrent()
+        buffering = true
+        scheduler.advanceTimeBy(19_000)
+        assertNull(harness.viewModel.uiState.value.playerError)
+        assertEquals(0, harness.prepareCalls.get())
+        scheduler.advanceTimeBy(83_650)
+        val state = harness.viewModel.uiState.value
+        assertEquals(2, harness.prepareCalls.get())
+        assertEquals("PLAYBACK_STALLED", state.playerError?.codeName)
+        assertTrue(state.playbackSession.showPlayerError)
+        assertFalse(
+            "A shared-source stall must only offer retry and exit",
+            requireNotNull(state.playerError).canSwitchBackend,
+        )
+        harness.viewModel.retryPlayerError()
+        assertEquals(3, harness.prepareCalls.get())
+        val engine = requireNotNull(harness.playerHolder.existingPlayer)
+        verify(exactly = 3) { engine.seekTo(1, target) }
+    }
+
+    @Test
+    fun stalledExoHlsSeekOffersRetryForTheOriginalTarget() {
+        val target = 469_347L
+        var buffering = false
+        val harness =
+            harness(mediaItem = stalledEpisode(), realSeekSink = true) { player ->
+                every { player.currentMediaItemIndex } returns 1
+                every { player.mediaItemCount } returns 48
+                every { player.currentTimeline } returns
+                    mockk<Timeline> { every { isEmpty } returns false }
+                every { player.duration } returns 1_466_000L
+                every { player.playWhenReady } returns true
+                every { player.isPlaying } answers { !buffering }
+                every { player.playbackState } answers
+                    {
+                        if (buffering) Player.STATE_BUFFERING else Player.STATE_READY
+                    }
+                every { player.currentPosition } answers
+                    {
+                        if (buffering) target else target - 1_000L
+                    }
+                every { player.bufferedPosition } returns target
+            }
+        val scheduler = harness.dispatcher.scheduler
+        every { SystemClock.elapsedRealtime() } answers { 10_000L + scheduler.currentTime }
+        val vm = harness.viewModel
+        scheduler.runCurrent()
+        vm.requestSeek(target, "progress-bar")
+        buffering = true
+        scheduler.runCurrent()
+        val original = vm.uiState.value.seekState as SeekState.Seeking
+        scheduler.advanceTimeBy(102_650L)
+        val ui = vm.uiState.value
+        assertTrue(
+            "No retry for the original seek after 102650 ms: ${ui.seekState}, prepares=${harness.prepareCalls.get()}",
+            ui.playbackSession.showSeekFailure,
+        )
+        val failure = ui.seekState as SeekState.Failed
+        assertTrue(failure.retryable)
+        assertEquals(original.requestGeneration, failure.requestGeneration)
+        assertEquals(target, failure.targetMs)
+        vm.retrySeek()
+        assertEquals(target, (harness.playerHolder.seekSink.state as SeekState.Seeking).targetMs)
+        harness.playerHolder.seekSink.onPlayerReleased()
+    }
+
+    private fun stalledEpisode(): MediaItem {
+        val extras =
+            mockk<Bundle>(relaxed = true) {
+                every { getString(any()) } returns "https://media.example/episode/master.m3u8"
+                every { getString(PLAYER_EXTRA_MEDIA_SOURCE_ID) } returns "episode-source"
+            }
+        return MediaItem.Builder()
+            .setMediaId(ITEM_ID.toString())
+            .setMediaMetadata(MediaMetadata.Builder().setExtras(extras).build())
+            .build()
+    }
+
     private fun startupSourceTimeout(): PlaybackException =
         PlaybackException(
             "source timeout",
@@ -607,6 +709,7 @@ class PlayerSourceFailureRecoveryTest {
         hangSource: Boolean = false,
         mediaItem: MediaItem? = null,
         filesDir: File? = null,
+        realSeekSink: Boolean = false,
         configurePlayer: (Player) -> Unit = {},
     ): Harness {
         val dispatcher = StandardTestDispatcher()
@@ -662,7 +765,18 @@ class PlayerSourceFailureRecoveryTest {
         val playerHolder = mockk<PlayerHolder>(relaxed = true)
         every { playerHolder.player } returns player
         every { playerHolder.existingPlayer } returns player
-        every { playerHolder.seekSink } returns seekSink
+        every { playerHolder.seekSink } returns
+            if (realSeekSink) {
+                PlayerHolder(
+                        application,
+                        playlistManager,
+                        AppPreferences(sharedPreferences),
+                        mockk(relaxed = true),
+                        mockk(relaxed = true),
+                    )
+                    .seekSink
+                    .also { it.attach(player) }
+            } else seekSink
         every { playerHolder.playlistManager } returns playlistManager
         every { playerHolder.backend } returns PlayerViewModel.PLAYER_BACKEND_EXOPLAYER
         every { playerHolder.musicSessionActive } returns false

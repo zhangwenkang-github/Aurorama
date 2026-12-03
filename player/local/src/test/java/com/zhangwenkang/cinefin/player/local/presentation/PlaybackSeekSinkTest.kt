@@ -1120,7 +1120,7 @@ class PlaybackSeekSinkTest {
     }
 
     @Test
-    fun `cross item seek in flight is reported only while the target is loading`() {
+    fun `seek owns buffering for same and cross item targets until confirmation or failure`() {
         var now = 5_000L
         var identityAvailable = true
         val firstItem = directItem("item-a", "source-a")
@@ -1142,7 +1142,7 @@ class PlaybackSeekSinkTest {
 
         sink.submit(PlayerViewModel.SeekIntent.Absolute(30_000L))
         assertTrue("unexpected state: ${sink.state}", sink.state is SeekState.Seeking)
-        assertFalse(sink.seekOwnsBuffering)
+        assertTrue(sink.seekOwnsBuffering)
 
         player.playbackState = Player.STATE_BUFFERING
         player.currentPositionMs = 0L

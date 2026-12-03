@@ -182,17 +182,9 @@ internal constructor(
     val state: SeekState
         get() = coordinator.state
 
-    /** The seek owns recovery while mpv is fetching its target or a new queue item is loading. */
+    /** Keep the original seek deadline until the target is confirmed or fails on either engine. */
     internal val seekOwnsBuffering: Boolean
-        get() {
-            if (coordinator.state !is SeekState.Seeking) return false
-            if (engineProvider() == SeekEngine.MPV) return true
-            return when (activeTarget?.intent) {
-                is PlayerViewModel.SeekIntent.MediaItem,
-                is PlayerViewModel.SeekIntent.AdjacentMediaItem -> true
-                else -> false
-            }
-        }
+        get() = coordinator.state is SeekState.Seeking
 
     private var attachedPlayer: Player? = null
     private var activeTarget: ActiveTarget? = null

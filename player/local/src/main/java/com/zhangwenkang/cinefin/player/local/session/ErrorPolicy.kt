@@ -105,14 +105,14 @@ internal class ErrorPolicy(
      *
      * 无论当前条目之前是否出过帧，都必须留下一个可重试的错误终态；已有错误时返回 null，保证只发一次。
      */
-    fun onPlaybackProgressExhausted(): PlayerErrorInfo? {
+    fun onPlaybackProgressExhausted(canSwitchBackend: Boolean = false): PlayerErrorInfo? {
         if (current != null) return null
         return publish(
             PlayerErrorInfo(
                 message = progressStalledMessage(),
                 codeName = PLAYER_ERROR_PLAYBACK_STALLED,
                 backend = backendName(),
-                canSwitchBackend = true,
+                canSwitchBackend = canSwitchBackend,
             )
         )
     }
