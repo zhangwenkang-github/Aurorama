@@ -1,22 +1,34 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-12-03 12:32）**。正式候选 `e5834195`。用户指定本轮只用 K60。K60 A 三轮通过，C 的旧坏字幕预置完成，已恢复正式包，正式 C 尚未起跑。Pad 和一加的本包缺口按范围保留。B 第 0 步失败、1–6 未跑，按用户决定暂搁。[验收证据](#bc-首差返修与候选) · [发布条件](#发布条件)。
+> **状态（2026-12-03 12:59）**。候选 `e5834195` 的 K60 A、C 各连续三轮通过。坏 SAF、同会话移除与重进、两件清理均完成。接续 K60 播放矩阵，先跑 PC-03/04。用户暂搁 B 的续播问题，原判第 0 步失败、1–6 未跑；Pad 和一加本包本轮范围外。发布待其余适用门禁。[验收证据](#bc-首差返修与候选) · [发布条件](#发布条件)。
 
 **本次发布授权与分工**。用户已授权全部门禁通过后对齐 master、普通 push、打 v2.0.4 标签、发布双 APK 并重下核完整 SHA-256。按阶段更新台账、焦点和接续会话。子代理一律使用 DeepSeek。18:11 独立 CLI 实测 `deepseek/deepseek-flash` 返回 `402 Insufficient Balance`，本阶段由负责人直接执行。
 
 ## 下会话开工提示词
 
 ```
-1. 角色与工作区：接任 Aurorama 2.0.4 验收发布负责人。独占 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama，分支 codex/v2.0.4。用户 12 月 3 日指定只用 K60。仅使用 8e875894 和测试账号。DeepSeek 上阶段 402，恢复前负责人执行。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md 顶部及发布条件 → 共享 Engramory 索引。QA 根 F:\Develop\code_data\qa\v204-bc-1202。
-3. 现状：源码 e5834195，K60 A 正式三轮已过；B 第 0 步失败、1–6 未跑，用户允许暂搁。K60 已在 E2 私有目录读回旧坏 ASS，正常退出并恢复正式 ARM64。当前系列 e5834195a4fa-c1 的 k60-final-ready.json 和 k60/download-fixtures.json 均已实填，两个 Download 文件已核 SHA，正式 C 从第 1 轮开始。
-4. 首步：在 QA 根设 $env:AURORAMA_C_SERIES='e5834195a4fa-c1'，运行 python -B -X utf8 mpv-remove-source-repair/c-final/k60_entry.py e5834195a4fa-c1 1 start，公开正式首轮实际入场或首差，确认接管。竖屏导航会核测试账号、Exo/480p，再从动漫列表进入《剑》。播放器若在竖屏，使用 App「进入全屏」，读树确认横屏后再运行横屏采样。
-5. 本卡：逐轮 k60_live.py <轮> before、实读并 review、bad、实读并 review、progress、stop、k60_report.py；第 3 轮在 stop 前加真实坏 SAF 并重进。对齐实际供流。随后同会话移除、重进、按 SHA 清两原件。只验 K60；清理前核当前 series、scope.json、设备与两条路径，不执行旧双机批处理。
-6. 后续：按 docs/TEST_PLAN.md §8 和 QA/matrix-final-review/after-remove-candidate.md 实跑 K60 上适用的 PC-01..12。Pad 和一加本包本轮范围外，旧一加听感仅历史。B 的决定仅含续播。实测缓冲时长、自然错误卡只点一次。若改源码则重建双正式包并在新清单复验。
-7. 交接与发布：按 AGENTS.md 每个独立阶段回写台账和焦点，建接续负责人并确认实接。用户已限定本轮设备和续播范围。按其余适用门禁判定，按已授权顺序对齐 master、普通 push、tag v2.0.4、Release 双 APK，再重下逐包核全 SHA。保留各设备实测覆盖和真实缺口。
+1. 角色与工作区：接任 Aurorama 2.0.4 验收发布负责人。独占 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama（codex/v2.0.4）、K60 8e875894 和测试账号。DeepSeek 上次 402，恢复前负责人执行。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V204_TASKS.md 顶部及发布条件 → 共享 Engramory。QA 根 F:\Develop\code_data\qa\v204-bc-1202。
+3. 现状：源码 e5834195。K60 正式 A、C 各 3/3，真实坏 SAF、同会话移除、重进和两个 Download 原件清理的证据在 mpv-remove-source-repair/c-final/e5834195a4fa-c1/。K60 已核正式包并停播。B 第 0 步失败、1–6 未跑，用户已暂搁续播。Pad 与一加本包本轮范围外。
+4. 首步：在 QA 根运行 python -B -X utf8 matrix-final-review/k60_e2_start.py。该入口核当前正式包/单机范围、账号空闲与 Exo/480p，从动漫库进 E2 详情实播。先公开本次实际入场或首差，接管设备。
+5. 本卡：按 docs/TEST_PLAN.md §8、matrix-final-review/after-remove-candidate.md 实跑 K60 PC-03/04。连续前后定位、MediaSession seek 及确认，对齐同集画面/引擎/系统、暂停与缓冲，再验真实 EOS 和后台下一集。片尾脚本 pc04-eos/observe.py 须加 --role k60 --k60-only --manifest e5834195/manifest.json，另按场景加 --background。保留实际未观测分支。
+6. 后续：独立阶段按矩阵继续其余 K60 适用行并维护逐行结果；复用正式 A/C 同源实测。B 的决定只含续播。实测缓冲时长、自然错误卡只点一次；受控诊断单列。若改源码则重建双正式包，在新清单复验。遵守 AGENTS.md 质量门和红线。
+7. 交接与发布：每阶段回写活动台账、焦点、下一提示词，建接续负责人并确认实接。以用户限定的设备与续播范围核其余门禁，通过后按本次授权先对齐 master、普通 push、tag v2.0.4、Release 双 APK，再重下逐包核全 SHA。
 ```
 
 ### B/C 首差、返修与候选
+
+**12 月 3 日 · K60 正式 C 通过。** 来源 `e5834195`，系列 `e5834195a4fa-c1`。三次冷开均核到指定测试账号、ExoPlayer / 480p · 720 kbps、正式包完整 SHA，以及测试服《冰海战记》S1:E2《剑》的条目/源指纹 `e19389b16c`。下表缓冲时长为本机首次采到该集 BUFFERING 至首次 PLAYING 的采样时间差。三轮均核到同集同期 HLS / libx264 写片；前两轮还从会话采到 960×540、TS/H.264/AAC。会话的 PlayMethod 字段报 DirectPlay。
+
+| 冷开 PID | 缓冲采样差 | 点旧坏轨前 / 后实读 | 拒绝后同集 PLAYING 屏钟 |
+|---|---:|---|---|
+| 17226 | 4.371 秒 | 13:10 / 13:19 | 13:36 → 13:43 → 13:51 |
+| 17533 | 6.368 秒 | 13:10 / 13:19 | 13:35 → 13:42 → 13:50 |
+| 16492 | 6.345 秒 | 13:10 / 13:19 | 13:34 → 13:42 → 13:50 |
+
+三轮各点一次旧坏 ASS 的「主」，均有面板内联拒绝，原组合保持 tc / 未分配。六张图逐张读屏，点前「從前我以殺人為生」、点后「有一天我突然厭倦了」均仅命中轨 1；已留摘要并删除图片。第 3 轮曾在起播前导航至空的「即将播出」，现场保留在 `round-3/navigation-first-difference.json`；同 PID 选回动漫库，从 E2 详情继续。该轮 12:51:50 通过系统文件选择器选中新坏件，捕获拒绝提示「文件内容不是受支持的 SRT / ASS / WebVTT 字幕」。当场与退出重进都保留旧件及原组合，新坏件均未入列。
+
+**同会话移除与收尾。** 12:57:20 在 PID 19480 对旧件点一次移除。面板持续打开，同 PID、同 E2 的完整列表从 6 个滚动视图变为 5 个，旧件、同名「仅次字幕」行和移除按钮均消失。重进后仍只有两条原轨，tc / 未分配保持，实播 18:14 → 18:22 → 18:31。现场没有第二份有效侧载；私有目录物理删除未单独读回。按系列、设备、两条精确 Download 路径及 SHA-256 核验后逐件删除并读回不存在。12:59:23 最终复核正式 ARM64 全哈希、测试账号、Exo / 480p、无 App 进程/媒体会话，测试服 E2 无活动。QA 根下 `mpv-remove-source-repair/c-final/e5834195a4fa-c1/` 有 `k60/round-{1,2,3}/observations.json`、`launch-states.jsonl`、`transcode-crosscheck.json`、`k60/remove/{before,immediate,reopened}.json`、`original-cleanup.json` 与 `k60/remove/post-cleanup/verified.json`。
 
 **12 月 3 日 12:32 · K60 单机预置完成。** 用户改为只用 K60。入场前机内正式全哈希与清单一致，系统媒体会话 0，测试账号无活动播放。竖屏首页须先开侧栏，原横屏驱动在设置入口止步，未起播。适配仓外导航后核到测试账号、ExoPlayer / 480p · 720 kbps，进入第一季 E2《剑》，观察到 PLAYING。第一次缺少预置读回日志，正常退详情后重进实时捕获 AuroraQaSeed，旧 ASS 内容 SHA-256 为 `fc97b933e8ee581b7eb11c305e4878a2783269cd7830e0d13ed6877218683b0e`。正常退播后保数据覆盖回正式 ARM64，机内哈希 `c899ac78802073ec1b1a369fbc9b23a5c9b20be08c0f0968bcd9b0e65fa3bae3`。两份 Download 原件逐个核实，应用无进程，系统媒体会话 0。QA 的 `mpv-remove-source-repair/seed-prep/build-e5834195a4fa/k60-device.json`、同目录 `k60-navigation/` 及 `mpv-remove-source-repair/c-final/e5834195a4fa-c1/k60/download-fixtures.json` 保留原始证据。正式 C 三轮、坏文件 SAF、当场移除与重进留给下一阶段。
 
