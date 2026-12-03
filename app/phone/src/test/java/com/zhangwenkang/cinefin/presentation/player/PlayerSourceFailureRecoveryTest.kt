@@ -641,6 +641,86 @@ class PlayerSourceFailureRecoveryTest {
     }
 
     @Test
+    fun stalledMpvEpisodeRetainsRecoveryThroughItsOwnPrepareCallbacks() {
+        val target = 576_000L
+        var sourceEpoch = 701L
+        var playbackState = Player.STATE_READY
+        var playWhenReady = true
+        var confirmedPosition: Long? = target
+        var prepares = 0
+        val observedAttempts = mutableListOf<Int?>()
+        val episode = stalledEpisode("https://media.example/episode/stream.mkv")
+        val harness = harness(mediaItem = episode)
+        val viewModel = harness.viewModel
+        mockkConstructor(SparseBooleanArray::class)
+        justRun { anyConstructed<SparseBooleanArray>().append(any(), any()) }
+        val mpv = mockk<MPVPlayer>(relaxed = true)
+        every { harness.playerHolder.backend } returns PlayerViewModel.PLAYER_BACKEND_MPV
+        every { harness.playerHolder.player } returns mpv
+        every { harness.playerHolder.existingPlayer } returns mpv
+        every { mpv.currentMediaItem } returns episode
+        every { mpv.currentMediaItemIndex } returns 1
+        every { mpv.mediaItemCount } returns 48
+        every { mpv.playbackState } answers { playbackState }
+        every { mpv.playWhenReady } answers { playWhenReady }
+        every { mpv.isPlaying } answers { playWhenReady && playbackState == Player.STATE_READY }
+        every { mpv.currentSourceEpoch() } answers { sourceEpoch }
+        every { mpv.confirmedPosition() } answers { confirmedPosition }
+        every { mpv.prepare() } answers
+            {
+                prepares++
+                // prepareMediaItem resets the source before flushing BUFFERING callbacks.
+                sourceEpoch++
+                playWhenReady = false
+                confirmedPosition = null
+                playbackState = Player.STATE_BUFFERING
+                repeat(2) { viewModel.onPlaybackStateChanged(playbackState) }
+                observedAttempts +=
+                    viewModel.uiState.value.playbackSession.progressRecovery?.attempt
+            }
+        every { mpv.play() } answers
+            {
+                playWhenReady = true
+                viewModel.onPlayWhenReadyChanged(
+                    true,
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+                )
+            }
+        val scheduler = harness.dispatcher.scheduler
+        every { SystemClock.elapsedRealtime() } answers { 10_000L + scheduler.currentTime }
+        val seekSink = harness.playerHolder.seekSink
+        every { seekSink.state } returns SeekState.Idle
+        try {
+            scheduler.runCurrent()
+            playbackState = Player.STATE_BUFFERING
+
+            scheduler.advanceTimeBy(21_001)
+            assertEquals(702L, sourceEpoch)
+            assertTrue(playWhenReady)
+            assertEquals(
+                "The same episode's first prepare callback must retain attempt one",
+                listOf<Int?>(1),
+                observedAttempts,
+            )
+
+            scheduler.advanceTimeBy(15_000)
+            assertEquals(listOf<Int?>(1, 2), observedAttempts)
+            assertEquals(2, prepares)
+            val state = viewModel.uiState.value
+            assertEquals("PLAYBACK_STALLED", state.playerError?.codeName)
+            assertTrue(state.playbackSession.showPlayerError)
+            assertFalse(requireNotNull(state.playerError).canSwitchBackend)
+
+            viewModel.retryPlayerError()
+            assertEquals(3, prepares)
+            assertNull(viewModel.uiState.value.playerError)
+            verify(exactly = 3) { mpv.seekTo(1, target) }
+        } finally {
+            viewModel.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
     fun stalledExoHlsSeekOffersRetryForTheOriginalTarget() {
         val target = 469_347L
         var buffering = false
@@ -736,10 +816,12 @@ class PlayerSourceFailureRecoveryTest {
         sink.onPlayerReleased()
     }
 
-    private fun stalledEpisode(): MediaItem {
+    private fun stalledEpisode(
+        uri: String = "https://media.example/episode/master.m3u8"
+    ): MediaItem {
         val extras =
             mockk<Bundle>(relaxed = true) {
-                every { getString(any()) } returns "https://media.example/episode/master.m3u8"
+                every { getString(any()) } returns uri
                 every { getString(PLAYER_EXTRA_MEDIA_SOURCE_ID) } returns "episode-source"
             }
         return MediaItem.Builder()

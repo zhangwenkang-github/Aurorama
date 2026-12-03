@@ -311,6 +311,15 @@ constructor(
                 ensureMpvPrimaryContent(state)
             },
         )
+
+    private data class ReopenedProgressSource(
+        val player: MPVPlayer,
+        val engineSessionKey: String,
+        val recoverySessionKey: String,
+    )
+
+    private var reopenedProgressSource: ReopenedProgressSource? = null
+    private var preparingProgressRetry = false
     private val progressRecoveryOwnership =
         ProgressRecoveryJobOwner(
             scope = viewModelScope,
@@ -320,6 +329,7 @@ constructor(
                 retryPlaybackAt(
                     position = request.targetPositionMs,
                     positionSource = terminal.positionSource,
+                    progressRequest = request,
                 )
             },
             observeWindowMs = PROGRESS_RECOVERY_OBSERVE_WINDOW_MS,
@@ -733,7 +743,7 @@ constructor(
     }
 
     private fun refreshPlaybackSession(nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
-        if (!playerAccess.isOpen()) return
+        if (!playerAccess.isOpen() || preparingProgressRetry) return
         val active = playerHolder.existingPlayer
         val mediaItem = active?.currentMediaItem
         val currentSourceId =
@@ -815,6 +825,7 @@ constructor(
     /** 全量取消：协程与恢复状态一起清（显式退出 / 新起播）。 */
     private fun cancelProgressRecoveryOwnership() {
         progressRecoveryOwnership.cancel()
+        reopenedProgressSource = null
     }
 
     /** 原内核有限重试耗尽时，同一会话在原页提供重试和退出。 */
@@ -834,7 +845,8 @@ constructor(
         }
         val active = playerHolder.existingPlayer ?: return false
         val mediaItem = active.currentMediaItem ?: return false
-        if (currentPlaybackSessionKey(active, mediaItem) != request.sessionKey) return false
+        val sessionKey = currentPlaybackSessionKey(active, mediaItem)
+        if (sessionKey != request.sessionKey) return false
         val itemId =
             mediaItem.mediaId.let { raw -> runCatching { UUID.fromString(raw) }.getOrNull() }
                 ?: return false
@@ -843,7 +855,7 @@ constructor(
         return progressRecoveryRequestIdentityIsCurrent(
             request = request,
             expectedSeekBinding = expectedSeekBinding,
-            currentSessionKey = currentPlaybackSessionKey(active, mediaItem),
+            currentSessionKey = sessionKey,
             currentMediaIdentity = PlaybackMediaIdentity(itemId, mediaSourceId),
             currentSeekState = seekSink.state,
         )
@@ -886,14 +898,18 @@ constructor(
         )
     }
 
-    private fun currentPlaybackSessionKey(player: Player?, mediaItem: MediaItem?): String? =
-        mediaItem?.let(::seekMediaIdentityFromItem)?.let {
+    private fun currentPlaybackSessionKey(player: Player?, mediaItem: MediaItem?): String? {
+        val identity = mediaItem?.let(::seekMediaIdentityFromItem) ?: return null
+        val engineSessionKey =
             playbackSessionKeyFor(
-                it,
+                identity,
                 sessionOwner.playbackSnapshots.generation,
                 (player as? MPVPlayer)?.currentSourceEpoch(),
             )
-        }
+        return reopenedProgressSource
+            ?.takeIf { it.player === player && it.engineSessionKey == engineSessionKey }
+            ?.recoverySessionKey ?: engineSessionKey
+    }
 
     private fun persistedResumePositionMs(
         itemId: String?,
@@ -3577,6 +3593,7 @@ constructor(
         positionSource: PlaybackRetryPositionSource? = null,
         activePlayer: Player? = playerAccess.existingPlayer(),
         resume: Boolean = true,
+        progressRequest: PlayerProgressRecoveryRequest? = null,
     ) {
         if (!playerAccess.isOpen()) return
         val active = activePlayer ?: return
@@ -3585,15 +3602,52 @@ constructor(
         // prepare() 可能把内核的条目上下文重置到 0 号条（mpv）；重试必须带上出错条目的序号。
         // 序号在 prepare() 之前取：它描述的是报错时的那一集，不是 prepare 之后的。
         val mediaItemIndex = active.currentMediaItemIndex
-        active.prepare()
-        if (position > 0L) {
-            if (positionSource == PlaybackRetryPositionSource.USER_SEEK_TARGET_NEW_REQUEST) {
-                seekSink.requestSeek(position, "progress-recovery-user-target")
-            } else {
-                active.seekTo(mediaItemIndex, position)
-            }
+        val mpv = active as? MPVPlayer
+        val ownedProgressRequest = progressRequest?.takeIf {
+            mpv != null &&
+                positionSource != PlaybackRetryPositionSource.USER_SEEK_TARGET_NEW_REQUEST
         }
-        if (resume) active.play() else active.pause()
+        val sourceBeforePrepare = ownedProgressRequest?.let {
+            active.currentMediaItem?.let(::seekMediaIdentityFromItem)
+        }
+        val generation = sessionOwner.playbackSnapshots.generation
+        // mpv's synchronous BUFFERING callback sees the reset epoch and playWhenReady=false.
+        // Sample the completed retry, once the same-source reopen and playback intent are in place.
+        preparingProgressRetry = sourceBeforePrepare != null
+        try {
+            active.prepare()
+            if (position > 0L) {
+                if (positionSource == PlaybackRetryPositionSource.USER_SEEK_TARGET_NEW_REQUEST) {
+                    seekSink.requestSeek(position, "progress-recovery-user-target")
+                } else {
+                    active.seekTo(mediaItemIndex, position)
+                }
+            }
+            if (resume) active.play() else active.pause()
+        } finally {
+            preparingProgressRetry = false
+        }
+        if (
+            sourceBeforePrepare != null &&
+                mpv != null &&
+                ownedProgressRequest != null &&
+                watchdog.isRecoveryCurrent(ownedProgressRequest) &&
+                playerAccess.existingPlayer() === mpv &&
+                sessionOwner.playbackSnapshots.generation == generation &&
+                mpv.currentMediaItem?.let(::seekMediaIdentityFromItem) == sourceBeforePrepare
+        ) {
+            reopenedProgressSource =
+                ReopenedProgressSource(
+                    player = mpv,
+                    engineSessionKey =
+                        playbackSessionKeyFor(
+                            sourceBeforePrepare,
+                            generation,
+                            mpv.currentSourceEpoch(),
+                        ),
+                    recoverySessionKey = ownedProgressRequest.sessionKey,
+                )
+        }
         refreshPlaybackSession()
     }
 
