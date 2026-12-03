@@ -1,18 +1,35 @@
 # Aurorama 2.0.4 实施与验收
 
-> **状态（2026-12-03，已恢复验收）**。正式候选 `096078c7` 在 K60 完成 Exo/HLS E2 定位断供的及时重试、网络重试耗尽及暂停恢复。下一卡为 PC-05 mpv 直放普通断供。暂缓发布，保留其余适用门禁。[本轮实测](#k60-exohls-定位恢复实测) · [发布条件](#发布条件)。
+> **状态（2026-12-04）**。正式候选 `096078c7` 的 K60 PC-05 mpv 直放普通断供未通过，阻断发布。Exo/HLS E2 定位恢复已验。[mpv 现场](#k60-mpv-直放普通断供) · [Exo 实测](#k60-exohls-定位恢复实测) · [发布条件](#发布条件)。
 
 ## 下会话开工提示词
 
 ```
-1. 接任 Aurorama 2.0.4 主负责人。仅在 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama、codex/v2.0.4 工作。后续子代理一律 DeepSeek，按用户本机 agents.py 约定派单。
-2. 先读 AGENTS.md、docs/PROJECT_PLAN.md 当前焦点、docs/V204_TASKS.md 顶部与 F 定稿，再读共享 Engramory。HEAD 以 git log 为准，正式候选源码 096078c7。
-3. 当前 Exo/HLS E2 定位卡已验。QA 根 F:\Develop\code_data\qa\v204-bc-1202，证据在 096078c7/e2-resume-1203/acceptance.json，设备末态见同目录 restored-idle.json。
-4. 接 PC-05 的 K60 mpv 直放普通断供。先核 K60 8e875894、候选 SHA、无在播与 reverse；从 matrix-final-review/pc05-096078c7-1796285431289/mpv_handoff.md 和 mpv_held.py 入手。在新同包目录复用夹具，主机测试服 TLS 如不稳定，参考本轮 test_host.py 并重新核对网络。
-5. 用户要求精简。普通弱网加载允许，重试优先在后台或原页显示加载。每个有区别的用户操作取一次有效结果；严重错集、错位、暂停失效或无法退出直接查代码。避免为了次数重复续播、A/C 或重跑本卡。
-6. K60 单设备，测试服专用，B 暂搁。其余适用矩阵、A/C 独立缺口按优先级接力。源码改动走既有质量门。用户保留产品和发布裁决，所有适用门禁通过后按既有授权处理发布。
-7. 收口前恢复原测试服 HTTPS、Exo/480p、清理本轮回环与转发，核测试账号空闲。更新台账与接续提示词。
+1. 以 GPT-6.2 Sol 接任主负责人。只在 F:\Develop\code_data\work_tree\Aurorama\v2.0.4\Aurorama、codex/v2.0.4 工作。子代理一律 DeepSeek，按用户本机 agents.py 派单。
+2. 读 AGENTS.md、docs/PROJECT_PLAN.md 当前焦点、docs/V204_TASKS.md 顶部与 F 定稿、共享 Engramory。候选源码 096078c7，台账 HEAD 以 git log 为准。
+3. K60 PC-05 mpv 直放普通断供已取得修前真机失败。QA 根 F:\Develop\code_data\qa\v204-bc-1202，本轮见 096078c7/mpv-plain-1203-1796313528167；final-restored-verified.json 已核空闲。Exo 定位卡已验。
+4. 从 PlayerSourceFailureRecoveryTest.stalledEpisodeExposesRetryAfterItsBoundedAttempts 入手，加入 mpv 回调重放，追踪原核恢复中 prepare 对 epoch、播放意图和会话键的影响，找出首次偏离；若红测不符，只补能区分是未启动还是被取消的一次定向诊断。保留修前红测后再改，避免重复停供取证。
+5. 保持原页正常加载、原核有限后台重试。仅在耗尽后提供重试与返回；单击后同集同位有真实推进。保留用户暂停、显式定位与旧片源隔离。
+6. K60 单设备、测试服专用，B 暂搁。源码变更走原质量门及新包同场景一次实测。严重错位等直接查代码。结束恢复原测试服 HTTPS、Exo/480p，清本轮回环/reverse、核账号空闲。
+7. 更新台账与焦点，后续交接主负责人使用 GPT-6.2 Sol。其余适用矩阵及 A/C 仍按差异接力；全部适用门禁通过后按既有授权处理发布。
 ```
+
+### K60 mpv 直放普通断供
+
+**未通过。** 正式包 ARM64 SHA-256 `0f708b27a33e09400a283a0fc385840808a24199c9501f468575aa4b920a9805`。测试服《冰海战记》S1:E2《剑》，源指纹 `e19389b16c`。mpv 原生打开 direct、识别 Matroska，服务端报告 DirectPlay，系统进入 PLAYING。回环无 HLS 清单。单独的 playingPath 日志未捕获。
+
+两轮均只扣住 E2 媒体载荷，未操作进度条或注入 503。扣流前有 E2 的 PLAYING 和直放证据；缓冲初期仍可读到屏钟 576 秒，控件隐藏后的屏钟缺测，系统位置一直为 -1。
+
+| 等待窗口 | 供流与用户可见结果 |
+|---|---|
+| 180 秒 | 60 次界面与媒体采样跨度 179.384 秒，全部为 E2 / BUFFERING，载荷计数保持 11,232,523 字节。可点的恢复相关控件均只有“退出”。第 139 秒仍有新请求被扣住，故另观察一次较长窗口。 |
+| 300 秒 | 100 次采样跨度 299.842 秒，状态均为 E2 / BUFFERING，载荷保持 21,710,091 字节。闸门共拦住 6 条媒体请求；原生记录出现一次 STOP（reason 2），随后重新打开同源 direct，又出现 4 次 FFmpeg 连接超时。未见可点“重试”，没有单击或同位恢复结果。 |
+
+传输层取数次数不能还原 App 层自动重试次数。最后一轮首个请求还受夹具原有的 300 秒连接上限约束；直到窗口结束，转发端都没有多发媒体字节。
+
+**返修入口。** `PlayerViewModel.retryPlaybackAt` 会先调用原播放器的 `prepare()`。mpv 走 fresh queue 时，`resetInternalState()` 会递增 source epoch 并暂时清除播放意图；`currentPlaybackSessionKey` 包含这个 epoch，`progressRecoveryRequestIsCurrent` 又要求会话键一致。先用真实回调顺序验证是否在自己的后台重试中释放了恢复任务，同时核对首次 watchdog terminal 是否产生。既有普通停滞测试固定播放意图和进度。正式包已观察到重开同源，但缺少 watchdog 的 terminal、恢复代次和取消原因，尚不能判定上述代码路径就是本轮根因。
+
+证据位于 QA 根下 `096078c7/mpv-plain-1203-1796313528167/`。180 秒记录在 `attempt-03-timeout180/`。300 秒记录在 `attempt-04-timeout300/`，直放、冻结字节、可点控件分别见其下的 `mpv-direct-proof.json`、`protocol-events.jsonl`、`mpv-hold.jsonl`。独立原生采样在本轮根目录的 `lead-extended-native.jsonl`。此前两次准备分别修正夹具导入和重复日志判据，均未扣流。00:43 完成恢复，00:44 以 `final-restored-verified.json` 独立核对，K60 已恢复原测试服 HTTPS、Exo/480p，临时地址、adb reverse 和主机监听均已清理，应用进程与媒体会话已退出，测试账号在播数为 0。
 
 ### K60 Exo/HLS 定位恢复实测
 
