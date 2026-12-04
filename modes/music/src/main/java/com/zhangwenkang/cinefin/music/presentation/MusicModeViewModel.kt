@@ -1273,7 +1273,7 @@ constructor(
             val requestScope = repository.currentLibraryScope(libraryId)
             val request = libraryRequestGate.begin(requestScope)
             Timber.d("曲库刷新：requested offline=%s", offlineMode)
-            if (activeLibraryScope != requestScope) {
+            if (activeLibraryScope != requestScope || _uiState.value.offline != offlineMode) {
                 activeLibraryScope = requestScope
                 serverLibrary = MusicLibrary(emptyList(), emptyList(), emptyList())
                 serverPlaylists = emptyList()
@@ -1282,6 +1282,8 @@ constructor(
                         loading = true,
                         libraryLoaded = false,
                         refreshing = false,
+                        offline = offlineMode,
+                        detail = null,
                         musicLibraries = emptyList(),
                         selectedMusicLibraryId = libraryId,
                         selectedMusicLibraryName = null,
@@ -1387,7 +1389,6 @@ constructor(
 
                 if (offlineMode) {
                     Timber.d("曲库刷新：离线模式 → 只重读本机索引（不发服务器请求）")
-                    serverLibrary = MusicLibrary(emptyList(), emptyList(), emptyList())
                     serverPlaylists = emptyList()
                     activeLibraryScope = requestScope
                     _uiState.update {
@@ -1489,6 +1490,10 @@ constructor(
                                         !sources.libraryLoadedFromCache,
                                 albumCount = it.albums.size,
                                 playlistCount = serverPlaylists.size,
+                                hasSavedTab =
+                                    appPreferences.sharedPreferences.contains(
+                                        appPreferences.musicLastTab.backendName
+                                    ),
                             ),
                         loadErrorTitle = loadError?.first,
                         loadErrorMessage = loadError?.second,
@@ -1641,17 +1646,14 @@ constructor(
     /** 当前筛选下的曲库视图（专辑 / 艺术家 / 歌曲三个维度同源重建）。 */
     private fun publishLibraries() {
         val state = _uiState.value
-        val effectiveFilter =
-            musicVisibleSourceFilter(
+        val songs =
+            visibleMusicSongs(
                 offline = state.offline,
                 selected = state.sourceFilter,
+                serverSongs = if (state.offline) emptyList() else serverLibrary.songs,
+                downloadedSongs = if (state.offline) serverLibrary.songs else emptyList(),
+                localSongs = localLibrary.songs,
             )
-        val songs =
-            when (effectiveFilter) {
-                MusicItemSourceFilter.ALL -> serverLibrary.songs + localLibrary.songs
-                MusicItemSourceFilter.SERVER -> serverLibrary.songs
-                MusicItemSourceFilter.LOCAL -> localLibrary.songs
-            }
         // W3-T14：「筛选 · 仅收藏」+ 客户端排序只作用于歌曲 Tab 列表；专辑 / 艺术家分组仍用全量曲目。
         val visibleSongs =
             sortMusicSongs(

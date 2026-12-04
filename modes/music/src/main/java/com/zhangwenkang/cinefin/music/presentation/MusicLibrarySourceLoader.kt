@@ -3,6 +3,7 @@ package com.zhangwenkang.cinefin.music.presentation
 import com.zhangwenkang.cinefin.music.data.MusicItemSourceFilter
 import com.zhangwenkang.cinefin.music.data.MusicLibrary
 import com.zhangwenkang.cinefin.music.data.MusicPlaylist
+import com.zhangwenkang.cinefin.music.data.MusicSong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.supervisorScope
@@ -109,10 +110,20 @@ internal fun shouldShowBlockingMusicError(
     hasRenderableContent: Boolean,
 ): Boolean = errorMessage != null && !hasRenderableContent
 
-internal fun musicVisibleSourceFilter(
+internal fun visibleMusicSongs(
     offline: Boolean,
     selected: MusicItemSourceFilter,
-): MusicItemSourceFilter = if (offline) MusicItemSourceFilter.LOCAL else selected
+    serverSongs: List<MusicSong>,
+    downloadedSongs: List<MusicSong>,
+    localSongs: List<MusicSong>,
+): List<MusicSong> {
+    if (offline) return downloadedSongs + localSongs
+    return when (selected) {
+        MusicItemSourceFilter.ALL -> serverSongs + localSongs
+        MusicItemSourceFilter.SERVER -> serverSongs
+        MusicItemSourceFilter.LOCAL -> localSongs
+    }
+}
 
 internal fun MusicModeViewModel.UiState.hasRenderableMusicContent(): Boolean =
     libraryLoaded ||
@@ -128,9 +139,11 @@ internal fun musicTabAfterInitialSourceLoad(
     libraryFailed: Boolean,
     albumCount: Int,
     playlistCount: Int,
+    hasSavedTab: Boolean = false,
 ): MusicTab =
     if (
         firstLoad &&
+            !hasSavedTab &&
             libraryFailed &&
             albumCount == 0 &&
             playlistCount > 0 &&

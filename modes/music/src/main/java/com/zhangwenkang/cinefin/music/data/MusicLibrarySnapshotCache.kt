@@ -37,20 +37,22 @@ internal class MusicLibrarySnapshotCache(
     private val versions = ConcurrentHashMap<ScopedKey, AtomicLong>()
     private val locks = ConcurrentHashMap<ScopedKey, Any>()
 
-    fun read(scope: MusicLibraryCacheScope): MusicLibrary? {
-        val key = scopedKey(scope)
-        memory[key]?.let {
-            return it
+    fun read(scope: MusicLibraryCacheScope): MusicLibrary? =
+        synchronized(lockFor(scope)) {
+            val key = scopedKey(scope)
+            memory[key]?.let {
+                return@synchronized it
+            }
+            val raw =
+                runCatching { readSnapshot(scope, key.logicalKey, SNAPSHOT_MAX_AGE_MS) }.getOrNull()
+                    ?: return@synchronized null
+            val library =
+                MusicLibrarySnapshotCodec.decode(raw)?.takeIf { snapshot ->
+                    snapshot.belongsTo(scope)
+                } ?: return@synchronized null
+            memory[key] = library
+            library
         }
-        val raw =
-            runCatching { readSnapshot(scope, key.logicalKey, SNAPSHOT_MAX_AGE_MS) }.getOrNull()
-                ?: return null
-        val library =
-            MusicLibrarySnapshotCodec.decode(raw)?.takeIf { snapshot -> snapshot.belongsTo(scope) }
-                ?: return null
-        memory[key] = library
-        return library
-    }
 
     fun beginRequest(scope: MusicLibraryCacheScope): Long =
         synchronized(lockFor(scope)) { versionFor(scope).incrementAndGet() }

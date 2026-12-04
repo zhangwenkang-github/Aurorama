@@ -15,6 +15,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -392,6 +393,7 @@ constructor(
 
     override suspend fun getLibrary(libraryId: UUID?): MusicLibrary =
         withContext(Dispatchers.IO) {
+            val scopeRevision = appPreferences.getValue(appPreferences.mediaCatalogScopeRevision)
             val namespace = currentNamespace()
             val scope = namespace?.let {
                 MusicLibraryCacheScope(
@@ -402,6 +404,14 @@ constructor(
             }
             val requestVersion = scope?.let(librarySnapshotCache::beginRequest)
             val songs = querySongs(libraryId, namespace)
+            ensureActive()
+            if (
+                currentNamespace() != namespace ||
+                    appPreferences.getValue(appPreferences.mediaCatalogScopeRevision) !=
+                        scopeRevision
+            ) {
+                throw CancellationException("music library identity changed during refresh")
+            }
             val library =
                 MusicLibrary(
                     songs = songs,

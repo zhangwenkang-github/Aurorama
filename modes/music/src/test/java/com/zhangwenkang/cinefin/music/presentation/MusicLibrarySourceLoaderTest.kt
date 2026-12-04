@@ -213,26 +213,31 @@ class MusicLibrarySourceLoaderTest {
     }
 
     @Test
-    fun `active offline always lists local playable music regardless of saved filter`() {
+    fun `active offline includes downloads and device files regardless of saved filter`() {
+        val streamed = downloadedSong("仅服务器")
+        val downloaded = downloadedSong("已下载")
+        val local = downloadedSong("本机媒体库")
+
+        for (filter in MusicItemSourceFilter.entries) {
+            assertEquals(
+                listOf(downloaded, local),
+                visibleMusicSongs(
+                    offline = true,
+                    selected = filter,
+                    serverSongs = listOf(streamed),
+                    downloadedSongs = listOf(downloaded),
+                    localSongs = listOf(local),
+                ),
+            )
+        }
         assertEquals(
-            MusicItemSourceFilter.LOCAL,
-            musicVisibleSourceFilter(
-                offline = true,
-                selected = MusicItemSourceFilter.SERVER,
-            ),
-        )
-        assertEquals(
-            MusicItemSourceFilter.LOCAL,
-            musicVisibleSourceFilter(
-                offline = true,
-                selected = MusicItemSourceFilter.ALL,
-            ),
-        )
-        assertEquals(
-            MusicItemSourceFilter.SERVER,
-            musicVisibleSourceFilter(
+            listOf(streamed),
+            visibleMusicSongs(
                 offline = false,
                 selected = MusicItemSourceFilter.SERVER,
+                serverSongs = listOf(streamed),
+                downloadedSongs = listOf(downloaded),
+                localSongs = listOf(local),
             ),
         )
     }
@@ -408,6 +413,21 @@ class MusicLibrarySourceLoaderTest {
         assertTrue(shouldShowBlockingMusicError("HTTP host unreachable", false))
         assertFalse(shouldShowBlockingMusicError("HTTP host unreachable", true))
         assertFalse(shouldShowBlockingMusicError(null, false))
+    }
+
+    @Test
+    fun `initial library failure preserves an explicitly saved category`() {
+        assertEquals(
+            MusicTab.ALBUMS,
+            musicTabAfterInitialSourceLoad(
+                currentTab = MusicTab.ALBUMS,
+                firstLoad = true,
+                libraryFailed = true,
+                albumCount = 0,
+                playlistCount = 1,
+                hasSavedTab = true,
+            ),
+        )
     }
 
     @Test
