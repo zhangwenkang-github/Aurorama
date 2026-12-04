@@ -1779,7 +1779,9 @@ constructor(
         val songs =
             offlineMediaRepository
                 .listEntries()
-                .filter { it.kind == OfflineMediaEntryKind.MUSIC && it.allowOffline }
+                .filter {
+                    it.kind == OfflineMediaEntryKind.MUSIC && it.allowOffline && it.sizeBytes > 0L
+                }
                 .map { entry ->
                     MusicSong(
                         itemId = entry.itemId,
@@ -1787,8 +1789,10 @@ constructor(
                         albumName = entry.albumName ?: "未分类",
                         artist = entry.artist,
                         indexNumber = entry.trackIndex.takeIf { it > 0 },
-                        runtimeTicks = 0,
-                        imageUri = null,
+                        runtimeTicks = entry.runtimeTicks,
+                        imageUri = entry.imageUri,
+                        serverId = entry.provenance?.serverId,
+                        userId = entry.provenance?.userId?.toString(),
                     )
                 }
                 .sortedWith(compareBy({ it.albumName }, { it.indexNumber ?: 0 }, { it.name }))
@@ -2427,8 +2431,10 @@ constructor(
     }
 
     fun openPlaylist(playlist: MusicPlaylist) {
-        val cachedSnapshot = latestQueueSnapshot()
-        val immediateSongs = playlistSnapshotSongs(playlist, cachedSnapshot)
+        val offline = _uiState.value.offline
+        if (offline && playlist.kind != MusicPlaylistKind.LOCAL) return
+        val immediateSongs =
+            if (offline) emptyList() else playlistSnapshotSongs(playlist, latestQueueSnapshot())
         _uiState.update {
             it.copy(
                 detail =
@@ -2908,9 +2914,11 @@ constructor(
         localPlaylistEntriesJob = viewModelScope.launch {
             localPlaylistRepository.entries(playlistId.toString()).collect { entries ->
                 val availableRefs = availablePlaylistTrackRefs()
-                val songs = entries.map { entry ->
-                    entry.toMusicSong(availableRefs = availableRefs)
-                }
+                val offline = _uiState.value.offline
+                val songs =
+                    entries
+                        .filter { entry -> !offline || entry.track.ref in availableRefs }
+                        .map { entry -> entry.toMusicSong(availableRefs = availableRefs) }
                 _uiState.update { state ->
                     val detail = state.detail as? MusicDetail.Playlist
                     if (
@@ -2944,7 +2952,12 @@ constructor(
         return (serverLibrary.songs + localLibrary.songs)
             .mapNotNull { song ->
                 runCatching {
-                    song.toLocalPlaylistTrack(serverId = serverId, userId = userId).ref
+                    song
+                        .toLocalPlaylistTrack(
+                            serverId = song.serverId ?: serverId,
+                            userId = song.userId?.let(UUID::fromString) ?: userId,
+                        )
+                        .ref
                 }
                     .getOrNull()
             }
@@ -3750,6 +3763,17 @@ constructor(
 
     /** 打开服务端收藏列表（顶栏「收藏」入口）。 */
     fun openFavorites() {
+        if (_uiState.value.offline) {
+            val favorites = (serverLibrary.songs + localLibrary.songs).filter { it.isFavorite }
+            _uiState.update {
+                it.copy(
+                    detail = MusicDetail.Favorites(favorites),
+                    errorTitle = null,
+                    errorMessage = null,
+                )
+            }
+            return
+        }
         _uiState.update {
             it.copy(
                 detail = MusicDetail.Favorites(emptyList(), loading = true),
@@ -3788,15 +3812,24 @@ constructor(
     /** 打开本地最近播放（顶栏「最近」入口，按播放时间倒序）。 */
     fun openRecent() {
         viewModelScope.launch {
-            val songs = runCatching {
-                recentStore.load()
-            }
-                .getOrDefault(emptyList())
-                .map { recent ->
-                    // 曲库已加载时用最新收藏态覆盖，避免最近列表里的「收藏 / 取消收藏」文案过时
-                    _uiState.value.songs
-                        .firstOrNull { song -> song.itemId == recent.itemId }
-                        ?.let { song -> recent.copy(isFavorite = song.isFavorite) } ?: recent
+            val history = runCatching { recentStore.load() }.getOrDefault(emptyList())
+            val state = _uiState.value
+            val songs =
+                if (state.offline) {
+                    val available = (serverLibrary.songs + localLibrary.songs).groupBy { it.itemId }
+                    history.mapNotNull { recent ->
+                        available[recent.itemId]?.firstOrNull { song ->
+                            recent.serverId == null ||
+                                (recent.serverId == song.serverId && recent.userId == song.userId)
+                        }
+                    }
+                } else {
+                    history.map { recent ->
+                        // 曲库的收藏态比历史记录更新。
+                        state.songs
+                            .firstOrNull { song -> song.itemId == recent.itemId }
+                            ?.let { song -> recent.copy(isFavorite = song.isFavorite) } ?: recent
+                    }
                 }
             _uiState.update {
                 it.copy(
