@@ -134,8 +134,10 @@ import com.zhangwenkang.cinefin.presentation.film.ShowScreen
 import com.zhangwenkang.cinefin.presentation.local.LocalLibraryDetailScreen
 import com.zhangwenkang.cinefin.presentation.local.iconRes
 import com.zhangwenkang.cinefin.presentation.navigation.CinefinDrawerHeader
+import com.zhangwenkang.cinefin.presentation.navigation.DrawerSection
 import com.zhangwenkang.cinefin.presentation.navigation.DrawerViewModel
 import com.zhangwenkang.cinefin.presentation.navigation.MEDIA_GROUP_DEFAULT_EXPANDED
+import com.zhangwenkang.cinefin.presentation.navigation.MainNavigationPage
 import com.zhangwenkang.cinefin.presentation.navigation.NavEntryKey
 import com.zhangwenkang.cinefin.presentation.navigation.RAIL_COLLAPSED_WIDTH_DP
 import com.zhangwenkang.cinefin.presentation.navigation.RAIL_LIBRARY_COUNT_GAP_DP
@@ -148,12 +150,14 @@ import com.zhangwenkang.cinefin.presentation.navigation.VideoEntryPoint
 import com.zhangwenkang.cinefin.presentation.navigation.VideoLibrarySurface
 import com.zhangwenkang.cinefin.presentation.navigation.bottomNavKeys
 import com.zhangwenkang.cinefin.presentation.navigation.drawerLibraryLabelWidthDp
+import com.zhangwenkang.cinefin.presentation.navigation.drawerSectionOf
 import com.zhangwenkang.cinefin.presentation.navigation.drawerWidthDp
 import com.zhangwenkang.cinefin.presentation.navigation.homeViewAllRoute
 import com.zhangwenkang.cinefin.presentation.navigation.libraryChildCountVisible
 import com.zhangwenkang.cinefin.presentation.navigation.libraryEntryRoute
 import com.zhangwenkang.cinefin.presentation.navigation.libraryIconRes
 import com.zhangwenkang.cinefin.presentation.navigation.libraryTypeLabelRes
+import com.zhangwenkang.cinefin.presentation.navigation.mainNavigationVisible
 import com.zhangwenkang.cinefin.presentation.navigation.navEntryKeys
 import com.zhangwenkang.cinefin.presentation.navigation.navIcon
 import com.zhangwenkang.cinefin.presentation.navigation.railDefaultExpandedFor
@@ -473,20 +477,19 @@ fun NavigationRoot(
         musicFullscreenPlayerOpen &&
             (currentDestination.isRoute<MusicModeRoute>() ||
                 currentDestination.isRoute<MusicItemRoute>())
+    val mainNavigationPage =
+        when {
+            currentDestination.isRoute<HomeRoute>() -> MainNavigationPage.Home
+            currentDestination.isRoute<VideoRoute>() -> MainNavigationPage.Video
+            currentDestination.isRoute<MusicModeRoute>() -> MainNavigationPage.Music
+            currentDestination.isRoute<BookshelfRoute>() -> MainNavigationPage.Bookshelf
+            else -> MainNavigationPage.Independent
+        }
     val showNavigation =
-        !fullscreenMusicPlayerOpen &&
-            (currentDestination.isRoute<HomeRoute>() ||
-                currentDestination.isRoute<VideoRoute>() ||
-                currentDestination.isRoute<MediaRoute>() ||
-                currentDestination.isRoute<BookshelfRoute>() ||
-                currentDestination.isRoute<FavoritesRoute>() ||
-                currentDestination.isRoute<DownloadsRoute>() ||
-                currentDestination.isRoute<MusicModeRoute>() ||
-                // W1-T08：搜索点音乐结果进入的音乐页（`MusicItemRoute`）同样是顶层页面——侧轨 / 底栏与抽屉手势必须保留。
-                currentDestination.isRoute<MusicItemRoute>() ||
-                currentDestination.isRoute<TemporaryLibraryRoute>() ||
-                currentDestination.isRoute<LibraryRoute>() ||
-                currentDestination.isRoute<SettingsRoute>())
+        mainNavigationVisible(
+            page = mainNavigationPage,
+            fullscreenMusicPlayerOpen = fullscreenMusicPlayerOpen,
+        )
     val context = LocalContext.current
     val settingsRoute = remember {
         SettingsRoute(indexes = intArrayOf(CoreR.string.title_settings))
@@ -947,143 +950,134 @@ fun NavigationRoot(
     val railBreaks = railGroupBreaks(railKeys)
     val railPinnedTail = if (railKeys.lastOrNull() == NavEntryKey.Settings) 1 else 0
 
-    // 抽屉 = 同一份统一目的地列表，库列表挂在「媒体库」行下（W8-R3 用户反馈 4：**默认收起**、展开后才显示；
-    // 行尾箭头与侧轨同一套交互与图标，展开状态与侧轨共用 mediaGroupExpanded）。选中索引与动作列表仍同源（踩坑 17）。
-    // W53B：子分组 = 服务器库（服务器返回）→「本地媒体库」标题 + 分隔 → 本地库行。本地库只读本机索引，
-    // 离线模式下同样可展开（不再要求 `!isOfflineMode`）；两组都空时保持一级入口、无展开箭头。
+    // 抽屉按「浏览 / 我的内容 / 应用与服务」组织；服务器库与本地库入口挂在「媒体库」行下，默认收起。
+    // 行尾箭头独立控制展开，整行只负责进入媒体库总览；拍平索引与动作列表保持同源。
     val hasMediaChildren =
         navigationLibraries.isNotEmpty() || drawerData.localLibraries.isNotEmpty()
     val libraryChildrenVisible = mediaGroupExpanded && hasMediaChildren
-    val drawerEntries: List<DrawerEntry> = railDestinations.flatMap { destination ->
-        val topLevel =
-            DrawerEntry(
-                item = destination.item,
-                selected = destination.selected,
-                onClick = destination.onClick,
-            )
-        if (destination.key != NavEntryKey.Media) {
-            return@flatMap listOf(topLevel)
-        }
-        val expandable = hasMediaChildren
-        val parent =
-            DrawerEntry(
-                item =
-                    CinefinNavItem(
-                        label = destination.item.label,
-                        neutral = destination.item.neutral,
-                        icon = destination.item.icon,
-                        trailing =
-                            if (expandable) {
-                                {
-                                    val colors = LocalCinefinColors.current
-                                    Icon(
-                                        painter =
-                                            painterResource(
-                                                if (mediaGroupExpanded) {
-                                                    CoreR.drawable.ic_chevron_up
-                                                } else {
-                                                    CoreR.drawable.ic_chevron_down
-                                                }
-                                            ),
-                                        contentDescription =
-                                            stringResource(
-                                                if (mediaGroupExpanded) {
-                                                    CoreR.string.nav_collapse
-                                                } else {
-                                                    CoreR.string.nav_expand
-                                                }
-                                            ),
-                                        tint = colors.onSurfaceFaint,
-                                        modifier =
-                                            Modifier.size(20.dp).clickable {
-                                                mediaGroupExpanded = !mediaGroupExpanded
-                                            },
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                    ),
-                selected = destination.selected,
-                onClick = {
-                    destination.onClick()
-                    if (!mediaGroupExpanded) mediaGroupExpanded = true
-                },
-            )
-        if (!libraryChildrenVisible) {
-            listOf(parent)
-        } else {
-            listOf(parent) +
-                navigationLibraries.map { library ->
+    val drawerDestinationByKey = railDestinations.associateBy { it.key }
+    val drawerKeysBySection =
+        railDestinations.map { it.key }.groupBy { key -> drawerSectionOf(key) }
+    val drawerEntryOrder =
+        linkedMapOf(
+            DrawerSection.Browse to drawerKeysBySection[DrawerSection.Browse].orEmpty(),
+            DrawerSection.MyContent to drawerKeysBySection[DrawerSection.MyContent].orEmpty(),
+            DrawerSection.AppsAndServices to
+                drawerKeysBySection[DrawerSection.AppsAndServices].orEmpty(),
+        )
+    val drawerEntries: List<DrawerEntry> = buildList {
+        for ((section, keys) in drawerEntryOrder) {
+            for (key in keys) {
+                val destination = drawerDestinationByKey[key] ?: continue
+                add(
                     DrawerEntry(
-                        item =
-                            CinefinNavItem(
-                                label = library.name,
-                                icon = navIcon(libraryIconRes(library.type)),
-                                nested = true,
-                                // W53 Bug B 配套：同类型多库（书籍 / 书籍3、音乐 / 音乐测试）补项目数，便于区分。
-                                // W65：抽屉变窄后同样走「完整名称优先」——放不下时省略项目数，不截断库名。
-                                trailing =
-                                    adaptiveLibraryCountTrailing(
-                                        name = library.name,
-                                        count = library.itemCount,
-                                        labelWidthDp = drawerLabelWidthDp,
-                                    ),
-                            ),
-                        selected = currentLibrary?.libraryId == library.id.toString(),
-                        onClick = { openLibrary(library) },
+                        item = destination.item,
+                        selected = destination.selected,
+                        onClick = destination.onClick,
+                        section = section,
                     )
-                } +
-                drawerData.localLibraries.map { library ->
-                    DrawerEntry(
+                )
+                if (key != NavEntryKey.Media || !libraryChildrenVisible) continue
+
+                val parentIndex = lastIndex
+                this[parentIndex] =
+                    this[parentIndex].copy(
                         item =
                             CinefinNavItem(
-                                label = library.name,
-                                icon = navIcon(library.type.iconRes()),
-                                nested = true,
-                                trailing =
-                                    adaptiveLibraryCountTrailing(
-                                        name = library.name,
-                                        count = library.itemCount,
-                                        labelWidthDp = drawerLabelWidthDp,
-                                    ),
-                            ),
-                        selected = currentLocalLibraryId == library.id,
-                        onClick = { openLocalLibrary(library) },
-                        section = DrawerEntrySection.LocalLibrary,
+                                label = destination.item.label,
+                                neutral = destination.item.neutral,
+                                icon = destination.item.icon,
+                                trailing = {
+                                    Box(
+                                        modifier =
+                                            Modifier.size(44.dp)
+                                                .clip(CinefinShapes.Button)
+                                                .clickable {
+                                                    mediaGroupExpanded = !mediaGroupExpanded
+                                                },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            painter =
+                                                painterResource(
+                                                    if (mediaGroupExpanded) {
+                                                        CoreR.drawable.ic_chevron_up
+                                                    } else {
+                                                        CoreR.drawable.ic_chevron_down
+                                                    }
+                                                ),
+                                            contentDescription =
+                                                stringResource(
+                                                    if (mediaGroupExpanded) {
+                                                        CoreR.string.nav_collapse
+                                                    } else {
+                                                        CoreR.string.nav_expand
+                                                    }
+                                                ),
+                                            tint = LocalCinefinColors.current.onSurfaceFaint,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                },
+                            )
+                    )
+
+                for (library in navigationLibraries) {
+                    add(
+                        DrawerEntry(
+                            item =
+                                CinefinNavItem(
+                                    label = library.name,
+                                    icon = navIcon(libraryIconRes(library.type)),
+                                    nested = true,
+                                    trailing =
+                                        adaptiveLibraryCountTrailing(
+                                            name = library.name,
+                                            count = library.itemCount,
+                                            labelWidthDp = drawerLabelWidthDp,
+                                        ),
+                                ),
+                            selected = currentLibrary?.libraryId == library.id.toString(),
+                            onClick = { openLibrary(library) },
+                            section = section,
+                        )
                     )
                 }
+                for (library in drawerData.localLibraries) {
+                    add(
+                        DrawerEntry(
+                            item =
+                                CinefinNavItem(
+                                    label = library.name,
+                                    icon = navIcon(library.type.iconRes()),
+                                    nested = true,
+                                    trailing =
+                                        adaptiveLibraryCountTrailing(
+                                            name = library.name,
+                                            count = library.itemCount,
+                                            labelWidthDp = drawerLabelWidthDp,
+                                        ),
+                                ),
+                            selected = currentLocalLibraryId == library.id,
+                            onClick = { openLocalLibrary(library) },
+                            section = section,
+                        )
+                    )
+                }
+            }
         }
     }
-    // W53B：本地库行单独成一个抽屉分组，复用分组标题样式（「本地媒体库」）+ 标题上方细分隔线；
-    // 三段是同一份 `drawerEntries` 的连续切片，拍平顺序不变 → `onSelect(index)` 与动作列表仍同源（踩坑 17）。
-    val localEntryIndexes =
-        drawerEntries
-            .withIndex()
-            .filter { it.value.section == DrawerEntrySection.LocalLibrary }
-            .map { it.index }
-    val drawerGroups =
-        if (localEntryIndexes.isEmpty()) {
-            listOf(CinefinDrawerGroup(title = null, items = drawerEntries.map { it.item }))
-        } else {
-            val localStart = localEntryIndexes.first()
-            val localEnd = localEntryIndexes.last() + 1
-            listOf(
-                CinefinDrawerGroup(
-                    title = null,
-                    items = drawerEntries.take(localStart).map { it.item },
-                ),
-                CinefinDrawerGroup(
-                    title = LocalMediaGroupTitle,
-                    items = drawerEntries.subList(localStart, localEnd).map { it.item },
-                    dividerAboveTitle = true,
-                ),
-                CinefinDrawerGroup(
-                    title = null,
-                    items = drawerEntries.drop(localEnd).map { it.item },
-                ),
-            )
-        }
+    val drawerSectionTitles =
+        linkedMapOf(
+            DrawerSection.Browse to stringResource(CoreR.string.drawer_section_browse),
+            DrawerSection.MyContent to stringResource(CoreR.string.drawer_section_my_content),
+            DrawerSection.AppsAndServices to
+                stringResource(CoreR.string.drawer_section_apps_services),
+        )
+    val drawerGroups = drawerSectionTitles.mapNotNull { (section, title) ->
+        val items = drawerEntries.filter { it.section == section }.map { it.item }
+        items.takeIf { it.isNotEmpty() }?.let { CinefinDrawerGroup(title = title, items = it) }
+    }
     val drawerSelectedIndex = drawerEntries.indexOfFirst { it.selected }
 
     // W3-T1 导航动效定稿：120ms opacity + 8dp 位移；Reduce Motion 时退化为 ≤50ms 淡入、无位移。
@@ -1917,17 +1911,11 @@ private data class ChromeDestination(
     val onClick: () -> Unit,
 )
 
-/** 抽屉条目分区（W53B）：本地库行单独切成一个带标题的抽屉分组（「本地媒体库」），其余条目保持原顺序—— 分组只是渲染切片，拍平索引与动作列表仍同源（踩坑 17）。 */
-private enum class DrawerEntrySection {
-    Normal,
-    LocalLibrary,
-}
-
 private data class DrawerEntry(
     val item: CinefinNavItem,
     val selected: Boolean,
     val onClick: () -> Unit,
-    val section: DrawerEntrySection = DrawerEntrySection.Normal,
+    val section: DrawerSection,
 )
 
 private fun Modifier.localLibraryQaTestTagsAsResourceId(enabled: Boolean): Modifier =
@@ -2075,10 +2063,7 @@ private fun CinefinSideNavigation(
                                 currentLibraryId != null ||
                                 currentLocalLibraryId != null,
                         expanded = expanded,
-                        onClick = {
-                            destination.onClick()
-                            if (!mediaGroupExpanded) onToggleMediaGroup()
-                        },
+                        onClick = destination.onClick,
                         modifier =
                             Modifier.localLibraryQaNavigationItem(
                                 qaSemantics?.mediaGroupTag,
@@ -2090,22 +2075,34 @@ private fun CinefinSideNavigation(
                                     expanded
                             ) {
                                 {
-                                    Icon(
-                                        painter =
-                                            painterResource(
-                                                if (mediaGroupExpanded) CoreR.drawable.ic_chevron_up
-                                                else CoreR.drawable.ic_chevron_down
-                                            ),
-                                        contentDescription =
-                                            stringResource(
-                                                if (mediaGroupExpanded) CoreR.string.nav_collapse
-                                                else CoreR.string.nav_expand
-                                            ),
-                                        tint = colors.onSurfaceFaint,
+                                    Box(
                                         modifier =
-                                            Modifier.size(20.dp)
+                                            Modifier.size(44.dp)
+                                                .clip(CinefinShapes.Button)
                                                 .clickable(onClick = onToggleMediaGroup),
-                                    )
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            painter =
+                                                painterResource(
+                                                    if (mediaGroupExpanded) {
+                                                        CoreR.drawable.ic_chevron_up
+                                                    } else {
+                                                        CoreR.drawable.ic_chevron_down
+                                                    }
+                                                ),
+                                            contentDescription =
+                                                stringResource(
+                                                    if (mediaGroupExpanded) {
+                                                        CoreR.string.nav_collapse
+                                                    } else {
+                                                        CoreR.string.nav_expand
+                                                    }
+                                                ),
+                                            tint = colors.onSurfaceFaint,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                             } else {
                                 null

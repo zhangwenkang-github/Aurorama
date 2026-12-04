@@ -264,6 +264,10 @@ private fun Modifier.selectionOutline(
 internal fun navSelectedFill(colors: CinefinColors): Color =
     colors.aurora1.copy(alpha = if (colors.surface.luminance() > 0.5f) 0.16f else 0.12f)
 
+/** 抽屉选中行左侧的三段主题光条：青绿、蓝、紫，始终跟随当前极光主题。 */
+internal fun navSelectionAccent(colors: CinefinColors): List<Color> =
+    listOf(colors.aurora1, colors.aurora2, colors.aurora3)
+
 /**
  * 选中图文色（K1 + 2.0.1 定稿 §2 批③ auroraInk）：直接读 [CinefinColors.auroraInk]。
  *

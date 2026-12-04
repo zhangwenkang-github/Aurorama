@@ -3,13 +3,14 @@ package com.zhangwenkang.cinefin.repository
 import kotlinx.serialization.Serializable
 import org.jellyfin.sdk.model.api.BaseItemKind
 
-/** 搜索结果的业务域；`ALL` 只表示用户明确允许跨域，不是服务器类型缺失。 */
+/** 搜索结果的业务域；`LOCAL` 只查本机索引与已下载记录，`ALL` 才允许请求服务器跨域搜索。 */
 @Serializable
 enum class SearchScope {
     ALL,
     VIDEO,
     MUSIC,
-    BOOK;
+    BOOK,
+    LOCAL;
 
     companion object {
         fun fromRouteValue(value: String?): SearchScope =
@@ -40,5 +41,6 @@ object SearchQueryRules {
             SearchScope.VIDEO -> videoItemTypes
             SearchScope.MUSIC -> listOf(BaseItemKind.AUDIO)
             SearchScope.BOOK -> listOf(BaseItemKind.BOOK)
+            SearchScope.LOCAL -> emptyList()
         }
 }

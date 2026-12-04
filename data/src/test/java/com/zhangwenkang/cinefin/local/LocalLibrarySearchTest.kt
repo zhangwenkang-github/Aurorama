@@ -84,6 +84,10 @@ class LocalLibrarySearchTest {
             3,
             LocalLibrarySearch.filter(entries, "sample", SearchScope.ALL).size,
         )
+        assertEquals(
+            3,
+            LocalLibrarySearch.filter(entries, "sample", SearchScope.LOCAL).size,
+        )
     }
 
     @Test

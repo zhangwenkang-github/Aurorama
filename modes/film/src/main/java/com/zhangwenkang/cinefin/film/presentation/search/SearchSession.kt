@@ -131,6 +131,7 @@ internal object DownloadSearchRules {
             SearchScope.VIDEO -> category == SearchCategory.VIDEO
             SearchScope.MUSIC -> category == SearchCategory.MUSIC
             SearchScope.BOOK -> category == SearchCategory.BOOK
+            SearchScope.LOCAL -> true
         }
     }
 
@@ -173,7 +174,17 @@ internal suspend fun executeSearch(
     return withContext(Dispatchers.Default) {
         coroutineScope {
             val filteredDownloads = DownloadSearchRules.filter(request, scope, downloads)
-            val server = async { captureCatalogSource(scope) { serverSearch(request) } }
+            val server = async {
+                if (request.scope == SearchScope.LOCAL) {
+                    CatalogSourceResult(
+                        snapshot = null,
+                        failed = false,
+                        identityUnavailable = false,
+                    )
+                } else {
+                    captureCatalogSource(scope) { serverSearch(request) }
+                }
+            }
             val local = async { captureSource("local search") { localSearch(request) } }
             val serverResult = server.await()
             val localResult = local.await()

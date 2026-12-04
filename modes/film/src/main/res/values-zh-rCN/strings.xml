@@ -13,6 +13,7 @@
     <string name="hero_remaining_minutes">剩余 %1$d 分钟</string>
     <string name="view_all">全部</string>
     <string name="search_placeholder">搜索媒体库与本地</string>
+    <string name="search_home_hint">搜索影片、音乐、图书与本机</string>
     <string name="search_empty_title">没有找到结果</string>
     <string name="search_empty_message">换个关键词试试 · 输入即实时搜索</string>
     <string name="search_empty_query">未找到「%1$s」</string>
@@ -26,6 +27,7 @@
     <string name="search_category_music">音乐</string>
     <string name="search_category_book">书籍</string>
     <string name="search_scope_all">全部</string>
+    <string name="search_scope_local">本机</string>
     <string name="search_close">关闭搜索</string>
     <string name="search_clear">清空搜索</string>
     <string name="search_server_failed">服务器结果暂不可用 · 仅显示本地结果</string>

@@ -24,3 +24,47 @@ internal fun topLevelTapAction(
         hasInPageOverlay -> TopLevelTapAction.CollapseOverlay
         else -> TopLevelTapAction.Stay
     }
+
+/** 手机底栏与 Pad 侧轨共享的页面级显示口径。 */
+internal enum class MainNavigationPage {
+    Home,
+    Video,
+    Music,
+    Bookshelf,
+    Independent,
+}
+
+/** 主导航只在四个主页面常驻；页内分类切换仍停在对应主页面。独立页面和音乐全屏播放覆盖层都隐藏导航，覆盖层关闭后自然恢复。 */
+internal fun mainNavigationVisible(
+    page: MainNavigationPage,
+    fullscreenMusicPlayerOpen: Boolean,
+): Boolean =
+    !fullscreenMusicPlayerOpen &&
+        when (page) {
+            MainNavigationPage.Home,
+            MainNavigationPage.Video,
+            MainNavigationPage.Music,
+            MainNavigationPage.Bookshelf -> true
+            MainNavigationPage.Independent -> false
+        }
+
+/** 抽屉的三个固定语义分组。 */
+internal enum class DrawerSection {
+    Browse,
+    MyContent,
+    AppsAndServices,
+}
+
+internal fun drawerSectionOf(key: NavEntryKey): DrawerSection =
+    when (key) {
+        NavEntryKey.Home,
+        NavEntryKey.Video,
+        NavEntryKey.Music,
+        NavEntryKey.Bookshelf -> DrawerSection.Browse
+        NavEntryKey.Favorites,
+        NavEntryKey.Media,
+        NavEntryKey.Downloads -> DrawerSection.MyContent
+        NavEntryKey.Console,
+        NavEntryKey.Metadata,
+        NavEntryKey.Settings -> DrawerSection.AppsAndServices
+    }

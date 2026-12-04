@@ -45,6 +45,7 @@ object LocalLibrarySearch {
             SearchScope.VIDEO -> kind == LocalMediaKind.VIDEO
             SearchScope.MUSIC -> kind == LocalMediaKind.MUSIC
             SearchScope.BOOK -> kind == LocalMediaKind.BOOK
+            SearchScope.LOCAL -> true
         }
 
     private fun matchesNormalized(entry: LocalLibraryEntry, query: String): Boolean {

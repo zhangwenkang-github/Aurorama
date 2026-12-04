@@ -42,6 +42,7 @@ data class SearchState(
                 SearchScope.VIDEO -> listOf(SearchCategory.VIDEO)
                 SearchScope.MUSIC -> listOf(SearchCategory.MUSIC)
                 SearchScope.BOOK -> listOf(SearchCategory.BOOK)
+                SearchScope.LOCAL -> SearchCategory.entries
             }
 
     val hasFailure: Boolean

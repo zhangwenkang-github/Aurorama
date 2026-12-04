@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,6 +64,7 @@ import com.zhangwenkang.cinefin.presentation.local.formatDuration
 import com.zhangwenkang.cinefin.presentation.local.iconRes
 import com.zhangwenkang.cinefin.presentation.local.sizeText
 import com.zhangwenkang.cinefin.presentation.utils.GridCellsAdaptiveWithMinColumns
+import com.zhangwenkang.cinefin.presentation.utils.rememberLazyGridScrollMemoryState
 import com.zhangwenkang.cinefin.presentation.utils.rememberPageGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberSafePadding
 import com.zhangwenkang.cinefin.repository.SearchScope
@@ -90,12 +90,19 @@ fun FilmSearchBar(
     val pageGutter = rememberPageGutter()
     val focusRequester = remember { FocusRequester() }
     val safePadding = rememberSafePadding()
-    val gridState = rememberLazyGridState()
+    val gridItemKeys = remember(state) { searchGridItemKeys(state) }
+    val gridState =
+        rememberLazyGridScrollMemoryState(
+            fallbackKey = "search_results",
+            indexForItem = { key -> gridItemKeys.indexOf(key).takeIf { it >= 0 } },
+        )
     val playbackVersion by UserDataEvents.playbackVersion.collectAsStateWithLifecycle()
 
     val query = state.query
     // 只在本页首次进入时自动聚焦；从结果详情返回时不重开输入法（否则系统返回要先收键盘）。
     var focusRequested by rememberSaveable { mutableStateOf(false) }
+    var lastQuery by rememberSaveable { mutableStateOf(state.query) }
+    var lastScopeName by rememberSaveable { mutableStateOf(state.scope.name) }
 
     val searchBarPaddingStart by
         animateDpAsState(
@@ -136,6 +143,14 @@ fun FilmSearchBar(
             delay(minOf(50L + (query.count() * 50L), 300L))
         }
         onAction(SearchAction.Search(query))
+    }
+
+    LaunchedEffect(state.query, state.scope) {
+        if (state.query != lastQuery || state.scope.name != lastScopeName) {
+            lastQuery = state.query
+            lastScopeName = state.scope.name
+            gridState.scrollToItem(0)
+        }
     }
 
     LaunchedEffect(playbackVersion) {
@@ -445,7 +460,20 @@ private val SearchScopes =
         SearchScope.VIDEO to FilmR.string.search_category_video,
         SearchScope.MUSIC to FilmR.string.search_category_music,
         SearchScope.BOOK to FilmR.string.search_category_book,
+        SearchScope.LOCAL to FilmR.string.search_scope_local,
     )
+
+internal fun searchGridItemKeys(state: SearchState): List<String> = buildList {
+    if (state.serverFailed && !state.isEmpty) add("search-server-failed")
+    if (state.localFailed && !state.isEmpty) add("search-local-failed")
+    SearchCategories.filter { (category, _) -> category in state.visibleCategories }
+        .forEach { (category, _) ->
+            val results = state.resultsIn(category)
+            if (results.isEmpty()) return@forEach
+            add("search-section-${category.name}")
+            results.forEach { add("${category.name}-${it.stableKey}") }
+        }
+}
 
 /** W43 搜索结果分区标题：`服务器` / `本地` + 命中数量（无命中的分区不渲染）。 */
 @Composable

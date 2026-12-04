@@ -15,6 +15,7 @@ import com.zhangwenkang.cinefin.models.FindroidImages
 import com.zhangwenkang.cinefin.models.FindroidItem
 import com.zhangwenkang.cinefin.presentation.offline.OfflineModeViewModel
 import com.zhangwenkang.cinefin.repository.JellyfinOrigin
+import com.zhangwenkang.cinefin.repository.SearchScope
 import com.zhangwenkang.cinefin.repository.catalog.CatalogFreshness
 import com.zhangwenkang.cinefin.repository.catalog.CatalogPrincipalContext
 import com.zhangwenkang.cinefin.repository.catalog.CatalogReadOutcome
@@ -597,6 +598,40 @@ class SearchViewModelTest {
             assertTrue(state.serverFailed)
             assertTrue(state.localFailed)
             assertTrue(state.results.isEmpty())
+        }
+
+    @Test
+    fun `本机 scope 搜索跳过服务器并保留本机与下载结果`() =
+        runTest(mainDispatcher.scheduler) {
+            var serverSearchCalls = 0
+            val viewModel =
+                viewModel(
+                    onServerSearch = {
+                        serverSearchCalls += 1
+                        error("local scope must not query the server")
+                    },
+                    onLocalSearch = { listOf(localHit("sample-local")) },
+                    onDownloads = { listOf(downloadRecord("sample-download")) },
+                )
+
+            viewModel.onAction(SearchAction.ChangeScope(SearchScope.LOCAL))
+            viewModel.onAction(SearchAction.UpdateQuery("sample"))
+            viewModel.onAction(SearchAction.Search("sample"))
+
+            val state =
+                viewModel.state.first {
+                    it.scope == SearchScope.LOCAL &&
+                        it.query == "sample" &&
+                        !it.loading &&
+                        it.results.size == 2
+                }
+
+            assertEquals(0, serverSearchCalls)
+            assertFalse(state.serverFailed)
+            assertFalse(state.localFailed)
+            assertTrue(state.serverItems.isEmpty())
+            assertEquals(listOf("sample-local"), state.localItems.map { it.entry.name })
+            assertEquals(1, state.results.filterIsInstance<SearchResult.Download>().size)
         }
 
     private fun viewModel(

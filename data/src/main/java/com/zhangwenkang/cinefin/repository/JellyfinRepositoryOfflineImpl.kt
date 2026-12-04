@@ -224,7 +224,11 @@ class JellyfinRepositoryOfflineImpl(
     override suspend fun search(query: CatalogSearchQuery): CatalogReadOutcome<List<FindroidItem>> {
         val scope = query.frozenScope
         if (currentScope() != scope) return CatalogReadOutcome.IdentityUnavailable
-        if (query.scope == SearchScope.MUSIC || query.scope == SearchScope.BOOK) {
+        if (
+            query.scope == SearchScope.MUSIC ||
+                query.scope == SearchScope.BOOK ||
+                query.scope == SearchScope.LOCAL
+        ) {
             return CatalogReadOutcome.Available(
                 CatalogSnapshot(
                     scope = scope,

@@ -117,6 +117,9 @@
     <string name="drawer_section_media">Libraries</string>
     <string name="drawer_section_management">Management</string>
     <string name="drawer_section_user">Account</string>
+    <string name="drawer_section_browse">Browse</string>
+    <string name="drawer_section_my_content">My content</string>
+    <string name="drawer_section_apps_services">Apps &amp; services</string>
     <string name="drawer_no_server">No server added</string>
     <string name="download_pending">Pending…</string>
     <string name="download_preparing">Preparing download</string>

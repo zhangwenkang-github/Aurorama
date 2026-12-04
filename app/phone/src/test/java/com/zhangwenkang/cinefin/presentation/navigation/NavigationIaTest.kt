@@ -244,6 +244,22 @@ class NavigationIaTest {
     }
 
     @Test
+    fun drawerGroupsFollowBrowseMyContentAndAppsServices() {
+        assertEquals(DrawerSection.Browse, drawerSectionOf(NavEntryKey.Home))
+        assertEquals(DrawerSection.Browse, drawerSectionOf(NavEntryKey.Video))
+        assertEquals(DrawerSection.Browse, drawerSectionOf(NavEntryKey.Music))
+        assertEquals(DrawerSection.Browse, drawerSectionOf(NavEntryKey.Bookshelf))
+
+        assertEquals(DrawerSection.MyContent, drawerSectionOf(NavEntryKey.Favorites))
+        assertEquals(DrawerSection.MyContent, drawerSectionOf(NavEntryKey.Media))
+        assertEquals(DrawerSection.MyContent, drawerSectionOf(NavEntryKey.Downloads))
+
+        assertEquals(DrawerSection.AppsAndServices, drawerSectionOf(NavEntryKey.Settings))
+        assertEquals(DrawerSection.AppsAndServices, drawerSectionOf(NavEntryKey.Console))
+        assertEquals(DrawerSection.AppsAndServices, drawerSectionOf(NavEntryKey.Metadata))
+    }
+
+    @Test
     fun offlineVideoEntryNeverResolvesToOnlineVideoScreen() {
         listOf(
                 VideoEntryPoint.VideoRouteRestore,

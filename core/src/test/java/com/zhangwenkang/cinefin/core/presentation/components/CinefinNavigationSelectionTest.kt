@@ -102,4 +102,16 @@ class CinefinNavigationSelectionTest {
         assertTrue("浅色选中图文对侧轨 pill 底 $overPage < 4.5", overPage >= 4.5)
         assertTrue("浅色选中图文对抽屉 pill 底 $overDrawer < 4.5", overDrawer >= 4.5)
     }
+
+    @Test
+    fun `drawer selection accent follows the three aurora colors`() {
+        assertEquals(
+            listOf(auroraDark.aurora1, auroraDark.aurora2, auroraDark.aurora3),
+            navSelectionAccent(auroraDark),
+        )
+        assertEquals(
+            listOf(light.aurora1, light.aurora2, light.aurora3),
+            navSelectionAccent(light),
+        )
+    }
 }

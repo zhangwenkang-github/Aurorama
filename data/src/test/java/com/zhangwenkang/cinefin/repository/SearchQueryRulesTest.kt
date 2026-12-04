@@ -39,5 +39,6 @@ class SearchQueryRulesTest {
             SearchQueryRules.includeItemTypes,
             SearchQueryRules.itemTypes(SearchScope.ALL),
         )
+        assertEquals(emptyList<BaseItemKind>(), SearchQueryRules.itemTypes(SearchScope.LOCAL))
     }
 }

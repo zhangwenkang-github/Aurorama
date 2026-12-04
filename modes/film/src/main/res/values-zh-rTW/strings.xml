@@ -13,6 +13,7 @@
     <string name="hero_remaining_minutes">剩餘 %1$d 分鐘</string>
     <string name="view_all">全部</string>
     <string name="search_placeholder">搜尋電影和電視節目</string>
+    <string name="search_home_hint">搜尋影片、音樂、圖書與本機</string>
     <string name="search_empty_title">找不到結果</string>
     <string name="search_empty_message">換個關鍵字試試 · 輸入即時搜尋</string>
     <string name="search_source_server">伺服器</string>
@@ -23,6 +24,7 @@
     <string name="search_category_music">音樂</string>
     <string name="search_category_book">書籍</string>
     <string name="search_scope_all">全部</string>
+    <string name="search_scope_local">本機</string>
     <string name="search_close">關閉搜尋</string>
     <string name="search_clear">清空搜尋</string>
     <string name="search_server_failed">伺服器結果暫不可用 · 僅顯示本機結果</string>

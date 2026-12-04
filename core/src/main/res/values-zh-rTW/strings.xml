@@ -11,6 +11,9 @@
     <string name="drawer_section_media">媒體</string>
     <string name="drawer_section_management">管理</string>
     <string name="drawer_section_user">使用者</string>
+    <string name="drawer_section_browse">瀏覽</string>
+    <string name="drawer_section_my_content">我的內容</string>
+    <string name="drawer_section_apps_services">應用與服務</string>
     <string name="drawer_no_server">尚未新增伺服器</string>
     <string name="app_name">極光幕</string>
     <string name="jellyfin_banner">Jellyfin 橫幅</string>

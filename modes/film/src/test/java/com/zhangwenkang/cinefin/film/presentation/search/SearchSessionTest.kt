@@ -146,11 +146,40 @@ class SearchSessionTest {
         val music = SearchState(scope = SearchScope.MUSIC)
         val book = SearchState(scope = SearchScope.BOOK)
         val all = SearchState(scope = SearchScope.ALL)
+        val local = SearchState(scope = SearchScope.LOCAL)
 
         assertEquals(listOf(SearchCategory.VIDEO), video.visibleCategories)
         assertEquals(listOf(SearchCategory.MUSIC), music.visibleCategories)
         assertEquals(listOf(SearchCategory.BOOK), book.visibleCategories)
         assertEquals(SearchCategory.entries, all.visibleCategories)
+        assertEquals(SearchCategory.entries, local.visibleCategories)
+    }
+
+    @Test
+    fun `本机 scope 不请求服务器并保留本机与下载结果`() = runBlocking {
+        var serverCalled = false
+        val local = hit("sample.mp4", LocalMediaKind.VIDEO)
+        val download = downloadRecord(name = "sample-download")
+
+        val outcome =
+            executeSearch(
+                SearchRequest(query = "sample", scope = SearchScope.LOCAL),
+                serverSearch = {
+                    serverCalled = true
+                    error("local scope must not query the server")
+                },
+                localSearch = { listOf(local) },
+                scope = ALICE_SCOPE,
+                downloads = listOf(download),
+            )
+
+        assertFalse(serverCalled)
+        assertFalse(outcome.serverFailed)
+        assertFalse(outcome.localFailed)
+        assertTrue(outcome.serverItems.isEmpty())
+        assertEquals(listOf(local), outcome.localItems)
+        assertTrue(outcome.results.any { it is SearchResult.LocalLibrary })
+        assertTrue(outcome.results.any { it is SearchResult.Download })
     }
 
     @Test
