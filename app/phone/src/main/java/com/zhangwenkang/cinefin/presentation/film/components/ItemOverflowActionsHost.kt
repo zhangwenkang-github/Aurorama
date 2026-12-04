@@ -112,10 +112,8 @@ fun ItemOverflowActionsHost(
     Box(modifier = modifier) {
         ProvideItemOverflowActions(
             canEditMetadata = capabilities.canEditMetadata,
-            canDeleteContent = capabilities.canDeleteContent,
             capabilitiesKnown = offlineMode || capabilities.loaded,
             offlineMode = offlineMode,
-            onRequestCapabilities = { write.start() },
             onAction = { item, action ->
                 when (action) {
                     ItemOverflowAction.EditMetadata -> editRequested = item

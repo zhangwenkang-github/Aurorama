@@ -69,13 +69,12 @@ internal fun supportsItemOverflowActions(item: FindroidItem): Boolean =
  * 2.0.3-C：⋮ 菜单的可见项（纯函数，便于单测）。
  *
  * - 编辑元数据：管理员专属（[DetailEditRules] 同口径，复用既有权限判定）；
- * - 删除：电影 / 单集按服务端条目级 `canDelete`（Jellyfin 官方同一口径）；剧集 / 季的本地模型没有该字段， 退到账号级「可删除内容」权限；
+ * - 删除：四类影视条目均使用当前账户的服务端条目级 canDelete。
  * - 离线模式两者都不渲染（没有服务器可写）。
  */
 internal fun itemOverflowActions(
     item: FindroidItem,
     canEditMetadata: Boolean,
-    canDeleteContent: Boolean,
     offlineMode: Boolean,
 ): List<ItemOverflowAction> {
     if (!supportsItemOverflowActions(item)) return emptyList()
@@ -87,7 +86,9 @@ internal fun itemOverflowActions(
             when (item) {
                 is FindroidMovie -> item.canDelete
                 is FindroidEpisode -> item.canDelete
-                else -> canDeleteContent
+                is FindroidShow -> item.canDelete
+                is FindroidSeason -> item.canDelete
+                else -> false
             }
         if (DetailDeleteRules.shouldShowDeleteAction(canDelete, offlineMode)) {
             add(ItemOverflowAction.Delete)
@@ -112,11 +113,9 @@ internal fun shouldOpenMetadataEditor(
 /** ⋮ 菜单的当前账号能力与动作分发；null = 当前界面没有提供写能力（卡片不渲染 ⋮）。 */
 class ItemOverflowActionsHandler(
     val canEditMetadata: Boolean,
-    val canDeleteContent: Boolean,
     /** false = 权限尚未拉取：⋮ 首帧隐藏，等页面级权限快照就绪。 */
     val capabilitiesKnown: Boolean,
     val offlineMode: Boolean,
-    val onRequestCapabilities: () -> Unit,
     val onAction: (FindroidItem, ItemOverflowAction) -> Unit,
 )
 
@@ -126,23 +125,18 @@ val LocalItemOverflowActions = staticCompositionLocalOf<ItemOverflowActionsHandl
 @Composable
 fun ProvideItemOverflowActions(
     canEditMetadata: Boolean,
-    canDeleteContent: Boolean,
     capabilitiesKnown: Boolean,
     offlineMode: Boolean,
-    onRequestCapabilities: () -> Unit,
     onAction: (FindroidItem, ItemOverflowAction) -> Unit,
     content: @Composable () -> Unit,
 ) {
     val latestOnAction by rememberUpdatedState(onAction)
-    val latestOnRequest by rememberUpdatedState(onRequestCapabilities)
     val handler =
-        remember(canEditMetadata, canDeleteContent, capabilitiesKnown, offlineMode) {
+        remember(canEditMetadata, capabilitiesKnown, offlineMode) {
             ItemOverflowActionsHandler(
                 canEditMetadata = canEditMetadata,
-                canDeleteContent = canDeleteContent,
                 capabilitiesKnown = capabilitiesKnown,
                 offlineMode = offlineMode,
-                onRequestCapabilities = { latestOnRequest() },
                 onAction = { item, action -> latestOnAction(item, action) },
             )
         }
@@ -179,7 +173,6 @@ fun rememberItemOverflowActions(item: FindroidItem): List<ItemOverflowAction> {
     return itemOverflowActions(
         item = item,
         canEditMetadata = handler.canEditMetadata,
-        canDeleteContent = handler.canDeleteContent,
         offlineMode = handler.offlineMode,
     )
 }

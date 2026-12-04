@@ -8,7 +8,6 @@ import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.repository.UserDataWriteFailure
 import com.zhangwenkang.cinefin.repository.UserDataWriteOutcome
 import com.zhangwenkang.cinefin.repository.UserPolicyStore
-import com.zhangwenkang.cinefin.repository.canDeleteContent
 import com.zhangwenkang.cinefin.repository.canEditMetadata
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
@@ -24,7 +23,6 @@ import kotlinx.coroutines.launch
 data class ItemWriteCapabilities(
     val loaded: Boolean = false,
     val canEditMetadata: Boolean = false,
-    val canDeleteContent: Boolean = false,
 )
 
 /**
@@ -108,7 +106,6 @@ constructor(
             ItemWriteCapabilities(
                 loaded = access.isLoaded,
                 canEditMetadata = canEditMetadata(access.policy),
-                canDeleteContent = canDeleteContent(access.policy, libraryId = null),
             )
     }
 

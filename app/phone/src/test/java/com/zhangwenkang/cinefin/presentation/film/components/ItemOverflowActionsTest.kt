@@ -13,8 +13,7 @@ import org.junit.Test
 /**
  * 2.0.3-C：海报 / 详情页 ⋮ 菜单的可见性口径。
  *
- * 电影 / 单集按服务端条目级 `canDelete`；剧集 / 季没有该字段，退到账号级删除许可；编辑元数据恒为管理员专属； 离线模式两者都不出现；非影视条目（合集 / 书籍 / 音乐）永远不出
- * ⋮。
+ * 影视删除动作使用服务端条目权限，编辑元数据使用当前账户管理员权限。
  */
 class ItemOverflowActionsTest {
 
@@ -25,7 +24,6 @@ class ItemOverflowActionsTest {
             itemOverflowActions(
                 item = dummyMovie.copy(canDelete = true),
                 canEditMetadata = true,
-                canDeleteContent = false,
                 offlineMode = false,
             ),
         )
@@ -34,7 +32,6 @@ class ItemOverflowActionsTest {
             itemOverflowActions(
                 item = dummyMovie.copy(canDelete = false),
                 canEditMetadata = false,
-                canDeleteContent = true,
                 offlineMode = false,
             ),
         )
@@ -43,20 +40,18 @@ class ItemOverflowActionsTest {
             itemOverflowActions(
                 item = dummyEpisode.copy(canDelete = true),
                 canEditMetadata = false,
-                canDeleteContent = false,
                 offlineMode = false,
             ),
         )
     }
 
     @Test
-    fun `show and season fall back to the account delete permission`() {
+    fun `show and season gate delete on the server item flag`() {
         assertEquals(
             listOf(ItemOverflowAction.EditMetadata, ItemOverflowAction.Delete),
             itemOverflowActions(
-                item = dummyShow,
+                item = dummyShow.copy(canDelete = true),
                 canEditMetadata = true,
-                canDeleteContent = true,
                 offlineMode = false,
             ),
         )
@@ -65,16 +60,14 @@ class ItemOverflowActionsTest {
             itemOverflowActions(
                 item = dummyShow,
                 canEditMetadata = true,
-                canDeleteContent = false,
                 offlineMode = false,
             ),
         )
         assertEquals(
             listOf(ItemOverflowAction.Delete),
             itemOverflowActions(
-                item = dummySeason,
+                item = dummySeason.copy(canDelete = true),
                 canEditMetadata = false,
-                canDeleteContent = true,
                 offlineMode = false,
             ),
         )
@@ -86,16 +79,14 @@ class ItemOverflowActionsTest {
             itemOverflowActions(
                     item = dummyMovie.copy(canDelete = true),
                     canEditMetadata = true,
-                    canDeleteContent = true,
                     offlineMode = true,
                 )
                 .isEmpty()
         )
         assertTrue(
             itemOverflowActions(
-                    item = dummySeason,
+                    item = dummySeason.copy(canDelete = true),
                     canEditMetadata = true,
-                    canDeleteContent = true,
                     offlineMode = true,
                 )
                 .isEmpty()
@@ -110,7 +101,6 @@ class ItemOverflowActionsTest {
             itemOverflowActions(
                     item = collection,
                     canEditMetadata = true,
-                    canDeleteContent = true,
                     offlineMode = false,
                 )
                 .isEmpty()
@@ -131,7 +121,6 @@ class ItemOverflowActionsTest {
             itemOverflowActions(
                 item = dummyEpisode.copy(canDelete = true),
                 canEditMetadata = true,
-                canDeleteContent = false,
                 offlineMode = false,
             )
         assertEquals(ItemOverflowAction.EditMetadata, actions.first())

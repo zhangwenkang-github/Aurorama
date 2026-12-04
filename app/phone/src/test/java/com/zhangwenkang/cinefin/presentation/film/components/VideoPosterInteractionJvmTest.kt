@@ -45,10 +45,8 @@ class VideoPosterInteractionJvmTest {
             CinefinTheme {
                 ProvideItemOverflowActions(
                     canEditMetadata = false,
-                    canDeleteContent = false,
                     capabilitiesKnown = true,
                     offlineMode = false,
-                    onRequestCapabilities = {},
                     onAction = { _, selected -> action = selected },
                 ) {
                     ItemCard(
@@ -85,10 +83,8 @@ class VideoPosterInteractionJvmTest {
             CinefinTheme {
                 ProvideItemOverflowActions(
                     canEditMetadata = false,
-                    canDeleteContent = false,
                     capabilitiesKnown = false,
                     offlineMode = false,
-                    onRequestCapabilities = {},
                     onAction = { _, _ -> },
                 ) {
                     ItemCard(
@@ -111,10 +107,8 @@ class VideoPosterInteractionJvmTest {
             CinefinTheme {
                 ProvideItemOverflowActions(
                     canEditMetadata = false,
-                    canDeleteContent = false,
                     capabilitiesKnown = true,
                     offlineMode = false,
-                    onRequestCapabilities = {},
                     onAction = { _, _ -> },
                 ) {
                     ItemCard(

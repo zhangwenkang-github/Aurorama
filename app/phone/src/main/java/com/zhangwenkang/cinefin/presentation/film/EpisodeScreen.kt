@@ -284,12 +284,9 @@ private fun EpisodeScreenLayout(
                     // 2.0.3-C：详情页 ⋮（编辑元数据 / 删除）——动作沿用本页既有对话框与 ViewModel 事件流。
                     ProvideItemOverflowActions(
                         canEditMetadata = canEditMetadata,
-                        // 电影 / 单集按条目自身 `canDelete` 判定删除入口；账号级删除许可在这里不参与，传 false 保持行为不变。
-                        canDeleteContent = false,
                         // 权限快照就绪前不猜测入口；电影/单集的服务端 canDelete 与账号编辑权都确认后再显示。
                         capabilitiesKnown = canEditMetadataKnown,
                         offlineMode = offlineMode,
-                        onRequestCapabilities = {},
                         onAction = { _, action ->
                             when (action) {
                                 ItemOverflowAction.EditMetadata -> onEditMetadataClick()
