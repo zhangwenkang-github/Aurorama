@@ -141,8 +141,9 @@ class JellyfinRepositoryImpl(
 
     private var searchItemsIoDispatcher: CoroutineDispatcher = Dispatchers.IO
     private var searchItemsFetch: suspend (JellyfinApi, String, SearchScope) -> List<BaseItemDto> =
-        { api, query, scope ->
+        fetch@{ api, query, scope ->
             val itemTypes = SearchQueryRules.itemTypes(scope)
+            if (itemTypes.isEmpty()) return@fetch emptyList()
             api.itemsApi
                 .getItems(
                     api.userId!!,

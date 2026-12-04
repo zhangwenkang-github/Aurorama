@@ -332,6 +332,8 @@ fun FilmSearchBar(
                                             ItemCard(
                                                 item = result.item,
                                                 direction = Direction.VERTICAL,
+                                                videoPosterChrome =
+                                                    result.category == SearchCategory.VIDEO,
                                                 onClick = {
                                                     onAction(SearchAction.OnItemClick(result.item))
                                                 },
@@ -356,6 +358,8 @@ fun FilmSearchBar(
                                             ItemCard(
                                                 item = result.item,
                                                 direction = Direction.VERTICAL,
+                                                videoPosterChrome =
+                                                    result.category == SearchCategory.VIDEO,
                                                 onClick = {
                                                     onAction(SearchAction.OnItemClick(result.item))
                                                 },

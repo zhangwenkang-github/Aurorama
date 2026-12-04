@@ -977,7 +977,7 @@ fun NavigationRoot(
                         section = section,
                     )
                 )
-                if (key != NavEntryKey.Media || !libraryChildrenVisible) continue
+                if (key != NavEntryKey.Media || !hasMediaChildren) continue
 
                 val parentIndex = lastIndex
                 this[parentIndex] =
@@ -1021,6 +1021,8 @@ fun NavigationRoot(
                                 },
                             )
                     )
+
+                if (!libraryChildrenVisible) continue
 
                 for (library in navigationLibraries) {
                     add(
