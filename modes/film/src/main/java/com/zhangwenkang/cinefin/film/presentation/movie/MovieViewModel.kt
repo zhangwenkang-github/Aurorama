@@ -97,6 +97,10 @@ private constructor(
     private val _canEditMetadata = MutableStateFlow(false)
     val canEditMetadata = _canEditMetadata.asStateFlow()
 
+    /** 2.0.5：权限快照是否已按当前身份载入；未知时详情 ⋮ 首帧隐藏。 */
+    private val _canEditMetadataKnown = MutableStateFlow(false)
+    val canEditMetadataKnown = _canEditMetadataKnown.asStateFlow()
+
     /** W8-T6：编辑对话框预填快照；null = 服务器当前值未取到（字段禁用）。 */
     private val _metadataSnapshot = MutableStateFlow<ItemMetadataSnapshot?>(null)
     val metadataSnapshot = _metadataSnapshot.asStateFlow()
@@ -118,11 +122,24 @@ private constructor(
         if (policyStore != null) {
             viewModelScope.launch {
                 runCatching { policyStore.ensureLoaded() }
-                policyStore.access.collect { access ->
-                    _canEditMetadata.value = access.canEditMetadata()
-                }
+                policyStore.access.collect { publishPolicyAccess() }
             }
         }
+    }
+
+    /** 页面每次 RESUMED 时核对当前 (serverId, userId) 的权限，换号后不沿用旧快照。 */
+    fun refreshPermissionState() {
+        val policyStore = userPolicyStore ?: return
+        viewModelScope.launch {
+            runCatching { policyStore.ensureLoaded() }
+            publishPolicyAccess()
+        }
+    }
+
+    private fun publishPolicyAccess() {
+        val access = userPolicyStore?.current() ?: return
+        _canEditMetadataKnown.value = access.isLoaded
+        _canEditMetadata.value = access.canEditMetadata()
     }
 
     private val contentRequests = LatestContentRequest()

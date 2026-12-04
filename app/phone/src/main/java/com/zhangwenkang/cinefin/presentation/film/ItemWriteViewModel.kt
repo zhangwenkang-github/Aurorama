@@ -13,13 +13,14 @@ import com.zhangwenkang.cinefin.repository.canEditMetadata
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
-/** 2.0.3-F3：⋮ 菜单的账号能力快照；[loaded] = 权限已拉取（未拉取时入口按「可能可用」显示，点开才拉取）。 */
+/** 2.0.5：⋮ 菜单的账号能力快照；[loaded] = 当前身份权限已拉取，未拉取时入口保持隐藏。 */
 data class ItemWriteCapabilities(
     val loaded: Boolean = false,
     val canEditMetadata: Boolean = false,
@@ -32,7 +33,8 @@ data class ItemWriteCapabilities(
  * 与 MovieViewModel / EpisodeViewModel 里的同款动作是同一套仓库调用、同一套权限判定与结果事件： 删除走二次确认后 [deleteItem]，编辑先取服务器快照
  * [loadMetadataSnapshot] 再提交 [saveMetadata]。权限来自 [UserPolicyStore]（未拉取 / 换号后一律 fail-closed）。
  *
- * 2.0.3-F3：构造时不再拉取权限——页面可能只是浏览，[start] 由 ⋮ 菜单第一次被点开时调用，避免每个列表页常驻一次权限请求。
+ * 2.0.5：页面宿主在 RESUMED 时调用 [start]。权限按页面读取并复用 [UserPolicyStore] 的账号级缓存； 海报只消费同一份
+ * CompositionLocal，不会逐卡发请求。身份切换后的下一次 RESUMED 会重新核对当前键。
  */
 @HiltViewModel
 class ItemWriteViewModel
@@ -70,24 +72,44 @@ constructor(
     private val metadataEventsChannel = Channel<DetailWriteEvent>(Channel.BUFFERED)
     val metadataEvents = metadataEventsChannel.receiveAsFlow()
 
-    private var started = false
+    private var capabilityCollectionStarted = false
+    private var capabilityRefreshSerial = 0L
     private var metadataRequestSerial = 0L
 
-    /** 首次打开 ⋮ 菜单时调用：拉取权限并保持跟随（同一身份内不再重复请求）。 */
+    /** 页面 RESUMED 时调用：首次建立权限观察，并在当前身份内加载/复用账号权限。 */
     fun start() {
-        if (started) return
-        started = true
-        viewModelScope.launch {
-            runCatching { userPolicyStore.ensureLoaded() }
-            userPolicyStore.access.collect { access ->
-                _capabilities.value =
-                    ItemWriteCapabilities(
-                        loaded = access.isLoaded,
-                        canEditMetadata = canEditMetadata(access.policy),
-                        canDeleteContent = canDeleteContent(access.policy, libraryId = null),
-                    )
+        if (!capabilityCollectionStarted) {
+            capabilityCollectionStarted = true
+            viewModelScope.launch {
+                userPolicyStore.access.collect { publishCurrentCapabilities() }
             }
         }
+        refreshCapabilities()
+    }
+
+    private fun refreshCapabilities() {
+        val serial = ++capabilityRefreshSerial
+        viewModelScope.launch {
+            publishCurrentCapabilities()
+            try {
+                userPolicyStore.ensureLoaded()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // UserPolicyStore 已按 fail-closed 处理网络失败；这里仅保证本页不必等待异常。
+            }
+            if (serial == capabilityRefreshSerial) publishCurrentCapabilities()
+        }
+    }
+
+    private fun publishCurrentCapabilities() {
+        val access = userPolicyStore.current()
+        _capabilities.value =
+            ItemWriteCapabilities(
+                loaded = access.isLoaded,
+                canEditMetadata = canEditMetadata(access.policy),
+                canDeleteContent = canDeleteContent(access.policy, libraryId = null),
+            )
     }
 
     /** 删除服务器条目（调用方负责确认弹窗）；失败时本地不改动，不重取详情。 */

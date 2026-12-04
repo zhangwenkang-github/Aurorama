@@ -311,6 +311,7 @@ fun FavoritesScreen(
                                 ItemCard(
                                     item = item,
                                     direction = Direction.VERTICAL,
+                                    videoPosterChrome = true,
                                     onClick = {
                                         if (selection.selectionMode) {
                                             selection =

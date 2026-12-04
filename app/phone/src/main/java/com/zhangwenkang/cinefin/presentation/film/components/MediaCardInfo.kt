@@ -11,8 +11,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zhangwenkang.cinefin.core.R as CoreR
@@ -32,12 +38,13 @@ internal fun MediaCardInfo(
     item: FindroidItem,
     modifier: Modifier = Modifier,
     showRating: Boolean = true,
+    showYear: Boolean = true,
     extraMetaLine: String? = null,
     overflow: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalCinefinColors.current
     val rating = communityRatingBadgeText(item, showRating)
-    val year = item.productionYearOrNull()
+    val year = item.productionYearOrNull().takeIf { showYear }
     val episode = item as? FindroidEpisode
     val titleMinHeight =
         if (episode == null) {
@@ -123,6 +130,39 @@ internal fun MediaCardInfo(
                 menu()
             }
         }
+    }
+}
+
+/** 2.0.5：视频海报左上评分，无背景框；黑描边托住白色字形。 */
+@Composable
+internal fun VideoPosterRating(item: FindroidItem, modifier: Modifier = Modifier) {
+    val text = communityRatingBadgeText(item) ?: return
+    ContrastOutlinedText(
+        text = text,
+        style = CinefinType.LabelSmall,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun ContrastOutlinedText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
+    val density = LocalDensity.current
+    val outline = style.copy(drawStyle = Stroke(width = with(density) { 1.5.dp.toPx() }))
+    Box(modifier = modifier.semantics { contentDescription = text }) {
+        Text(
+            text = text,
+            style = outline,
+            color = Color.Black.copy(alpha = 0.88f),
+            maxLines = 1,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
+        Text(
+            text = text,
+            style = style,
+            color = Color.White,
+            maxLines = 1,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
 

@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -94,16 +95,12 @@ internal fun itemOverflowActions(
     }
 }
 
-/**
- * 2.0.3-F3：⋮ 键是否显示（纯函数，便于单测）。
- *
- * 权限未拉取时先按「可能可用」显示（点开菜单才拉取，见 [ItemOverflowActionsHandler.onRequestCapabilities]）； 拉取后没有任何可用项就彻底隐藏。
- */
+/** 2.0.5：⋮ 只在当前账户权限已知且该条目确有动作时显示，未知首帧保持隐藏。 */
 internal fun itemOverflowMenuVisible(
     supported: Boolean,
     capabilitiesKnown: Boolean,
     actions: List<ItemOverflowAction>,
-): Boolean = supported && (!capabilitiesKnown || actions.isNotEmpty())
+): Boolean = supported && capabilitiesKnown && actions.isNotEmpty()
 
 /** 2.0.3-F3：编辑对话框的打开条件——快照所属条目与请求条目一致，且该快照是最近一次请求的结果（首帧即正确快照， 不会被上一次 / 空快照重置输入）。 */
 internal fun shouldOpenMetadataEditor(
@@ -116,7 +113,7 @@ internal fun shouldOpenMetadataEditor(
 class ItemOverflowActionsHandler(
     val canEditMetadata: Boolean,
     val canDeleteContent: Boolean,
-    /** false = 权限尚未拉取：⋮ 先显示，点开时才请求（懒加载）。 */
+    /** false = 权限尚未拉取：⋮ 首帧隐藏，等页面级权限快照就绪。 */
     val capabilitiesKnown: Boolean,
     val offlineMode: Boolean,
     val onRequestCapabilities: () -> Unit,
@@ -201,8 +198,8 @@ fun rememberItemOverflowMenuVisible(item: FindroidItem): Boolean {
 /**
  * 海报卡 / 详情动作条共用的 ⋮ 键。
  *
- * [size] = 视觉圆直径（海报 32dp、动作条跟随键宽），[touchSize] = 触控面边长（统一 48dp）。 [onImage] = 压在海报 / 剧照上： 垫层按 2.0.3
- * 定稿走 **scrim 28%（`PlayerGlassAlpha`）+ `glassBorder`**； [outlined] = 动作条的 1dp 细描边圆形键。
+ * [size] = 视觉圆直径（海报 32dp、动作条跟随键宽），[touchSize] = 触控面边长（统一 48dp）。 [onImage] = 压在剧照上时使用白色内容；
+ * [contrastOutline] = 视频海报上的无底框样式，用深色外描边托住白色图标；[outlined] = 动作条的 1dp 细描边圆形键。
  */
 @Composable
 fun ItemOverflowMenu(
@@ -211,6 +208,7 @@ fun ItemOverflowMenu(
     size: Dp = 32.dp,
     touchSize: Dp = ItemOverflowMenuTouchSize,
     onImage: Boolean = false,
+    contrastOutline: Boolean = false,
     outlined: Boolean = false,
 ) {
     val handler = LocalItemOverflowActions.current ?: return
@@ -225,25 +223,27 @@ fun ItemOverflowMenu(
 
     val colors = LocalCinefinColors.current
     var expanded by remember(item.id) { mutableStateOf(false) }
-    // 权限未拉取时先记下「想打开」，拉取完成后按真实可见项再打开（不阻塞点击）。
-    var openWhenReady by remember(item.id) { mutableStateOf(false) }
-    LaunchedEffect(handler.capabilitiesKnown) {
-        if (openWhenReady && handler.capabilitiesKnown) {
-            expanded = actions.isNotEmpty()
-            openWhenReady = false
-        }
-    }
     val contentColor = if (onImage) Color.White else colors.onSurfaceVariant
     val description = stringResource(CoreR.string.title_more)
 
-    Box(modifier = modifier.size(touchSize), contentAlignment = Alignment.Center) {
+    Box(
+        modifier =
+            modifier
+                .size(touchSize)
+                .semantics {
+                    contentDescription = description
+                    role = Role.Button
+                }
+                .cinefinClickable { expanded = true },
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
             modifier =
                 Modifier.size(size)
                     .clip(CircleShape)
                     .then(
-                        if (onImage) {
-                            // 纯图标控件的图上垫层：scrim 28% + glassBorder（2.0.3-M1 定稿，与 ItemTopBar 同口径）。
+                        if (onImage && !contrastOutline) {
+                            // 剧照上的其他 ⋮ 沿用既有对比垫层；视频海报走无底框描边样式。
                             Modifier.background(
                                     colors.scrim.copy(alpha = CinefinTokens.PlayerGlassAlpha)
                                 )
@@ -255,24 +255,23 @@ fun ItemOverflowMenu(
                     .then(
                         if (outlined) Modifier.border(1.dp, colors.outline, CircleShape)
                         else Modifier
-                    )
-                    .semantics {
-                        contentDescription = description
-                        role = Role.Button
-                    }
-                    .cinefinClickable {
-                        if (handler.capabilitiesKnown) {
-                            expanded = true
-                        } else {
-                            openWhenReady = true
-                            handler.onRequestCapabilities()
-                        }
-                    },
+                    ),
             contentAlignment = Alignment.Center,
         ) {
-            // 语义由外层 Box 的 semantics 提供，图标本身不再暴露节点
+            // 语义与 48dp 点击面由外层 Box 提供，图标本身不再暴露节点。
             Box(Modifier.clearAndSetSemantics {}) {
-                CinefinMoreVertIcon(contentDescription = description, tint = contentColor)
+                if (contrastOutline) {
+                    CinefinMoreVertIcon(
+                        contentDescription = "",
+                        tint = Color.Black.copy(alpha = 0.90f),
+                        modifier =
+                            Modifier.graphicsLayer {
+                                scaleX = 1.16f
+                                scaleY = 1.16f
+                            },
+                    )
+                }
+                CinefinMoreVertIcon(contentDescription = "", tint = contentColor)
             }
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {

@@ -742,6 +742,7 @@ internal fun AggregatedVideoGrid(
                         item = loadedItem,
                         direction = Direction.VERTICAL,
                         showResumeProgress = showResumeProgress,
+                        videoPosterChrome = true,
                         // W74（#17）：无缩略图（家庭视频等）不再出纯黑卡——常驻「影视域图标 + 域色底」占位。
                         placeholderIconRes = videoItemPlaceholderIconRes(loadedItem),
                         onClick = {

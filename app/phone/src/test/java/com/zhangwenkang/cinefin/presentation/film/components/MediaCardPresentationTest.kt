@@ -26,6 +26,22 @@ class MediaCardPresentationTest {
     }
 
     @Test
+    fun `video poster overlay starts at 4dp and reserves the full menu target`() {
+        assertEquals(4f, VideoPosterOverlayInset.value, 0f)
+        assertEquals(0f, videoPosterOverlayReservedEnd(menuVisible = false).value, 0f)
+        assertEquals(52f, videoPosterOverlayReservedEnd(menuVisible = true).value, 0f)
+    }
+
+    @Test
+    fun `video poster chrome keeps the rating available without a date caption`() {
+        val movie = dummyMovie.copy(communityRating = 8.25f, productionYear = 2026)
+        val policy = videoPosterChromePolicy(item = movie, enabled = true)
+
+        assertEquals("★ 8.3", communityRatingBadgeText(movie, policy.showRatingOnPoster))
+        assertNull(policy.dateText(movie.productionYearOrNull()))
+    }
+
+    @Test
     fun `card rating text keeps AA contrast on every themed surface`() {
         CinefinThemes.map.forEach { (themeId, palette) ->
             listOf("dark" to palette.dark, "light" to palette.light).forEach { (mode, colors) ->

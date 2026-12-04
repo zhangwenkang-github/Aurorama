@@ -115,6 +115,7 @@ fun MovieScreen(
     val downloadStatusViewModel: DownloadStatusViewModel = hiltViewModel()
     val downloadBadges by downloadStatusViewModel.badges.collectAsStateWithLifecycle()
     val canEditMetadata by viewModel.canEditMetadata.collectAsStateWithLifecycle()
+    val canEditMetadataKnown by viewModel.canEditMetadataKnown.collectAsStateWithLifecycle()
     val metadataSnapshot by viewModel.metadataSnapshot.collectAsStateWithLifecycle()
     val metadataSnapshotLoading by viewModel.metadataSnapshotLoading.collectAsStateWithLifecycle()
     val metadataSaving by viewModel.metadataSaving.collectAsStateWithLifecycle()
@@ -123,6 +124,7 @@ fun MovieScreen(
 
     LifecycleResumeEffect(movieId) {
         viewModel.loadMovie(movieId = movieId)
+        viewModel.refreshPermissionState()
         onPauseOrDispose {}
     }
 
@@ -229,6 +231,7 @@ fun MovieScreen(
         offlineMode = isOfflineMode,
         onDeleteConfirmed = { viewModel.deleteItem() },
         canEditMetadata = canEditMetadata,
+        canEditMetadataKnown = canEditMetadataKnown,
         editMetadataSnapshot = metadataSnapshot,
         editMetadataDialogOpen = editMetadataDialogOpen,
         editMetadataSaving = metadataSaving,
@@ -261,6 +264,7 @@ private fun MovieScreenLayout(
     offlineMode: Boolean = false,
     onDeleteConfirmed: () -> Unit = {},
     canEditMetadata: Boolean = false,
+    canEditMetadataKnown: Boolean = false,
     editMetadataSnapshot: ItemMetadataSnapshot? = null,
     editMetadataDialogOpen: Boolean = false,
     editMetadataSaving: Boolean = false,
@@ -294,8 +298,8 @@ private fun MovieScreenLayout(
                         canEditMetadata = canEditMetadata,
                         // 电影 / 单集按条目自身 `canDelete` 判定删除入口；账号级删除许可在这里不参与，传 false 保持行为不变。
                         canDeleteContent = false,
-                        // 本页 ViewModel 进页即拉权限（既有行为），⋮ 直接按已知能力渲染。
-                        capabilitiesKnown = true,
+                        // 权限快照就绪前不猜测入口；电影/单集的服务端 canDelete 与账号编辑权都确认后再显示。
+                        capabilitiesKnown = canEditMetadataKnown,
                         offlineMode = offlineMode,
                         onRequestCapabilities = {},
                         onAction = { _, action ->

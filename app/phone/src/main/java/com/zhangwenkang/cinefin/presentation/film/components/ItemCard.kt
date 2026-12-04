@@ -30,7 +30,8 @@ import com.zhangwenkang.cinefin.models.FindroidItem
 /**
  * 栅格条目卡：宽度由栅格列决定（不再固定 150 / 260 / 184dp），版式随方向切换。
  *
- * Lumen 双层嵌套外壳 + 图上只留状态 / 进度；标题、年份、评分与更多菜单统一放在海报外信息区。
+ * Lumen 双层嵌套外壳 + 图上只留状态 / 进度；默认布局把标题、年份、评分与更多菜单放在海报外。 视频页、库内、收藏和后续搜索显式传 [videoPosterChrome]
+ * 时，日期移到详情，评分与菜单改到图上。
  *
  * [width] 只给**无界宽度的横排行**（LazyRow）用：那种场景下 `fillMaxWidth` 拿不到列宽， 卡片会按各自海报的固有尺寸排布，出现「一大一小」（W11
  * 反馈⑨季列表）。栅格 / 列表保持传 null 即可。
@@ -62,6 +63,8 @@ fun ItemCard(
     extraMetaLine: String? = null,
     /** 2.0.3-C：首页视频卡不显示评分；默认 true = 既有行为。 */
     showRating: Boolean = true,
+    /** 2.0.5：只在明确为视频浏览入口时启用图上评分/菜单，并隐藏图外日期；首页与其他既有海报保持默认。 */
+    videoPosterChrome: Boolean = false,
 ) {
     val colors = LocalCinefinColors.current
     WarnMissingOverflowHost(item)
@@ -69,6 +72,8 @@ fun ItemCard(
     val hovered by interactionSource.collectIsHoveredAsState()
     val pressed by interactionSource.collectIsPressedAsState()
     val overflowVisible = rememberItemOverflowMenuVisible(item)
+    val chrome = videoPosterChromePolicy(item = item, enabled = videoPosterChrome)
+    val overlayMenuVisible = chrome.showMenuOnPoster && overflowVisible
 
     Column(
         modifier =
@@ -111,29 +116,61 @@ fun ItemCard(
                     modifier = Modifier.align(Alignment.TopStart).padding(CinefinSpacing.Space3),
                 )
             }
+            if (chrome.showRatingOnPoster && showRating && !selectionMode) {
+                VideoPosterRating(
+                    item = item,
+                    modifier =
+                        Modifier.align(Alignment.TopStart)
+                            .padding(
+                                start = VideoPosterOverlayInset,
+                                top = VideoPosterOverlayInset,
+                            ),
+                )
+            }
             CardBadgeOverlay(
                 item = item,
                 downloadBadge = downloadBadge,
                 cornerPadding = CinefinSpacing.Space3,
+                bottomEndExtraBottom = videoPosterOverlayReservedEnd(overlayMenuVisible),
             )
             if (direction == Direction.HORIZONTAL || showResumeProgress) {
+                val verticalInsets =
+                    if (direction == Direction.HORIZONTAL) CinefinSpacing.Space3 else 0.dp
+                val reservedMenuEnd = videoPosterOverlayReservedEnd(overlayMenuVisible)
                 ProgressBar(
                     item = item,
                     modifier =
                         Modifier.align(Alignment.BottomStart)
-                            .padding(horizontal = CinefinSpacing.Space3)
-                            .padding(bottom = CinefinSpacing.Space3),
+                            .padding(
+                                start = verticalInsets,
+                                end =
+                                    if (direction == Direction.HORIZONTAL) {
+                                        reservedMenuEnd.coerceAtLeast(CinefinSpacing.Space3)
+                                    } else {
+                                        reservedMenuEnd
+                                    },
+                                bottom = verticalInsets,
+                            ),
                     fractionOverride =
                         if (showResumeProgress) item.homeVideoResumeFraction() else null,
+                )
+            }
+            if (overlayMenuVisible) {
+                ItemOverflowMenu(
+                    item = item,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(VideoPosterOverlayInset),
+                    onImage = true,
+                    contrastOutline = true,
                 )
             }
         }
         MediaCardInfo(
             item = item,
-            showRating = showRating,
+            showRating = showRating && !chrome.showRatingOnPoster,
+            showYear = chrome.showDateInCaption,
             extraMetaLine = extraMetaLine,
             overflow =
-                if (overflowVisible) {
+                if (!chrome.showMenuOnPoster && overflowVisible) {
                     {
                         ItemOverflowMenu(
                             item = item,
