@@ -36,6 +36,7 @@ import java.lang.reflect.Proxy
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -192,6 +193,54 @@ class MovieCatalogConsumerTest {
 
         assertEquals("retry-ok", viewModel.state.value.movie?.name)
         assertNull(viewModel.state.value.error)
+    }
+
+    @Test
+    fun `resume refresh keeps current movie visible until replacement arrives`() = runBlocking {
+        val refreshStarted = CompletableDeferred<Unit>()
+        val refreshResponse = CompletableDeferred<CatalogReadOutcome<FindroidMovie>>()
+        var requestCount = 0
+        val catalog = MovieCatalogPort(SCOPE)
+        catalog.movieResult = { query ->
+            when (++requestCount) {
+                1 ->
+                    available(
+                        scope = query.frozenScope,
+                        movie = movie(name = "before-playback", id = query.itemId),
+                    )
+                else -> {
+                    refreshStarted.complete(Unit)
+                    refreshResponse.await()
+                }
+            }
+        }
+        val viewModel =
+            installViewModel(
+                MovieViewModel(
+                        catalogReadPort = catalog,
+                        repository = repository(),
+                        appPreferences = appPreferences(),
+                        parseVideoMetadata = { metadata() },
+                        peopleDispatcher = Dispatchers.Unconfined,
+                    )
+                    .withUnconfinedViewModelScope()
+            )
+
+        viewModel.loadMovie(MOVIE_ID)
+        assertEquals("before-playback", viewModel.state.value.movie?.name)
+
+        viewModel.loadMovie(MOVIE_ID)
+        refreshStarted.await()
+        assertEquals("before-playback", viewModel.state.value.movie?.name)
+
+        refreshResponse.complete(
+            available(
+                scope = SCOPE,
+                movie = movie(name = "after-playback", id = MOVIE_ID),
+            )
+        )
+
+        assertEquals("after-playback", viewModel.state.value.movie?.name)
     }
 
     @Test

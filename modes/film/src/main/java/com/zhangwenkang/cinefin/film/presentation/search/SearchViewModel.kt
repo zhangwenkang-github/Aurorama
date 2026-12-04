@@ -53,8 +53,15 @@ constructor(
         query: String,
         scope: SearchScope = _state.value.scope,
         force: Boolean = false,
+        preserveVisibleResults: Boolean = false,
     ) {
         val request = SearchRequest(query = query, scope = scope)
+        val previousState = _state.value
+        val shouldPreserveVisibleResults =
+            preserveVisibleResults &&
+                request.query == previousState.query &&
+                request.scope == previousState.scope &&
+                previousState.results.isNotEmpty()
         currentJob?.cancel()
         catalogGuard.invalidate()
         currentJob = viewModelScope.launch {
@@ -119,8 +126,18 @@ constructor(
                     return@launch
                 }
 
-                // 新 query / scope 先清掉上一轮结果，避免旧域结果在新域短暂泄漏。
-                _state.emit(SearchState(loading = true, query = query, scope = scope))
+                if (shouldPreserveVisibleResults) {
+                    _state.emit(
+                        _state.value.copy(
+                            loading = true,
+                            serverFailed = false,
+                            localFailed = false,
+                        )
+                    )
+                } else {
+                    // 新 query / scope 先清掉上一轮结果，避免旧域结果在新域短暂泄漏。
+                    _state.emit(SearchState(loading = true, query = query, scope = scope))
+                }
                 val downloadRecords =
                     withContext(Dispatchers.IO) {
                         runCatching { downloader.downloadedMediaRecords() }
@@ -171,14 +188,25 @@ constructor(
                     completedScopeResolved = true
                 }
                 _state.emit(
-                    SearchState(
-                        results = outcome.results,
-                        loading = false,
-                        query = query,
-                        scope = scope,
-                        serverFailed = outcome.serverFailed,
-                        localFailed = outcome.localFailed,
-                    )
+                    if (
+                        shouldPreserveVisibleResults &&
+                            (outcome.serverFailed || outcome.localFailed)
+                    ) {
+                        _state.value.copy(
+                            loading = false,
+                            serverFailed = outcome.serverFailed,
+                            localFailed = outcome.localFailed,
+                        )
+                    } else {
+                        SearchState(
+                            results = outcome.results,
+                            loading = false,
+                            query = query,
+                            scope = scope,
+                            serverFailed = outcome.serverFailed,
+                            localFailed = outcome.localFailed,
+                        )
+                    }
                 )
             } catch (_: CancellationException) {} catch (_: Exception) {
                 if (!catalogGuard.isCurrent(requestGeneration)) return@launch
@@ -211,13 +239,21 @@ constructor(
                 }
                 clearCompletedRequest()
                 _state.emit(
-                    SearchState(
-                        loading = false,
-                        query = query,
-                        scope = scope,
-                        serverFailed = true,
-                        localFailed = true,
-                    )
+                    if (shouldPreserveVisibleResults) {
+                        _state.value.copy(
+                            loading = false,
+                            serverFailed = true,
+                            localFailed = true,
+                        )
+                    } else {
+                        SearchState(
+                            loading = false,
+                            query = query,
+                            scope = scope,
+                            serverFailed = true,
+                            localFailed = true,
+                        )
+                    }
                 )
             }
         }
@@ -239,7 +275,13 @@ constructor(
                         localFailed = false,
                     )
             }
-            is SearchAction.Search -> search(query = action.query, scope = _state.value.scope)
+            is SearchAction.Search -> {
+                val current = _state.value
+                if (current.loading && current.query == action.query) {
+                    return
+                }
+                search(query = action.query, scope = current.scope)
+            }
             is SearchAction.ChangeScope -> {
                 if (action.scope == _state.value.scope) return
                 currentJob?.cancel()
@@ -260,6 +302,15 @@ constructor(
             }
             SearchAction.Retry ->
                 search(query = _state.value.query, scope = _state.value.scope, force = true)
+            SearchAction.RefreshVisibleResults ->
+                if (_state.value.query.isNotBlank()) {
+                    search(
+                        query = _state.value.query,
+                        scope = _state.value.scope,
+                        force = true,
+                        preserveVisibleResults = true,
+                    )
+                }
             else -> Unit
         }
     }

@@ -14,9 +14,16 @@ import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import java.lang.reflect.Proxy
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -53,6 +60,62 @@ class EpisodeViewModelTest {
 
         assertEquals(episodeId, settled.episode?.id)
         assertEquals("prefs failed", settled.error?.message)
+    }
+
+    @Test
+    fun `resume refresh keeps current episode visible until replacement arrives`() = runBlocking {
+        val episodeId = UUID.randomUUID()
+        val refreshStarted = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
+        val repositoryScope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
+        val calls = AtomicInteger(0)
+        val repository =
+            Proxy.newProxyInstance(
+                JellyfinRepository::class.java.classLoader,
+                arrayOf(JellyfinRepository::class.java),
+            ) { proxy, method, args ->
+                when (method.name) {
+                    "getEpisode" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val continuation = args!!.last() as Continuation<FindroidEpisode>
+                        repositoryScope.launch {
+                            val episode =
+                                if (calls.incrementAndGet() == 1) {
+                                    episode(episodeId)
+                                } else {
+                                    refreshStarted.complete(Unit)
+                                    releaseRefresh.await()
+                                    episode(episodeId).copy(played = true)
+                                }
+                            continuation.resumeWith(Result.success(episode))
+                        }
+                        COROUTINE_SUSPENDED
+                    }
+                    "toString" -> "EpisodeViewModelResumeRefreshTestRepository"
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "equals" -> proxy === args?.firstOrNull()
+                    else -> throw AssertionError("Unexpected repository call: ${method.name}")
+                }
+            } as JellyfinRepository
+        val viewModel =
+            EpisodeViewModel(
+                repository = repository,
+                appPreferences = workingPreferences(),
+                videoMetadataParser = VideoMetadataParser,
+            )
+
+        viewModel.loadEpisode(episodeId)
+        withTimeout(5_000) { viewModel.state.first { it.episode?.played == false } }
+
+        viewModel.loadEpisode(episodeId)
+        refreshStarted.await()
+        assertEquals(false, viewModel.state.value.episode?.played)
+
+        releaseRefresh.complete(Unit)
+        val refreshed = withTimeout(5_000) { viewModel.state.first { it.episode?.played == true } }
+
+        assertEquals(episodeId, refreshed.episode?.id)
+        repositoryScope.cancel()
     }
 
     @Test
@@ -229,6 +292,23 @@ class EpisodeViewModelTest {
                 when (method.name) {
                     "getBoolean",
                     "edit" -> throw IllegalStateException("prefs failed")
+                    "toString" -> "EpisodeViewModelTestPreferences"
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "equals" -> proxy === args?.firstOrNull()
+                    else -> throw AssertionError("Unexpected preference call: ${method.name}")
+                }
+            } as SharedPreferences
+        return AppPreferences(preferences)
+    }
+
+    private fun workingPreferences(): AppPreferences {
+        val preferences =
+            Proxy.newProxyInstance(
+                SharedPreferences::class.java.classLoader,
+                arrayOf(SharedPreferences::class.java),
+            ) { proxy, method, args ->
+                when (method.name) {
+                    "getBoolean" -> args?.getOrNull(1) ?: false
                     "toString" -> "EpisodeViewModelTestPreferences"
                     "hashCode" -> System.identityHashCode(proxy)
                     "equals" -> proxy === args?.firstOrNull()

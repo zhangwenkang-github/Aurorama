@@ -17,6 +17,9 @@ sealed interface SearchAction {
     /** W82 #25：错误态重试当前查询。 */
     data object Retry : SearchAction
 
+    /** 播放 / 收藏变化后静默刷新当前结果，旧画面与滚动位置保持到新结果就位。 */
+    data object RefreshVisibleResults : SearchAction
+
     data class OnItemClick(val item: FindroidItem) : SearchAction
 
     /** W43：点击本地条目（视频 → 播放器；书籍 → 阅读器；音乐 → 音乐播放链路）。 */

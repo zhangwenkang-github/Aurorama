@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewScreenSizes
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zhangwenkang.cinefin.PlayerActivity
 import com.zhangwenkang.cinefin.core.R as CoreR
@@ -105,10 +106,12 @@ fun EpisodeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val viewLabel = stringResource(CoreR.string.snackbar_view)
 
-    LaunchedEffect(true) {
+    LifecycleResumeEffect(episodeId) {
         viewModel.loadEpisode(episodeId = episodeId)
-        detailDownloadViewModel.refresh()
+        onPauseOrDispose {}
     }
+
+    LaunchedEffect(true) { detailDownloadViewModel.refresh() }
 
     LaunchedEffect(state.episode) {
         state.episode?.let { episode -> downloaderViewModel.update(episode) }

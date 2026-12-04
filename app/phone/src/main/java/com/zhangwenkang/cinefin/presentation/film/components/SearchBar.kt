@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zhangwenkang.cinefin.core.R as CoreR
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinEmptyState
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinFilterChip
@@ -67,6 +68,7 @@ import com.zhangwenkang.cinefin.presentation.utils.GridCellsAdaptiveWithMinColum
 import com.zhangwenkang.cinefin.presentation.utils.rememberPageGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberSafePadding
 import com.zhangwenkang.cinefin.repository.SearchScope
+import com.zhangwenkang.cinefin.repository.UserDataEvents
 import com.zhangwenkang.cinefin.utils.DownloadMediaKind
 import com.zhangwenkang.cinefin.utils.DownloadMediaRecord
 import java.util.UUID
@@ -89,6 +91,7 @@ fun FilmSearchBar(
     val focusRequester = remember { FocusRequester() }
     val safePadding = rememberSafePadding()
     val gridState = rememberLazyGridState()
+    val playbackVersion by UserDataEvents.playbackVersion.collectAsStateWithLifecycle()
 
     val query = state.query
     // 只在本页首次进入时自动聚焦；从结果详情返回时不重开输入法（否则系统返回要先收键盘）。
@@ -135,8 +138,12 @@ fun FilmSearchBar(
         onAction(SearchAction.Search(query))
     }
 
+    LaunchedEffect(playbackVersion) {
+        if (query.isNotBlank()) onAction(SearchAction.RefreshVisibleResults)
+    }
+
     // W60b：收藏变更后重跑当前查询，搜索结果卡片的收藏角标即时一致。
-    FavoriteChangeEffect { if (query.isNotBlank()) onAction(SearchAction.Search(query)) }
+    FavoriteChangeEffect { if (query.isNotBlank()) onAction(SearchAction.RefreshVisibleResults) }
 
     SearchBar(
         inputField = {

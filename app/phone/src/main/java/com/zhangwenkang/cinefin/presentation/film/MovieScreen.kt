@@ -34,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewScreenSizes
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.core.layout.WindowSizeClass
 import com.zhangwenkang.cinefin.PlayerActivity
@@ -120,7 +121,10 @@ fun MovieScreen(
     var editMetadataDialogOpen by remember { mutableStateOf(false) }
     var editMetadataRequested by remember { mutableStateOf(false) }
 
-    LaunchedEffect(true) { viewModel.loadMovie(movieId = movieId) }
+    LifecycleResumeEffect(movieId) {
+        viewModel.loadMovie(movieId = movieId)
+        onPauseOrDispose {}
+    }
 
     LaunchedEffect(state.movie) { state.movie?.let { movie -> downloaderViewModel.update(movie) } }
 

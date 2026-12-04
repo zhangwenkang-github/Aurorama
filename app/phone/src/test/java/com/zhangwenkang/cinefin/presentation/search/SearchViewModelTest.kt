@@ -456,6 +456,89 @@ class SearchViewModelTest {
         }
 
     @Test
+    fun `playback refresh keeps current results until replacement arrives`() =
+        runTest(mainDispatcher.scheduler) {
+            val refreshStarted = CompletableDeferred<Unit>()
+            val refreshResponse = CompletableDeferred<CatalogReadOutcome<List<FindroidItem>>>()
+            var serverSearchCalls = 0
+            val viewModel =
+                viewModel(
+                    onServerSearch = {
+                        when (++serverSearchCalls) {
+                            1 -> available(listOf(folder("before-playback")))
+                            else -> {
+                                refreshStarted.complete(Unit)
+                                refreshResponse.await()
+                            }
+                        }
+                    }
+                )
+
+            viewModel.onAction(SearchAction.UpdateQuery("sample"))
+            viewModel.onAction(SearchAction.Search("sample"))
+            viewModel.state.first {
+                it.query == "sample" &&
+                    !it.loading &&
+                    it.serverItems.singleOrNull()?.name == "before-playback"
+            }
+            viewModel.currentJob?.join()
+
+            viewModel.onAction(SearchAction.RefreshVisibleResults)
+            refreshStarted.await()
+
+            assertTrue(viewModel.state.value.loading)
+            assertEquals(
+                listOf("before-playback"),
+                viewModel.state.value.serverItems.map { it.name },
+            )
+
+            refreshResponse.complete(
+                available(listOf(folder("after-playback")), contentGeneration = 2L)
+            )
+            viewModel.currentJob?.join()
+
+            assertEquals(
+                listOf("after-playback"),
+                viewModel.state.value.serverItems.map { it.name },
+            )
+            assertFalse(viewModel.state.value.loading)
+        }
+
+    @Test
+    fun `playback refresh failure keeps current results`() =
+        runTest(mainDispatcher.scheduler) {
+            var serverSearchCalls = 0
+            val viewModel =
+                viewModel(
+                    onServerSearch = {
+                        when (++serverSearchCalls) {
+                            1 -> available(listOf(folder("still-visible")))
+                            else -> throw IllegalStateException("offline")
+                        }
+                    }
+                )
+
+            viewModel.onAction(SearchAction.UpdateQuery("sample"))
+            viewModel.onAction(SearchAction.Search("sample"))
+            viewModel.state.first {
+                it.query == "sample" &&
+                    !it.loading &&
+                    it.serverItems.singleOrNull()?.name == "still-visible"
+            }
+            viewModel.currentJob?.join()
+
+            viewModel.onAction(SearchAction.RefreshVisibleResults)
+            viewModel.currentJob?.join()
+
+            assertEquals(
+                listOf("still-visible"),
+                viewModel.state.value.serverItems.map { it.name },
+            )
+            assertTrue(viewModel.state.value.serverFailed)
+            assertFalse(viewModel.state.value.loading)
+        }
+
+    @Test
     fun `无身份时不得发起搜索并以可解释失败结束`() =
         runTest(mainDispatcher.scheduler) {
             var searchCalls = 0
