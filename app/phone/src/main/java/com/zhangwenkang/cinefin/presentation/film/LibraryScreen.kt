@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +56,7 @@ import com.zhangwenkang.cinefin.core.presentation.downloader.DownloadPrecheckRul
 import com.zhangwenkang.cinefin.core.presentation.dummy.dummyMovies
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinTheme
+import com.zhangwenkang.cinefin.core.presentation.theme.CinefinType
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalCinefinColors
 import com.zhangwenkang.cinefin.film.R as FilmR
 import com.zhangwenkang.cinefin.film.presentation.detail.DetailDownloadRules
@@ -127,6 +129,25 @@ private const val DETAIL_PREFETCH_COUNT = 6
 /** 2.0.2 D3：内容流首个 header 项（书架「最近阅读 / 本地书籍」）的固定 key，跨刷新保持身份。 */
 private const val LIBRARY_HEADER_ITEM_KEY = "library-header-item"
 
+internal fun bookshelfSectionTitle(tab: LibraryTab, libraryName: String): String =
+    when (tab) {
+        LibraryTab.Library -> libraryName
+        LibraryTab.Suggestions -> "建议阅读"
+        LibraryTab.Genres -> "类型"
+        else -> libraryName
+    }
+
+@Composable
+private fun LibrarySectionHeading(text: String) {
+    val colors = LocalCinefinColors.current
+    Text(
+        text = text,
+        style = CinefinType.HeadlineSmall,
+        color = colors.onSurface,
+        modifier = Modifier.padding(top = CinefinSpacing.Space1),
+    )
+}
+
 /**
  * 库内容页（视频库 / 书籍库 / 书架共用同一份实现，W54-B 扩展头部）。
  *
@@ -144,6 +165,8 @@ fun LibraryScreen(
     viewModel: LibraryViewModel = hiltViewModel(),
     /** 顶层模式（书架 Tab 落点，W8-R3）：顶栏显示侧栏入口 +「书架」，**不显示返回箭头与库名**； false = 二级库内容页（从媒体库点库卡进入）：返回箭头 + 库名。 */
     topLevel: Boolean = false,
+    /** 书架 B01：分类收成单个当前图标，并使用三列书封 / 书架标题层级；视频库保持现版。 */
+    bookshelfPresentation: Boolean = false,
     /** 侧栏入口（仅顶层模式使用）。 */
     onOpenDrawer: (() -> Unit)? = null,
     /** 临时库视图（W53 追加）：非空 = 顶栏显示「返回默认 ×」胶囊（一键回默认书架 / 库）。 */
@@ -194,6 +217,7 @@ fun LibraryScreen(
             libraryName = libraryName,
             libraryType = libraryType,
             topLevel = topLevel,
+            bookshelfPresentation = bookshelfPresentation,
             onOpenDrawer = onOpenDrawer,
             onBackToDefault = onBackToDefault,
             topBarActions = topBarActions,
@@ -231,6 +255,7 @@ private fun LibraryScreenLayout(
     libraryName: String,
     libraryType: CollectionType,
     topLevel: Boolean,
+    bookshelfPresentation: Boolean,
     onOpenDrawer: (() -> Unit)?,
     onBackToDefault: (() -> Unit)? = null,
     topBarActions: @Composable RowScope.() -> Unit = {},
@@ -289,10 +314,12 @@ private fun LibraryScreenLayout(
             CollectionType.Playlists -> 300.dp
             else -> 176.dp
         }
+    val effectiveMinColumnSize = if (bookshelfPresentation) 128.dp else minColumnSize
+    val effectiveMinColumns = if (bookshelfPresentation) 3 else 2
     // 骨架屏列数：与真实栅格的窗口分级保持同一量级（骨架只是"格子的节奏"，不追求逐像素一致）
     val skeletonColumns =
         when (val widthDp = LocalConfiguration.current.screenWidthDp) {
-            in 0..599 -> 2
+            in 0..599 -> if (bookshelfPresentation) 3 else 2
             in 600..839 -> 3
             in 840..1199 -> 4
             else -> if (widthDp >= 1600) 6 else 5
@@ -489,6 +516,7 @@ private fun LibraryScreenLayout(
                 viewMode = state.viewMode,
                 spec = toolbarSpec,
                 filterActive = state.filter != null,
+                singleCategoryMenu = bookshelfPresentation,
                 onSelectTab = { onAction(LibraryAction.SelectTab(it)) },
                 onViewModeChange = { onAction(LibraryAction.SelectViewMode(it)) },
                 onSortClick = { showSortPanel = true },
@@ -542,6 +570,13 @@ private fun LibraryScreenLayout(
                         // 2.0.2 D3：书架增强头部入流——作为首项随内容滚走，空列表时不插该项。
                         headerContent?.let { header ->
                             item(key = LIBRARY_HEADER_ITEM_KEY) { header(PaddingValues(0.dp)) }
+                        }
+                        if (bookshelfPresentation) {
+                            item(key = "bookshelf-heading-${state.tab.name}") {
+                                LibrarySectionHeading(
+                                    text = bookshelfSectionTitle(state.tab, libraryName)
+                                )
+                            }
                         }
                         items(count = items.itemCount, key = items.itemKey { it.id }) { index ->
                             val item = items[index]
@@ -610,8 +645,8 @@ private fun LibraryScreenLayout(
                     LazyVerticalGrid(
                         columns =
                             GridCellsAdaptiveWithMinColumns(
-                                minSize = minColumnSize,
-                                minColumns = 2,
+                                minSize = effectiveMinColumnSize,
+                                minColumns = effectiveMinColumns,
                             ),
                         modifier = Modifier.fillMaxSize(),
                         state = libraryGridState,
@@ -626,6 +661,16 @@ private fun LibraryScreenLayout(
                                 span = { GridItemSpan(maxLineSpan) },
                             ) {
                                 header(PaddingValues(0.dp))
+                            }
+                        }
+                        if (bookshelfPresentation) {
+                            item(
+                                key = "bookshelf-heading-${state.tab.name}",
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) {
+                                LibrarySectionHeading(
+                                    text = bookshelfSectionTitle(state.tab, libraryName)
+                                )
                             }
                         }
                         items(count = items.itemCount, key = items.itemKey { it.id }) { index ->
@@ -675,6 +720,9 @@ private fun LibraryScreenLayout(
                                     },
                                     // W6-T10：书架条目附加信息（作者 · 进度）。
                                     extraMetaLine = shelfMetaLine(loadedItem),
+                                    captionTopSpacing =
+                                        if (bookshelfPresentation) CinefinSpacing.Space2
+                                        else CinefinSpacing.Space3,
                                     onLongClick =
                                         if (onItemLongPress != null) {
                                             { onItemLongPress(loadedItem) }
@@ -711,6 +759,16 @@ private fun LibraryScreenLayout(
                                 header(PaddingValues(0.dp))
                             }
                         }
+                        if (bookshelfPresentation) {
+                            item(
+                                key = "bookshelf-heading-${state.tab.name}",
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) {
+                                LibrarySectionHeading(
+                                    text = bookshelfSectionTitle(state.tab, libraryName)
+                                )
+                            }
+                        }
                         items(count = state.tags.size, key = { index -> state.tags[index].id }) {
                             index ->
                             val tag = state.tags[index]
@@ -730,6 +788,13 @@ private fun LibraryScreenLayout(
                     ) {
                         headerContent?.let { header ->
                             item(key = LIBRARY_HEADER_ITEM_KEY) { header(PaddingValues(0.dp)) }
+                        }
+                        if (bookshelfPresentation) {
+                            item(key = "bookshelf-heading-${state.tab.name}") {
+                                LibrarySectionHeading(
+                                    text = bookshelfSectionTitle(state.tab, libraryName)
+                                )
+                            }
                         }
                         items(count = tabItems.size, key = { index -> tabItems[index].id }) { index
                             ->
@@ -758,8 +823,8 @@ private fun LibraryScreenLayout(
                     LazyVerticalGrid(
                         columns =
                             GridCellsAdaptiveWithMinColumns(
-                                minSize = minColumnSize,
-                                minColumns = 2,
+                                minSize = effectiveMinColumnSize,
+                                minColumns = effectiveMinColumns,
                             ),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = contentPadding,
@@ -772,6 +837,16 @@ private fun LibraryScreenLayout(
                                 span = { GridItemSpan(maxLineSpan) },
                             ) {
                                 header(PaddingValues(0.dp))
+                            }
+                        }
+                        if (bookshelfPresentation) {
+                            item(
+                                key = "bookshelf-heading-${state.tab.name}",
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) {
+                                LibrarySectionHeading(
+                                    text = bookshelfSectionTitle(state.tab, libraryName)
+                                )
                             }
                         }
                         items(count = tabItems.size, key = { index -> tabItems[index].id }) { index
@@ -795,6 +870,9 @@ private fun LibraryScreenLayout(
                                 },
                                 // W6-T10：书架条目附加信息（作者 · 进度）。
                                 extraMetaLine = shelfMetaLine(item),
+                                captionTopSpacing =
+                                    if (bookshelfPresentation) CinefinSpacing.Space2
+                                    else CinefinSpacing.Space3,
                                 downloadBadge = downloadBadges[item.id] ?: DownloadBadgeInfo(),
                             )
                         }
@@ -1043,6 +1121,7 @@ private fun LibraryScreenLayoutPreview() {
             libraryName = "Movies",
             libraryType = CollectionType.Movies,
             topLevel = false,
+            bookshelfPresentation = false,
             onOpenDrawer = null,
             state = LibraryState(items = items, tabs = libraryTabs(CollectionType.Movies)),
             onAction = {},

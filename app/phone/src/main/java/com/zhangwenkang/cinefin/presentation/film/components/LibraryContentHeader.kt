@@ -30,15 +30,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zhangwenkang.cinefin.core.R as CoreR
+import com.zhangwenkang.cinefin.core.presentation.components.CinefinCategoryMenu
+import com.zhangwenkang.cinefin.core.presentation.components.CinefinCategoryMenuOption
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinFilterChip
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinLibraryTabs
-import com.zhangwenkang.cinefin.core.presentation.components.CinefinMoreVertIcon
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinSelectIndicator
 import com.zhangwenkang.cinefin.core.presentation.components.cinefinClickable
 import com.zhangwenkang.cinefin.core.presentation.components.cinefinSelectable
@@ -100,6 +99,7 @@ fun LibraryTabsRow(
     viewMode: LibraryViewMode,
     spec: LibraryToolbarSpec,
     filterActive: Boolean,
+    singleCategoryMenu: Boolean = false,
     onSelectTab: (LibraryTab) -> Unit,
     onViewModeChange: (LibraryViewMode) -> Unit,
     onSortClick: () -> Unit,
@@ -108,18 +108,36 @@ fun LibraryTabsRow(
 ) {
     val colors = LocalCinefinColors.current
     Row(
-        modifier = modifier.fillMaxWidth().height(LibraryTabsRowHeight),
+        modifier =
+            modifier.fillMaxWidth().height(if (singleCategoryMenu) 48.dp else LibraryTabsRowHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 页边距由调用方给（安全区 + pageGutter），标签自身不再叠一层 gutter。
-        CinefinLibraryTabs(
-            items = tabs,
-            selected = selected,
-            onSelect = onSelectTab,
-            label = { tab -> libraryTabLabel(tab, libraryName) },
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(0.dp),
-        )
+        if (singleCategoryMenu) {
+            val options = tabs.map { tab ->
+                CinefinCategoryMenuOption(
+                    id = tab.name,
+                    label = libraryTabLabel(tab, libraryName),
+                    iconRes = libraryTabCategoryIconRes(tab),
+                )
+            }
+            CinefinCategoryMenu(
+                categoryLabel = stringResource(CoreR.string.title_book_shelf),
+                selectedId = selected.name,
+                options = options,
+                onSelect = { id -> tabs.firstOrNull { it.name == id }?.let(onSelectTab) },
+            )
+            Spacer(Modifier.weight(1f))
+        } else {
+            CinefinLibraryTabs(
+                items = tabs,
+                selected = selected,
+                onSelect = onSelectTab,
+                label = { tab -> libraryTabLabel(tab, libraryName) },
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(0.dp),
+            )
+        }
         if (countText.isNotEmpty()) {
             Text(
                 text = countText,
@@ -155,8 +173,9 @@ fun LibraryTabsRow(
             )
         }
         if (spec.showFilter) {
-            // ⋮ 收纳筛选：一键直达既有筛选面板，筛选生效时换强调色（行为与原工具行同）。
-            LibraryOverflowKey(
+            // 漏斗直达既有筛选面板，筛选生效时换强调色（行为与原工具行同）。
+            LibraryHeaderIconKey(
+                icon = CoreR.drawable.ic_filter_funnel,
                 contentDescription = stringResource(FilmR.string.library_filter),
                 tint = if (filterActive) navSelectedContent(colors) else colors.onSurfaceVariant,
                 onClick = onFilterClick,
@@ -171,8 +190,8 @@ private fun LibraryHeaderIconKey(
     @DrawableRes icon: Int,
     contentDescription: String,
     onClick: () -> Unit,
+    tint: Color = LocalCinefinColors.current.onSurfaceVariant,
 ) {
-    val colors = LocalCinefinColors.current
     Box(
         modifier =
             Modifier.size(LibraryHeaderIconKeySize)
@@ -183,34 +202,21 @@ private fun LibraryHeaderIconKey(
         Icon(
             painter = painterResource(icon),
             contentDescription = contentDescription,
-            tint = colors.onSurfaceVariant,
+            tint = tint,
             modifier = Modifier.size(24.dp),
         )
     }
 }
 
-/** 标签行右侧「⋮」键（2.0.3 起统一走共享 24dp 矢量图标 CinefinMoreVertIcon）。 */
-@Composable
-private fun LibraryOverflowKey(
-    contentDescription: String,
-    tint: Color,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier =
-            Modifier.size(LibraryHeaderIconKeySize)
-                .clip(CinefinShapes.Button)
-                .cinefinClickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier =
-                Modifier.clearAndSetSemantics { this.contentDescription = contentDescription }
-        ) {
-            CinefinMoreVertIcon(contentDescription = contentDescription, tint = tint)
-        }
+internal fun libraryTabCategoryIconRes(tab: LibraryTab): Int =
+    when (tab) {
+        LibraryTab.Library -> CoreR.drawable.ic_book
+        LibraryTab.Suggestions -> CoreR.drawable.ic_sparkles
+        LibraryTab.Genres -> CoreR.drawable.ic_view_grid
+        LibraryTab.Studios -> CoreR.drawable.ic_library
+        LibraryTab.Upcoming -> CoreR.drawable.ic_arrow_down_up
+        LibraryTab.Episodes -> CoreR.drawable.ic_video
     }
-}
 
 /** 生效中的筛选 / 库内过滤 chips（点一下即清除）；为空时不占高度。 */
 @Composable

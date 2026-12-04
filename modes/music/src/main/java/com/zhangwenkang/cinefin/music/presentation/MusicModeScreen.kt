@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -36,8 +37,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,6 +50,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -128,18 +134,22 @@ import com.zhangwenkang.cinefin.core.presentation.components.CinefinBatchBar
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinButton
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinButtonSize
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinButtonVariant
+import com.zhangwenkang.cinefin.core.presentation.components.CinefinCategoryMenu
+import com.zhangwenkang.cinefin.core.presentation.components.CinefinCategoryMenuOption
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinEmptyState
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinIconButton
-import com.zhangwenkang.cinefin.core.presentation.components.CinefinLibraryTabs
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinListRow
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinMoreVertIcon
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinPageTopBar
+import com.zhangwenkang.cinefin.core.presentation.components.CinefinSelectIndicator
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinSleepTimerOptions
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinSnackbarHost
+import com.zhangwenkang.cinefin.core.presentation.components.CinefinSourceBadge
 import com.zhangwenkang.cinefin.core.presentation.components.DownloadSnackbarDuration
 import com.zhangwenkang.cinefin.core.presentation.components.LibrarySelectorChip
 import com.zhangwenkang.cinefin.core.presentation.components.LibrarySelectorOption
 import com.zhangwenkang.cinefin.core.presentation.components.cinefinLibraryGutter
+import com.zhangwenkang.cinefin.core.presentation.components.cinefinSelectable
 import com.zhangwenkang.cinefin.core.presentation.components.navSelectedContent
 import com.zhangwenkang.cinefin.core.presentation.downloader.DownloadPrecheckContent
 import com.zhangwenkang.cinefin.core.presentation.downloader.DownloadPrecheckDialog
@@ -182,6 +192,32 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal object MusicSongActionsAccessibility {
     val contentDescriptionRes: Int = CoreR.string.music_song_actions
 }
+
+internal data class MusicCategoryMenuEntry(
+    val tab: MusicTab,
+    val label: String,
+    @DrawableRes val iconRes: Int,
+)
+
+internal fun musicCategoryMenuEntries(): List<MusicCategoryMenuEntry> =
+    listOf(
+        MusicCategoryMenuEntry(MusicTab.SUGGESTIONS, "建议", CoreR.drawable.ic_sparkles),
+        MusicCategoryMenuEntry(MusicTab.SONGS, "歌曲", CoreR.drawable.ic_music),
+        MusicCategoryMenuEntry(MusicTab.ALBUMS, "专辑", R.drawable.ic_music_album),
+        MusicCategoryMenuEntry(MusicTab.ARTISTS, "艺术家", CoreR.drawable.ic_user),
+        MusicCategoryMenuEntry(MusicTab.PLAYLISTS, "歌单", CoreR.drawable.ic_playlist),
+    )
+
+internal data class MusicCoverGridSpec(
+    val columns: Int,
+    val horizontalPadding: Dp = CinefinSpacing.Space4,
+    val horizontalGap: Dp = CinefinSpacing.Space3,
+    val verticalGap: Dp = CinefinSpacing.Space6,
+    val artworkAspectRatio: Float = 1f,
+)
+
+internal fun musicCoverGridSpec(screenWidthDp: Int): MusicCoverGridSpec =
+    MusicCoverGridSpec(columns = if (screenWidthDp < 600) 3 else 5)
 
 /** 队列行高（拖动换算基准）：面板内所有行等高，拖动位移才能按整数行对齐。 */
 private val QueueRowHeight = 72.dp
@@ -1591,6 +1627,7 @@ private fun MusicPageOverflowMenu(
                         MusicToolbarMenuItem(
                             text = stringResource(R.string.music_menu_source_filter),
                             trailingText = sourceFilter.label,
+                            iconRes = CoreR.drawable.ic_filter_funnel,
                             onClick = { page = MusicToolbarMenuPage.SOURCE },
                         )
                         MusicToolbarMenuItem(
@@ -1607,11 +1644,13 @@ private fun MusicPageOverflowMenu(
                             text = stringResource(R.string.music_menu_sort),
                             trailingText =
                                 "${sortKey.label} ${musicSongSortDirectionLabel(sortAscending)}",
+                            iconRes = CoreR.drawable.ic_arrow_down_up,
                             onClick = { page = MusicToolbarMenuPage.SORT },
                         )
                         MusicToolbarMenuItem(
                             text = stringResource(R.string.music_menu_filter),
                             trailingText = if (favoritesOnly) "收藏" else null,
+                            iconRes = CoreR.drawable.ic_filter_funnel,
                             onClick = { page = MusicToolbarMenuPage.FILTER },
                         )
                         MusicToolbarMenuItem(
@@ -1716,9 +1755,7 @@ private fun MusicPageOverflowMenu(
 }
 
 /**
- * 2.0.2 D2：音乐页第二行 = 轻量文本标签行（[CinefinLibraryTabs]）+ 库选择 chip（compact）。
- *
- * 窄屏 5 个标签靠横滑兜底（不再压缩成 44dp 重容器分段控件）。2.0.3 D Bug 7：本行原有的第二个 ⋮ 已并入顶栏单入口， 批量多选态由批量条接管。
+ * 音乐页第二行 = 当前分类图标 + 库选择 chip。分类图标打开完整五类菜单，选择仍走原有 [MusicModeViewModel.selectTab]，因此既有分类持久化与加载逻辑不变。
  */
 @Composable
 private fun MusicTabsRow(
@@ -1730,23 +1767,30 @@ private fun MusicTabsRow(
     showLibrarySelector: Boolean,
     onSelectMusicLibrary: (UUID?) -> Unit,
 ) {
+    val entries = musicCategoryMenuEntries()
+    val currentEntry = entries.firstOrNull { it.tab == selected } ?: entries.first()
     Row(
         modifier = Modifier.fillMaxWidth().height(44.dp).padding(end = cinefinLibraryGutter()),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
     ) {
-        CinefinLibraryTabs(
-            items = MusicTab.entries,
-            selected = selected,
-            onSelect = onSelect,
-            label = { tab ->
-                when (tab) {
-                    MusicTab.SUGGESTIONS -> "建议"
-                    MusicTab.SONGS -> "歌曲"
-                    MusicTab.ALBUMS -> "专辑"
-                    MusicTab.ARTISTS -> "艺术家"
-                    MusicTab.PLAYLISTS -> "歌单"
-                }
+        CinefinCategoryMenu(
+            categoryLabel = "音乐",
+            selectedId = currentEntry.tab.name,
+            options =
+                entries.map { entry ->
+                    CinefinCategoryMenuOption(
+                        id = entry.tab.name,
+                        label = entry.label,
+                        iconRes = entry.iconRes,
+                    )
+                },
+            onSelect = { id ->
+                entries
+                    .firstOrNull { it.tab.name == id }
+                    ?.tab
+                    ?.takeIf { it != selected }
+                    ?.let(onSelect)
             },
             modifier = Modifier.weight(1f),
         )
@@ -1863,6 +1907,7 @@ private fun MusicToolbarMenuItem(
     onClick: () -> Unit,
     trailingText: String? = null,
     checked: Boolean = false,
+    @DrawableRes iconRes: Int? = null,
 ) {
     val colors = LocalCinefinColors.current
     DropdownMenuItem(
@@ -1873,6 +1918,17 @@ private fun MusicToolbarMenuItem(
                 color = colors.onSurface,
             )
         },
+        leadingIcon =
+            iconRes?.let { icon ->
+                {
+                    Icon(
+                        painter = painterResource(icon),
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            },
         trailingIcon = {
             when {
                 checked ->
@@ -1944,7 +2000,7 @@ private fun LibraryPane(
                 onAddToLocalPlaylist = onAddToLocalPlaylist,
             )
         MusicTab.ALBUMS ->
-            AlbumList(
+            AlbumGrid(
                 albums = state.albums,
                 emptyCopy = emptyCopy,
                 onAlbumClick = onAlbumClick,
@@ -1965,12 +2021,11 @@ private fun LibraryPane(
                 Box(modifier = Modifier.weight(1f)) {
                     // 翻页重置滚动位置：按页码重建列表状态。
                     key(state.songPage) {
-                        SongList(
+                        SongGrid(
                             songs = state.songPageSongs,
                             currentItemId = currentItemId,
                             albumArtwork = albumArtwork,
                             autoLocateCurrent = true,
-                            showAlbum = true,
                             emptyTitle =
                                 if (state.songsFavoritesOnly) "没有收藏的曲目" else emptyCopy.title,
                             emptyMessage = emptyCopy.message,
@@ -1978,11 +2033,9 @@ private fun LibraryPane(
                             showSourceBadge = showSourceBadge,
                             batchSelection = batchSelection,
                             onSongClick = onSongClick,
-                            onToggleFavorite = onToggleFavorite,
                             onBatchLongPress = onBatchLongPress,
                             onOpenContextMenu = onOpenContextMenu,
                             onBatchToggle = onBatchToggle,
-                            onAddToLocalPlaylist = onAddToLocalPlaylist,
                         )
                     }
                 }
@@ -2069,6 +2122,199 @@ private fun SuggestionPane(
                     onOpenContextMenu = onOpenContextMenu,
                     onAddToLocalPlaylist = onAddToLocalPlaylist,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongGrid(
+    songs: List<MusicSong>,
+    currentItemId: UUID?,
+    albumArtwork: Map<String, String>,
+    autoLocateCurrent: Boolean = false,
+    emptyTitle: String = "这里还没有可播放的曲目",
+    emptyMessage: String? = null,
+    downloadState: MusicModeViewModel.SongDownloadState,
+    showSourceBadge: Boolean,
+    batchSelection: MultiSelectState,
+    onSongClick: (MusicSong) -> Unit,
+    onBatchToggle: (MusicSong) -> Unit,
+    onBatchLongPress: (MusicSong) -> Unit,
+    onOpenContextMenu: (MusicSong) -> Unit,
+) {
+    if (songs.isEmpty()) {
+        EmptyHint(title = emptyTitle, message = emptyMessage)
+        return
+    }
+    val spec = musicCoverGridSpec(LocalConfiguration.current.screenWidthDp)
+    val gridState = rememberLazyGridState()
+    val manualScrolled = remember { mutableStateOf(false) }
+    val autoScrolling = remember { mutableStateOf(false) }
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && !autoScrolling.value) {
+                    manualScrolled.value = true
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (!autoScrolling.value) manualScrolled.value = true
+                return Velocity.Zero
+            }
+        }
+    }
+    val targetIndex = songs.indexOfFirst { song -> song.itemId == currentItemId }
+    val hasLocatedOnce = remember { mutableStateOf(false) }
+    LaunchedEffect(autoLocateCurrent, currentItemId, targetIndex, songs.size) {
+        if (!autoLocateCurrent || targetIndex < 0) return@LaunchedEffect
+        if (!hasLocatedOnce.value && manualScrolled.value) {
+            hasLocatedOnce.value = true
+            return@LaunchedEffect
+        }
+        snapshotFlow { gridState.layoutInfo.totalItemsCount }
+            .first { totalItems -> totalItems > targetIndex }
+        withFrameNanos {}
+        autoScrolling.value = true
+        try {
+            gridState.animateScrollToItem(targetIndex)
+            hasLocatedOnce.value = true
+        } finally {
+            autoScrolling.value = false
+        }
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(spec.columns),
+        modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection),
+        state = gridState,
+        contentPadding =
+            PaddingValues(
+                start = spec.horizontalPadding,
+                end = spec.horizontalPadding,
+                bottom = CinefinSpacing.Space8,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(spec.horizontalGap),
+        verticalArrangement = Arrangement.spacedBy(spec.verticalGap),
+    ) {
+        items(count = songs.size, key = { index -> "${index}-${songs[index].itemId}" }) { index ->
+            val song = songs[index]
+            SongGridCard(
+                song = song,
+                artworkUri =
+                    resolveSongArtworkUri(
+                        imageUri = song.imageUri,
+                        albumName = song.albumName,
+                        albumArtwork = albumArtwork,
+                    ),
+                isCurrent = song.itemId == currentItemId,
+                downloadLabel =
+                    songDownloadStatusLabel(
+                        songDownloadMenuAction(
+                            downloaded = downloadState.isDownloaded(song),
+                            activeStatus = downloadState.activeStatus(song),
+                            fromLocalLibrary = song.localUri != null,
+                        ),
+                        downloadState.activeStatus(song),
+                    ),
+                sourceBadge =
+                    when {
+                        song.isPlaylistPlaceholder -> "不可用"
+                        song.formatUnsupported -> "不支持"
+                        showSourceBadge -> song.source.label
+                        else -> null
+                    },
+                selectionMode = batchSelection.selectionMode,
+                selected = batchSelection.isSelected(song.playlistSelectionKey()),
+                artworkAspectRatio = spec.artworkAspectRatio,
+                onClick = {
+                    if (batchSelection.selectionMode) onBatchToggle(song) else onSongClick(song)
+                },
+                onLongClick = {
+                    if (batchSelection.selectionMode) onBatchToggle(song)
+                    else onBatchLongPress(song)
+                },
+                onOpenActions = { onOpenContextMenu(song) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SongGridCard(
+    song: MusicSong,
+    artworkUri: String?,
+    isCurrent: Boolean,
+    downloadLabel: String?,
+    sourceBadge: String?,
+    selectionMode: Boolean,
+    selected: Boolean,
+    artworkAspectRatio: Float,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onOpenActions: () -> Unit,
+) {
+    val colors = LocalCinefinColors.current
+    val actionsLabel = stringResource(MusicSongActionsAccessibility.contentDescriptionRes)
+    Column {
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(artworkAspectRatio)) {
+            MusicArtwork(
+                imageUri = artworkUri,
+                title = song.name,
+                modifier =
+                    Modifier.fillMaxSize()
+                        .cinefinSelectable(
+                            selected = selected,
+                            onClick = onClick,
+                            onLongPress = onLongClick,
+                        ),
+            )
+            if (selectionMode) {
+                CinefinSelectIndicator(
+                    selected = selected,
+                    modifier = Modifier.align(Alignment.TopStart).padding(CinefinSpacing.Space2),
+                )
+            }
+            sourceBadge?.let { badge ->
+                CinefinSourceBadge(
+                    text = badge,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(CinefinSpacing.Space2),
+                )
+            }
+        }
+        Spacer(Modifier.height(CinefinSpacing.Space2))
+        Row {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = song.name,
+                    style = CinefinType.TitleSmall,
+                    color = if (isCurrent) colors.aurora1 else colors.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = song.artist?.takeIf { it.isNotBlank() } ?: "未知艺术家",
+                    style = CinefinType.BodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                downloadLabel
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { label ->
+                        Text(
+                            text = label,
+                            style = CinefinType.LabelSmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+            }
+            CinefinIconButton(onClick = onOpenActions) { tint ->
+                CinefinMoreVertIcon(contentDescription = actionsLabel, tint = tint)
             }
         }
     }
@@ -2197,7 +2443,7 @@ private fun DetailPane(
 }
 
 @Composable
-private fun AlbumList(
+private fun AlbumGrid(
     albums: List<MusicAlbum>,
     emptyCopy: MusicEmptyCopy,
     onAlbumClick: (MusicAlbum) -> Unit,
@@ -2210,22 +2456,84 @@ private fun AlbumList(
         EmptyHint(title = emptyCopy.title, message = emptyCopy.message)
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(items = albums, key = { album -> album.key }) { album ->
+    val spec = musicCoverGridSpec(LocalConfiguration.current.screenWidthDp)
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(spec.columns),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding =
+            PaddingValues(
+                start = spec.horizontalPadding,
+                end = spec.horizontalPadding,
+                bottom = CinefinSpacing.Space8,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(spec.horizontalGap),
+        verticalArrangement = Arrangement.spacedBy(spec.verticalGap),
+    ) {
+        items(count = albums.size, key = { index -> albums[index].key }) { index ->
+            val album = albums[index]
             val selected = album.key in selectedIds
-            CinefinListRow(
-                title = album.name,
-                secondary =
-                    listOfNotNull(album.artist, "${album.songs.size} 首")
-                        .filter { it.isNotBlank() }
-                        .joinToString(" · "),
-                onClick = { if (selectionMode) onAlbumToggle(album) else onAlbumClick(album) },
-                onLongClick = { onAlbumLongPress(album) },
+            AlbumGridCard(
+                album = album,
                 selectionMode = selectionMode,
                 selected = selected,
-                leading = { ArtworkThumb(imageUri = album.imageUri, title = album.name) },
+                artworkAspectRatio = spec.artworkAspectRatio,
+                onClick = { if (selectionMode) onAlbumToggle(album) else onAlbumClick(album) },
+                onLongClick = { onAlbumLongPress(album) },
             )
         }
+    }
+}
+
+@Composable
+private fun AlbumGridCard(
+    album: MusicAlbum,
+    selectionMode: Boolean,
+    selected: Boolean,
+    artworkAspectRatio: Float,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val colors = LocalCinefinColors.current
+    Column(
+        modifier =
+            Modifier.fillMaxWidth()
+                .cinefinSelectable(
+                    selected = selected,
+                    onClick = onClick,
+                    onLongPress = onLongClick,
+                )
+    ) {
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(artworkAspectRatio)) {
+            MusicArtwork(
+                imageUri = album.imageUri,
+                title = album.name,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (selectionMode) {
+                CinefinSelectIndicator(
+                    selected = selected,
+                    modifier = Modifier.align(Alignment.TopStart).padding(CinefinSpacing.Space2),
+                )
+            }
+        }
+        Spacer(Modifier.height(CinefinSpacing.Space2))
+        Text(
+            text = album.name,
+            style = CinefinType.TitleSmall,
+            color = colors.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text =
+                listOfNotNull(album.artist, "${album.songs.size} 首")
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · "),
+            style = CinefinType.BodySmall,
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -2464,10 +2772,24 @@ private fun LocalPlaylistExchangeHeader(
  */
 @Composable
 private fun ArtworkThumb(imageUri: String?, title: String, size: Dp = 48.dp) {
-    val colors = LocalCinefinColors.current
+    MusicArtwork(
+        imageUri = imageUri,
+        title = title,
+        modifier = Modifier.size(size),
+        placeholderIconSize = size * 0.5f,
+    )
+}
+
+@Composable
+private fun MusicArtwork(
+    imageUri: String?,
+    title: String,
+    modifier: Modifier = Modifier,
+    placeholderIconSize: Dp = 40.dp,
+) {
     val media = LocalMediaColors.current
     Box(
-        modifier = Modifier.size(size).clip(CinefinShapes.Xs).background(media.container),
+        modifier = modifier.clip(CinefinShapes.Xs).background(media.container),
         contentAlignment = Alignment.Center,
     ) {
         // W59：音符占位常驻在图下层——无图、加载中与加载失败都露出「音符 + 媒体色底」，不会出现黑块空白。
@@ -2475,7 +2797,7 @@ private fun ArtworkThumb(imageUri: String?, title: String, size: Dp = 48.dp) {
             painter = painterResource(CoreR.drawable.ic_music),
             contentDescription = null,
             tint = media.bright,
-            modifier = Modifier.size(size * 0.5f),
+            modifier = Modifier.size(placeholderIconSize),
         )
         if (imageUri != null) {
             AsyncImage(

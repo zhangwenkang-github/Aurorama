@@ -204,6 +204,7 @@ fun BookshelfScreen(
                     // 顶层模式（W8-R3）：书架 Tab 进入时是"书架"自己的页面——侧栏入口 +「书架」标题，
                     // 不再复用二级库内容页的返回箭头与库名「书籍」。
                     topLevel = true,
+                    bookshelfPresentation = true,
                     onOpenDrawer = onOpenDrawer,
                     onBackToDefault = onExitTemporaryLibrary,
                     onOpenDownloads = onOpenDownloads,

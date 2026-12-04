@@ -243,6 +243,9 @@
     <string name="title_video">Video</string>
     <string name="title_book_shelf">Books</string>
     <string name="title_more">More</string>
+    <string name="category_menu_current_description">Current %1$s category: %2$s. Open category menu.</string>
+    <string name="category_menu_selected">Selected</string>
+    <string name="category_menu_not_selected">Not selected</string>
     <string name="nav_collapse">Collapse</string>
     <string name="nav_expand">Expand</string>
     <string name="nav_library_item_count">%1$d items</string>

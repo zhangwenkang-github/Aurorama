@@ -65,6 +65,8 @@ fun ItemCard(
     showRating: Boolean = true,
     /** 2.0.5：只在明确为视频浏览入口时启用图上评分/菜单，并隐藏图外日期；首页与其他既有海报保持默认。 */
     videoPosterChrome: Boolean = false,
+    /** 书架 B01：二稿的图下间距比视频卡更紧，其他入口保持既有 12dp。 */
+    captionTopSpacing: Dp = CinefinSpacing.Space3,
 ) {
     val colors = LocalCinefinColors.current
     WarnMissingOverflowHost(item)
@@ -180,7 +182,7 @@ fun ItemCard(
                 } else {
                     null
                 },
-            modifier = Modifier.padding(top = CinefinSpacing.Space3),
+            modifier = Modifier.padding(top = captionTopSpacing),
         )
     }
 }
