@@ -199,7 +199,10 @@ class MovieCatalogConsumerTest {
     fun `resume refresh keeps current movie visible until replacement arrives`() = runBlocking {
         val refreshStarted = CompletableDeferred<Unit>()
         val refreshResponse = CompletableDeferred<CatalogReadOutcome<FindroidMovie>>()
+        val metadataRefreshStarted = CompletableDeferred<Unit>()
+        val releaseMetadataRefresh = CompletableDeferred<Unit>()
         var requestCount = 0
+        var metadataCount = 0
         val catalog = MovieCatalogPort(SCOPE)
         catalog.movieResult = { query ->
             when (++requestCount) {
@@ -220,7 +223,15 @@ class MovieCatalogConsumerTest {
                         catalogReadPort = catalog,
                         repository = repository(),
                         appPreferences = appPreferences(),
-                        parseVideoMetadata = { metadata() },
+                        parseVideoMetadata = {
+                            if (++metadataCount == 1) {
+                                metadata()
+                            } else {
+                                metadataRefreshStarted.complete(Unit)
+                                releaseMetadataRefresh.await()
+                                metadata()
+                            }
+                        },
                         peopleDispatcher = Dispatchers.Unconfined,
                     )
                     .withUnconfinedViewModelScope()
@@ -239,8 +250,12 @@ class MovieCatalogConsumerTest {
                 movie = movie(name = "after-playback", id = MOVIE_ID),
             )
         )
+        metadataRefreshStarted.await()
 
         assertEquals("after-playback", viewModel.state.value.movie?.name)
+        assertNotNull(viewModel.state.value.videoMetadata)
+        releaseMetadataRefresh.complete(Unit)
+        Unit
     }
 
     @Test
@@ -359,7 +374,7 @@ class MovieCatalogConsumerTest {
     }
 
     @Test
-    fun `refresh optional failure publishes new core movie instead of preserving stale detail`() =
+    fun `refresh optional failure updates core movie while preserving visible metadata`() =
         runBlocking {
             var requestCount = 0
             var parseCount = 0
@@ -391,7 +406,7 @@ class MovieCatalogConsumerTest {
             viewModel.loadMovie(MOVIE_ID)
 
             assertEquals("version-2", viewModel.state.value.movie?.name)
-            assertNull(viewModel.state.value.videoMetadata)
+            assertNotNull(viewModel.state.value.videoMetadata)
             assertEquals("refresh metadata failed", viewModel.state.value.error?.message)
         }
 

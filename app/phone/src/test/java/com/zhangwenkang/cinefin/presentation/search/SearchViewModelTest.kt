@@ -505,6 +505,41 @@ class SearchViewModelTest {
         }
 
     @Test
+    fun `playback refresh clears old account results while the new account loads`() =
+        runTest(mainDispatcher.scheduler) {
+            var scope = ALICE_SCOPE
+            val refreshStarted = CompletableDeferred<Unit>()
+            val refreshResponse = CompletableDeferred<CatalogReadOutcome<List<FindroidItem>>>()
+            val viewModel =
+                viewModel(
+                    currentScope = { scope },
+                    onServerSearch = {
+                        if (scope == ALICE_SCOPE) {
+                            available(listOf(folder("alice")))
+                        } else {
+                            refreshStarted.complete(Unit)
+                            refreshResponse.await()
+                        }
+                    },
+                )
+
+            viewModel.onAction(SearchAction.UpdateQuery("sample"))
+            viewModel.onAction(SearchAction.Search("sample"))
+            viewModel.currentJob?.join()
+            assertEquals(listOf("alice"), viewModel.state.value.serverItems.map { it.name })
+
+            scope = BOB_SCOPE
+            viewModel.onAction(SearchAction.RefreshVisibleResults)
+            refreshStarted.await()
+            assertTrue(viewModel.state.value.loading)
+            assertTrue(viewModel.state.value.results.isEmpty())
+
+            refreshResponse.complete(available(listOf(folder("bob")), scope = BOB_SCOPE))
+            viewModel.currentJob?.join()
+            assertEquals(listOf("bob"), viewModel.state.value.serverItems.map { it.name })
+        }
+
+    @Test
     fun `playback refresh failure keeps current results`() =
         runTest(mainDispatcher.scheduler) {
             var serverSearchCalls = 0

@@ -35,7 +35,8 @@ constructor(
                 query = savedStateHandle.get<String>(SEARCH_QUERY_KEY).orEmpty(),
                 scope =
                     SearchScope.fromRouteValue(
-                        savedStateHandle.get<String>(SEARCH_ROUTE_SCOPE_KEY)
+                        savedStateHandle.get<String>(SEARCH_SCOPE_KEY)
+                            ?: savedStateHandle.get<String>(SEARCH_ROUTE_SCOPE_KEY)
                     ),
             )
         )
@@ -48,6 +49,7 @@ constructor(
     private var completedScope: CatalogScope? = null
     private var completedScopeResolved = false
     private val catalogGuard = SearchCatalogGuard()
+    private var visibleResultScope: CatalogScope? = null
 
     private fun search(
         query: String,
@@ -57,6 +59,7 @@ constructor(
     ) {
         val request = SearchRequest(query = query, scope = scope)
         val previousState = _state.value
+        val previousResultScope = visibleResultScope
         val shouldPreserveVisibleResults =
             preserveVisibleResults &&
                 request.query == previousState.query &&
@@ -126,7 +129,8 @@ constructor(
                     return@launch
                 }
 
-                if (shouldPreserveVisibleResults) {
+                val keepVisible = shouldPreserveVisibleResults && previousResultScope == frozenScope
+                if (keepVisible) {
                     _state.emit(
                         _state.value.copy(
                             loading = true,
@@ -188,16 +192,14 @@ constructor(
                     completedScopeResolved = true
                 }
                 _state.emit(
-                    if (
-                        shouldPreserveVisibleResults &&
-                            (outcome.serverFailed || outcome.localFailed)
-                    ) {
+                    if (keepVisible && (outcome.serverFailed || outcome.localFailed)) {
                         _state.value.copy(
                             loading = false,
                             serverFailed = outcome.serverFailed,
                             localFailed = outcome.localFailed,
                         )
                     } else {
+                        visibleResultScope = frozenScope
                         SearchState(
                             results = outcome.results,
                             loading = false,
@@ -239,7 +241,7 @@ constructor(
                 }
                 clearCompletedRequest()
                 _state.emit(
-                    if (shouldPreserveVisibleResults) {
+                    if (shouldPreserveVisibleResults && previousResultScope == currentScope) {
                         _state.value.copy(
                             loading = false,
                             serverFailed = true,

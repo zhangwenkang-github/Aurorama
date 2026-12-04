@@ -107,11 +107,13 @@ private constructor(
             try {
                 val episode = repository.getEpisode(episodeId)
                 if (!contentRequests.isCurrent(request)) return@launch
+                val previousDetail = _state.value
+                val sameEpisode = previousDetail.episode?.id == episode.id
                 _state.emit(
-                    _state.value.copy(
+                    previousDetail.copy(
                         episode = episode,
-                        videoMetadata = null,
-                        actors = emptyList(),
+                        videoMetadata = if (sameEpisode) previousDetail.videoMetadata else null,
+                        actors = if (sameEpisode) previousDetail.actors else emptyList(),
                         error = null,
                     )
                 )
@@ -131,8 +133,18 @@ private constructor(
                         .firstNotNullOfOrNull { result -> result.exceptionOrNull() as? Exception }
                 _state.emit(
                     _state.value.copy(
-                        videoMetadata = videoMetadataResult.getOrNull(),
-                        actors = actorsResult.getOrDefault(emptyList()),
+                        videoMetadata =
+                            if (videoMetadataResult.isFailure && sameEpisode) {
+                                _state.value.videoMetadata
+                            } else {
+                                videoMetadataResult.getOrNull()
+                            },
+                        actors =
+                            if (actorsResult.isFailure && sameEpisode) {
+                                _state.value.actors
+                            } else {
+                                actorsResult.getOrDefault(emptyList())
+                            },
                         displayExtraInfo =
                             displayExtraInfoResult.getOrDefault(_state.value.displayExtraInfo),
                         error = enrichmentError,

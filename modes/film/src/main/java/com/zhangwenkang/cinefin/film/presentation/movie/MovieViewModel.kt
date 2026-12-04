@@ -149,7 +149,8 @@ private constructor(
                     }
                     return@launch
                 }
-                if (loadedScope != scope || loadedMovieId != movieId) {
+                val sameMovie = loadedScope == scope && loadedMovieId == movieId
+                if (!sameMovie) {
                     loadedScope = null
                     loadedMovieId = null
                     _state.value = _state.value.clearCatalog()
@@ -207,13 +208,30 @@ private constructor(
                                 .firstNotNullOfOrNull { result ->
                                     result.exceptionOrNull() as? Exception
                                 }
+                        val previousDetail = _state.value
                         _state.value =
-                            _state.value.withCatalogMovie(
+                            previousDetail.withCatalogMovie(
                                 movie = movie,
-                                videoMetadata = null,
-                                actors = actorsResult.getOrDefault(emptyList()),
-                                director = directorResult.getOrNull(),
-                                writers = writersResult.getOrDefault(emptyList()),
+                                videoMetadata =
+                                    if (sameMovie) previousDetail.videoMetadata else null,
+                                actors =
+                                    if (actorsResult.isFailure && sameMovie) {
+                                        previousDetail.actors
+                                    } else {
+                                        actorsResult.getOrDefault(emptyList())
+                                    },
+                                director =
+                                    if (directorResult.isFailure && sameMovie) {
+                                        previousDetail.director
+                                    } else {
+                                        directorResult.getOrNull()
+                                    },
+                                writers =
+                                    if (writersResult.isFailure && sameMovie) {
+                                        previousDetail.writers
+                                    } else {
+                                        writersResult.getOrDefault(emptyList())
+                                    },
                                 error = peopleError,
                             )
                         loadedScope = scope
@@ -265,7 +283,12 @@ private constructor(
                                 }
                         _state.value =
                             _state.value.copy(
-                                videoMetadata = videoMetadataResult.getOrNull(),
+                                videoMetadata =
+                                    if (videoMetadataResult.isFailure && sameMovie) {
+                                        _state.value.videoMetadata
+                                    } else {
+                                        videoMetadataResult.getOrNull()
+                                    },
                                 displayExtraInfo =
                                     displayExtraInfoResult.getOrDefault(
                                         _state.value.displayExtraInfo
