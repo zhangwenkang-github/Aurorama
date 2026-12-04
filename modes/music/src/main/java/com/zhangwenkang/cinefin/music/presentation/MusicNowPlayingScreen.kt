@@ -120,7 +120,7 @@ import kotlinx.coroutines.launch
 /**
  * 全屏音乐播放界面（W23-MUSIC · B 组）。
  *
- * 结构对齐主流音乐播放器：左上箭头返回、大封面、歌名 / 歌手、可拖动进度条 + 时间、 上一曲 / 播放暂停 / 下一曲、底部辅助行（音效 / 歌词 / 队列）；播放模式 / 收藏 / 桌面歌词
+ * 结构对齐主流音乐播放器：左上箭头返回、大封面、歌名 / 歌手、可拖动进度条 + 时间、 上一曲 / 播放暂停 / 下一曲、底部常驻（播放模式 / 音效 / 歌词 / 队列）；收藏 / 桌面歌词
  * / 睡眠定时收在顶栏 ⋮。
  *
  * 全屏是音乐模式内的**覆盖层**（不改 `NavigationRoot.kt` 的导航 IA）：进入靠底栏点击， 退出靠左上箭头 / 下滑手势；右滑进歌词页，歌词页左滑或返回箭头回全屏。
@@ -501,7 +501,7 @@ private fun RegularPlayerLayout(
         modifier = Modifier.fillMaxSize().padding(horizontal = CinefinSpacing.Space6),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // W5 T1 · MUSIC-19：工具栏左「收起」、右「上下文菜单 ⋮」（W3-T18 起 ⋮ 只保留播放模式 / 收藏 / 桌面歌词 / 睡眠定时）
+        // 工具栏左「收起」、右「上下文菜单 ⋮」；播放模式已常驻底部。
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = CinefinSpacing.Space3),
             verticalAlignment = Alignment.CenterVertically,
@@ -509,10 +509,8 @@ private fun RegularPlayerLayout(
         ) {
             ExitFullscreenButton(onClose)
             PlayerContextMenu(
-                playMode = playMode,
                 meta = meta,
                 lyricsOverlayEnabled = lyricsOverlayEnabled,
-                onCyclePlayMode = onCyclePlayMode,
                 onToggleFavorite = onToggleFavorite,
                 onToggleLyricsOverlay = onToggleLyricsOverlay,
                 onOpenSleepTimer = onOpenSleepTimer,
@@ -560,6 +558,8 @@ private fun RegularPlayerLayout(
             }
         }
         PlayerActionRow(
+            playMode = playMode,
+            onCyclePlayMode = onCyclePlayMode,
             onOpenEffects = onOpenEffects,
             onOpenLyrics = onOpenLyrics,
             onOpenQueue = onOpenQueue,
@@ -628,37 +628,43 @@ private fun CompactPlayerLayout(
                 modifier =
                     Modifier.weight(1.15f).fillMaxHeight().padding(top = CinefinSpacing.Space8),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
             ) {
-                LyricsPreview(window = lyricsWindow, message = lyricsState.message)
-                Spacer(modifier = Modifier.height(CinefinSpacing.Space2))
-                MusicWaveProgressBar(
-                    value = sliderValue,
-                    onValueChange = { value -> dragValue = value },
-                    onValueChangeFinished = {
-                        dragValue?.let { value -> onSeek(value.roundToLong()) }
-                        dragValue = null
-                    },
-                    valueRange = 0f..totalMs.coerceAtLeast(1L).toFloat(),
-                    enabled = totalMs > 0L && !isRestored,
-                    isPlaying = isPlaying,
-                    resetKey = item.itemId,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                PlaybackTimeRow(
-                    currentText = formatPositionMs(dragValue?.roundToLong() ?: currentMs),
-                    totalText = if (totalMs > 0L) formatPositionMs(totalMs) else "--:--",
-                    isBuffering = isBuffering,
-                )
-                Spacer(modifier = Modifier.height(CinefinSpacing.Space3))
-                TransportControls(
-                    isPlaying = isPlaying,
-                    onPrevious = onPrevious,
-                    onPlayPause = onPlayPause,
-                    onNext = onNext,
-                )
-                Spacer(modifier = Modifier.height(CinefinSpacing.Space3))
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    LyricsPreview(window = lyricsWindow, message = lyricsState.message)
+                    Spacer(modifier = Modifier.height(CinefinSpacing.Space2))
+                    MusicWaveProgressBar(
+                        value = sliderValue,
+                        onValueChange = { value -> dragValue = value },
+                        onValueChangeFinished = {
+                            dragValue?.let { value -> onSeek(value.roundToLong()) }
+                            dragValue = null
+                        },
+                        valueRange = 0f..totalMs.coerceAtLeast(1L).toFloat(),
+                        enabled = totalMs > 0L && !isRestored,
+                        isPlaying = isPlaying,
+                        resetKey = item.itemId,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    PlaybackTimeRow(
+                        currentText = formatPositionMs(dragValue?.roundToLong() ?: currentMs),
+                        totalText = if (totalMs > 0L) formatPositionMs(totalMs) else "--:--",
+                        isBuffering = isBuffering,
+                    )
+                    Spacer(modifier = Modifier.height(CinefinSpacing.Space3))
+                    TransportControls(
+                        isPlaying = isPlaying,
+                        onPrevious = onPrevious,
+                        onPlayPause = onPlayPause,
+                        onNext = onNext,
+                    )
+                }
                 PlayerActionRow(
+                    playMode = playMode,
+                    onCyclePlayMode = onCyclePlayMode,
                     onOpenEffects = onOpenEffects,
                     onOpenLyrics = onOpenLyrics,
                     onOpenQueue = onOpenQueue,
@@ -674,10 +680,8 @@ private fun CompactPlayerLayout(
         ) {
             ExitFullscreenButton(onClose)
             PlayerContextMenu(
-                playMode = playMode,
                 meta = meta,
                 lyricsOverlayEnabled = lyricsOverlayEnabled,
-                onCyclePlayMode = onCyclePlayMode,
                 onToggleFavorite = onToggleFavorite,
                 onToggleLyricsOverlay = onToggleLyricsOverlay,
                 onOpenSleepTimer = onOpenSleepTimer,
@@ -738,10 +742,8 @@ private fun WidePlayerLayout(
         ) {
             ExitFullscreenButton(onClose)
             PlayerContextMenu(
-                playMode = playMode,
                 meta = meta,
                 lyricsOverlayEnabled = lyricsOverlayEnabled,
-                onCyclePlayMode = onCyclePlayMode,
                 onToggleFavorite = onToggleFavorite,
                 onToggleLyricsOverlay = onToggleLyricsOverlay,
                 onOpenSleepTimer = onOpenSleepTimer,
@@ -808,6 +810,8 @@ private fun WidePlayerLayout(
                         }
                     }
                     PlayerActionRow(
+                        playMode = playMode,
+                        onCyclePlayMode = onCyclePlayMode,
                         onOpenEffects = onOpenEffects,
                         onOpenLyrics = onOpenLyrics,
                         onOpenQueue = onOpenQueue,
@@ -875,15 +879,13 @@ private fun ExitFullscreenButton(onClose: () -> Unit) {
 /**
  * 全屏播放页工具栏右侧「上下文菜单 ⋮」（W3-T18 · §4.5 单入口原则）。
  *
- * 只保留底部辅助行没有的功能：播放模式 / 收藏 / 桌面歌词 / 睡眠定时；队列与音效已收敛到底部三键，菜单不再重复。 分享占位按设计定稿一 §1 **不做**；菜单容器沿用音乐页既有
+ * 只保留底部辅助行没有的功能：收藏 / 桌面歌词 / 睡眠定时；播放模式、队列与音效已收敛到底部，菜单不再重复。 分享占位按设计定稿一 §1 **不做**；菜单容器沿用音乐页既有
  * DropdownMenu 口径（`surfaceContainerHighest` + `Card` 圆角 + 无阴影）。
  */
 @Composable
 private fun PlayerContextMenu(
-    playMode: MusicPlayMode,
     meta: MusicSong?,
     lyricsOverlayEnabled: Boolean,
-    onCyclePlayMode: () -> Unit,
     onToggleFavorite: (MusicSong) -> Unit,
     onToggleLyricsOverlay: () -> Unit,
     onOpenSleepTimer: () -> Unit,
@@ -905,15 +907,6 @@ private fun PlayerContextMenu(
         ) {
             nowPlayingMenuActions(hasSongMeta = meta != null).forEach { action ->
                 when (action) {
-                    NowPlayingMenuAction.PLAY_MODE ->
-                        PlayerContextMenuItem(
-                            icon = playMode.iconRes(),
-                            label = "播放模式 · ${playMode.label}",
-                            onClick = {
-                                expanded = false
-                                onCyclePlayMode()
-                            },
-                        )
                     NowPlayingMenuAction.FAVORITE ->
                         PlayerContextMenuItem(
                             icon =
@@ -1308,12 +1301,14 @@ private fun PlayerIconButton(
 }
 
 /**
- * 全屏底部辅助行（W3-T18 · §4.5）：左「音效」/ 中「歌词」/ 右「队列」——三键即三个功能的唯一入口。
+ * 全屏底部辅助行：播放模式 / 音效 / 歌词 / 队列常驻底部。
  *
- * 播放模式 / 收藏 / 桌面歌词 / 睡眠定时不在本行，统一收在顶栏 ⋮ 菜单（[PlayerContextMenu]）。
+ * 收藏 / 桌面歌词 / 睡眠定时仍收在顶栏 ⋮ 菜单（[PlayerContextMenu]）。
  */
 @Composable
 private fun PlayerActionRow(
+    playMode: MusicPlayMode,
+    onCyclePlayMode: () -> Unit,
     onOpenEffects: () -> Unit,
     onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -1324,25 +1319,34 @@ private fun PlayerActionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         nowPlayingBottomActions().forEach { action ->
-            when (action) {
-                NowPlayingBottomAction.EFFECTS ->
-                    NowPlayingAction(
-                        icon = painterResource(R.drawable.ic_music_equalizer),
-                        label = "音效",
-                        onClick = onOpenEffects,
-                    )
-                NowPlayingBottomAction.LYRICS ->
-                    NowPlayingAction(
-                        icon = painterResource(R.drawable.ic_music_lyrics),
-                        label = "歌词",
-                        onClick = onOpenLyrics,
-                    )
-                NowPlayingBottomAction.QUEUE ->
-                    NowPlayingAction(
-                        icon = painterResource(CoreR.drawable.ic_playlist),
-                        label = "队列",
-                        onClick = onOpenQueue,
-                    )
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                when (action) {
+                    NowPlayingBottomAction.PLAY_MODE ->
+                        NowPlayingAction(
+                            icon = painterResource(playMode.iconRes()),
+                            label = playMode.compactLabel,
+                            accessibilityLabel = "播放模式：${playMode.label}，单击切换",
+                            onClick = onCyclePlayMode,
+                        )
+                    NowPlayingBottomAction.EFFECTS ->
+                        NowPlayingAction(
+                            icon = painterResource(R.drawable.ic_music_equalizer),
+                            label = "音效",
+                            onClick = onOpenEffects,
+                        )
+                    NowPlayingBottomAction.LYRICS ->
+                        NowPlayingAction(
+                            icon = painterResource(R.drawable.ic_music_lyrics),
+                            label = "歌词",
+                            onClick = onOpenLyrics,
+                        )
+                    NowPlayingBottomAction.QUEUE ->
+                        NowPlayingAction(
+                            icon = painterResource(CoreR.drawable.ic_playlist),
+                            label = "队列",
+                            onClick = onOpenQueue,
+                        )
+                }
             }
         }
     }
@@ -1750,15 +1754,23 @@ private fun MusicWaveProgressBar(
     }
 }
 
-/** 全屏底部功能键（图标 + 文字，44dp 图标钮 + 12sp 标签）。 */
+/** 全屏底部功能键（48dp 图标钮 + 最多两行标签），四个入口等宽分配。 */
 @Composable
-private fun NowPlayingAction(icon: Painter, label: String, onClick: () -> Unit) {
+private fun NowPlayingAction(
+    icon: Painter,
+    label: String,
+    accessibilityLabel: String = label,
+    onClick: () -> Unit,
+) {
     val colors = LocalCinefinColors.current
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         PlayerIconButton(onClick = onClick) { tint ->
             Icon(
                 painter = icon,
-                contentDescription = label,
+                contentDescription = accessibilityLabel,
                 tint = tint,
                 modifier = Modifier.size(22.dp),
             )
@@ -1767,7 +1779,10 @@ private fun NowPlayingAction(icon: Painter, label: String, onClick: () -> Unit) 
             text = label,
             style = CinefinType.LabelSmall,
             color = colors.onSurfaceVariant,
-            maxLines = 1,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = CinefinSpacing.Space1),
         )
     }
 }

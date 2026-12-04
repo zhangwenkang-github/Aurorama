@@ -41,12 +41,27 @@ data class MusicPlaybackSurfaceState(
 /**
  * Dispatches the transport action shared by the in-app play/pause button and system surfaces.
  *
+ * [restartEndedItemAtCurrentIndex] is supplied only when the controller has matched a natural
+ * queue-ending event to the player's current identity and timeline index. Media3 does not restart
+ * an ended item from `play()` alone, while paused items must resume from their current position.
+ *
  * The returned snapshot is taken after dispatch so callers can publish one consistent command
  * result.
  */
-fun Player.toggleMusicPlaybackTransport(): MusicPlaybackSurfaceState {
+fun Player.toggleMusicPlaybackTransport(
+    restartEndedItemAtCurrentIndex: Boolean = false
+): MusicPlaybackSurfaceState {
     when (MusicPlaybackSurfaceState.from(this).transportAction) {
-        MusicTransportAction.PLAY -> play()
+        MusicTransportAction.PLAY -> {
+            if (
+                restartEndedItemAtCurrentIndex &&
+                    playbackState == Player.STATE_ENDED &&
+                    currentMediaItemIndex in 0 until mediaItemCount
+            ) {
+                seekTo(currentMediaItemIndex, 0L)
+            }
+            play()
+        }
         MusicTransportAction.PAUSE -> pause()
     }
     return MusicPlaybackSurfaceState.from(this)

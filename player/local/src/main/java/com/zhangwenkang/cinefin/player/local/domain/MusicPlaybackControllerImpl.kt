@@ -101,6 +101,9 @@ constructor(
     /** W5-T12：队尾成因标志（T8 错误跳曲置位，自然 AUTO 推进复位）。 */
     private val queueEndFlag = MusicQueueEndFlag()
 
+    /** 自然结束后的单次重播许可；错误结束、手动停止或曲目切换都会清除。 */
+    private val naturalEndReplay = MusicNaturalEndReplay()
+
     /** W5-T8：同一曲目只重试一次的纯状态机（见 [MusicPlaybackRecovery]）。 */
     private val playbackRecovery = MusicPlaybackRecovery()
     private var errorRetryJob: Job? = null
@@ -122,6 +125,7 @@ constructor(
     private val playerListener =
         object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                naturalEndReplay.onMediaItemTransition()
                 // W5-T7：先登记资格——AUTO 切歌可淡化，手动切歌（SEEK）/ 换队列（PLAYLIST_CHANGED）不可；
                 // 后面的早退分支不能漏掉这条状态。
                 crossfadeEligibility.onMediaItemTransition(reason)
@@ -162,6 +166,7 @@ constructor(
              * 跳下一首，队尾则停播清态。
              */
             override fun onPlayerError(error: PlaybackException) {
+                naturalEndReplay.reset()
                 if (!playerHolder.musicSessionActive) return
                 val player = playerHolder.existingPlayer ?: return
                 if (!player.isPlayingMusicItem()) return
@@ -236,6 +241,11 @@ constructor(
                 // W5-T12：队尾成因只消费一次（错误跳曲置位 / 自然播完复位）
                 val endedByError = queueEndFlag.consume()
                 if (itemId == null) return
+                naturalEndReplay.recordQueueEnd(
+                    itemId = itemId,
+                    timelineIndex = player?.currentMediaItemIndex ?: -1,
+                    endedByError = endedByError,
+                )
                 activeItemId = null
                 reportStop(itemId, lastKnownDurationMs, lastKnownDurationMs)
                 Timber.i("音乐队列播完：item=%s endedByError=%s", itemId, endedByError)
@@ -312,6 +322,7 @@ constructor(
         playbackRecovery.reset()
         // W5-T12：换队列 = 新一轮队尾成因从"自然播完"起算
         queueEndFlag.reset()
+        naturalEndReplay.reset()
         playbackJob = scope.launch {
             try {
                 // 0) 换队列前先把旧曲目按 MU-9 收尾（Stop 之后才允许 Start 新曲目）
@@ -395,7 +406,16 @@ constructor(
 
     override fun playPause() {
         val player = musicPlayer() ?: return
-        _isPlaying.value = player.toggleMusicPlaybackTransport().isPlaybackActive
+        val replayIndex =
+            naturalEndReplay.consumeReplayIndex(
+                itemId = player.currentMediaItem?.mediaId.toItemId(),
+                timelineIndex = player.currentMediaItemIndex,
+                playbackState = player.playbackState,
+            )
+        _isPlaying.value =
+            player
+                .toggleMusicPlaybackTransport(restartEndedItemAtCurrentIndex = replayIndex != null)
+                .isPlaybackActive
         _isBuffering.value = isMusicBuffering(player.playbackState, player.playWhenReady)
     }
 
@@ -640,6 +660,7 @@ constructor(
         playbackRecovery.reset()
         // W5-T12：停止 = 队尾成因归零（下次起播从"自然播完"起算）
         queueEndFlag.reset()
+        naturalEndReplay.reset()
         val itemId = activeItemId
         val positionMs = lastKnownPositionMs
         val durationMs = lastKnownDurationMs

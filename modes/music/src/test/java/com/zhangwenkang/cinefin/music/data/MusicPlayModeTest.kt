@@ -106,4 +106,14 @@ class MusicPlayModeTest {
         assertTrue(MusicPlayMode.SHUFFLE_CURRENT_FIRST.isShuffle)
         assertEquals(ShuffleMode.OFF, MusicPlayMode.SINGLE_LOOP.toShuffleMode())
     }
+
+    @Test
+    fun `底部紧凑标签区分两种随机模式`() {
+        assertEquals(
+            MusicPlayMode.entries.size,
+            MusicPlayMode.entries.map { it.compactLabel }.distinct().size,
+        )
+        assertEquals("随机", MusicPlayMode.SHUFFLE.compactLabel)
+        assertEquals("随机·居首", MusicPlayMode.SHUFFLE_CURRENT_FIRST.compactLabel)
+    }
 }

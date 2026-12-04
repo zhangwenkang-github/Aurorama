@@ -453,7 +453,7 @@ constructor(
     /** 是否正在播放（底栏按钮图标用）。 */
     val isPlaying: StateFlow<Boolean> = playbackStateSource.isPlaying
 
-    /** 播放模式（W23-MUSIC · C 组）：从队列的 repeatMode + shuffleEnabled 反推四种模式， 队列被持久化时模式跟着一起落盘，不需要额外偏好键。 */
+    /** 播放模式（W23-MUSIC · C 组）：从队列的 repeatMode + shuffleEnabled 反推五种模式， 队列被持久化时模式跟着一起落盘，不需要额外偏好键。 */
     val playMode: StateFlow<MusicPlayMode> =
         combine(playbackController.queue, _restoredQueue) { live, restored ->
                 val queue = live ?: restored

@@ -3,13 +3,14 @@ package com.zhangwenkang.cinefin.music.presentation
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** W3-T18 · §4.5：全屏播放页底部三键与 ⋮ 菜单的单入口划分（纯函数）。 */
+/** 全屏播放页底部常驻入口与 ⋮ 菜单的单入口划分（纯函数）。 */
 class MusicNowPlayingActionsRulesTest {
 
     @Test
-    fun `bottom row keeps effects lyrics queue in design order`() {
+    fun `bottom row keeps play mode effects lyrics queue in design order`() {
         assertEquals(
             listOf(
+                NowPlayingBottomAction.PLAY_MODE,
                 NowPlayingBottomAction.EFFECTS,
                 NowPlayingBottomAction.LYRICS,
                 NowPlayingBottomAction.QUEUE,
@@ -24,7 +25,6 @@ class MusicNowPlayingActionsRulesTest {
 
         assertEquals(
             listOf(
-                NowPlayingMenuAction.PLAY_MODE,
                 NowPlayingMenuAction.FAVORITE,
                 NowPlayingMenuAction.LYRIC_OVERLAY,
                 NowPlayingMenuAction.SLEEP_TIMER,
@@ -39,7 +39,6 @@ class MusicNowPlayingActionsRulesTest {
 
         assertEquals(
             listOf(
-                NowPlayingMenuAction.PLAY_MODE,
                 NowPlayingMenuAction.LYRIC_OVERLAY,
                 NowPlayingMenuAction.SLEEP_TIMER,
             ),
@@ -51,6 +50,9 @@ class MusicNowPlayingActionsRulesTest {
     fun `menu never repeats queue or effects entries`() {
         val actions = nowPlayingMenuActions(hasSongMeta = true)
 
-        assertEquals(false, actions.any { it.name == "QUEUE" || it.name == "EFFECTS" })
+        assertEquals(
+            false,
+            actions.any { it.name == "PLAY_MODE" || it.name == "QUEUE" || it.name == "EFFECTS" },
+        )
     }
 }

@@ -86,11 +86,44 @@ class MusicPlaybackSurfaceStateTest {
         assertEquals(MusicTransportAction.PLAY, state.transportAction)
     }
 
+    @Test
+    fun `natural ended current item restarts at zero before play`() {
+        val fake =
+            FakePlayer(
+                playWhenReady = true,
+                isPlaying = false,
+                playbackState = Player.STATE_ENDED,
+                mediaItemCount = 3,
+                currentMediaItemIndex = 2,
+            )
+
+        fake.player.toggleMusicPlaybackTransport(restartEndedItemAtCurrentIndex = true)
+
+        assertEquals(listOf("seekTo:2:0", "play"), fake.calls)
+    }
+
+    @Test
+    fun `ended player without a natural end marker only requests play`() {
+        val fake =
+            FakePlayer(
+                playWhenReady = true,
+                isPlaying = false,
+                playbackState = Player.STATE_ENDED,
+                mediaItemCount = 3,
+                currentMediaItemIndex = 2,
+            )
+
+        fake.player.toggleMusicPlaybackTransport()
+
+        assertEquals(listOf("play"), fake.calls)
+    }
+
     private class FakePlayer(
         var playWhenReady: Boolean,
         var isPlaying: Boolean,
         var playbackState: Int,
         var mediaItemCount: Int,
+        var currentMediaItemIndex: Int = 0,
     ) {
         val calls = mutableListOf<String>()
         var currentMediaItem: MediaItem? = MediaItem.Builder().setMediaId("track-1").build()
@@ -100,13 +133,14 @@ class MusicPlaybackSurfaceStateTest {
             Proxy.newProxyInstance(
                 Player::class.java.classLoader,
                 arrayOf(Player::class.java),
-            ) { _, method, _ ->
+            ) { _, method, args ->
                 when (method.name) {
                     "getPlayWhenReady" -> playWhenReady
                     "isPlaying" -> isPlaying
                     "getPlaybackState" -> playbackState
                     "getMediaItemCount" -> mediaItemCount
                     "getCurrentMediaItem" -> currentMediaItem
+                    "getCurrentMediaItemIndex" -> currentMediaItemIndex
                     "play" -> {
                         calls += "play"
                         playWhenReady = true
@@ -115,6 +149,15 @@ class MusicPlaybackSurfaceStateTest {
                     "pause" -> {
                         calls += "pause"
                         playWhenReady = false
+                        isPlaying = false
+                        Unit
+                    }
+                    "seekTo" -> {
+                        val index = args[0] as Int
+                        val positionMs = args[1] as Long
+                        calls += "seekTo:$index:$positionMs"
+                        currentMediaItemIndex = index
+                        playbackState = Player.STATE_BUFFERING
                         isPlaying = false
                         Unit
                     }

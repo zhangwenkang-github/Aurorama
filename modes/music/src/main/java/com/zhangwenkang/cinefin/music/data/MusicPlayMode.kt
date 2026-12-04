@@ -18,21 +18,21 @@ import com.zhangwenkang.cinefin.player.core.domain.models.ShuffleMode
  * 随机播放走内核的 shuffle（`DefaultShuffleOrder`：一轮内每首恰好播放一次 = "未播优先"）， "上一曲回历史"由 [MusicPlaybackHistory]
  * 在显示层给出目标索引。
  */
-enum class MusicPlayMode(val label: String) {
+enum class MusicPlayMode(val label: String, val compactLabel: String) {
     /** 顺序播放：播完最后一首停止。 */
-    SEQUENTIAL("顺序播放"),
+    SEQUENTIAL("顺序播放", "顺序"),
 
     /** 列表循环：播完最后一首回到第一首。 */
-    LIST_LOOP("列表循环"),
+    LIST_LOOP("列表循环", "列表循环"),
 
     /** 单曲循环：同一首反复播放。 */
-    SINGLE_LOOP("单曲循环"),
+    SINGLE_LOOP("单曲循环", "单曲循环"),
 
     /** 随机播放：随机整个队列。 */
-    SHUFFLE("随机播放"),
+    SHUFFLE("随机播放", "随机"),
 
     /** 随机播放：当前曲目固定在随机序首位，其余洗牌。 */
-    SHUFFLE_CURRENT_FIRST("随机（当前居首）"),
+    SHUFFLE_CURRENT_FIRST("随机（当前居首）", "随机·居首"),
 }
 
 /** 是否处于随机（两种随机模式都算）。 */
