@@ -406,9 +406,10 @@ constructor(
 
     override fun playPause() {
         val player = musicPlayer() ?: return
+        val itemId = player.currentMediaItem?.mediaId.toItemId()
         val replayIndex =
             naturalEndReplay.consumeReplayIndex(
-                itemId = player.currentMediaItem?.mediaId.toItemId(),
+                itemId = itemId,
                 timelineIndex = player.currentMediaItemIndex,
                 playbackState = player.playbackState,
             )
@@ -416,6 +417,10 @@ constructor(
             player
                 .toggleMusicPlaybackTransport(restartEndedItemAtCurrentIndex = replayIndex != null)
                 .isPlaybackActive
+        if (replayIndex != null && activeItemId == null) {
+            // Seeking within the same item does not send a Media3 item transition.
+            onTrackChanged(itemId)
+        }
         _isBuffering.value = isMusicBuffering(player.playbackState, player.playWhenReady)
     }
 
