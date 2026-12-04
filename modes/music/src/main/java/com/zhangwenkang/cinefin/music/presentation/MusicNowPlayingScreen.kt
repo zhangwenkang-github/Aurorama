@@ -1101,7 +1101,9 @@ private fun TrackTitles(
         },
         label = "musicTitleChange",
     ) { title ->
-        TrackTitleText(key = title, compact = compact, onOpenArtist = onOpenArtist)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            TrackTitleText(key = title, compact = compact, onOpenArtist = onOpenArtist)
+        }
     }
 }
 
