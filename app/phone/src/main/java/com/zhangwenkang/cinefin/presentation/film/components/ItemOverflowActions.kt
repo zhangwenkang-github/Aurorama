@@ -256,7 +256,7 @@ fun ItemOverflowMenu(
                 if (contrastOutline) {
                     CinefinMoreVertIcon(
                         contentDescription = "",
-                        tint = Color.Black.copy(alpha = 0.90f),
+                        tint = colors.scrim.copy(alpha = 0.90f),
                         modifier =
                             Modifier.graphicsLayer {
                                 scaleX = 1.16f

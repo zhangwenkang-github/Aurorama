@@ -152,7 +152,7 @@ private fun ContrastOutlinedText(text: String, style: TextStyle, modifier: Modif
         Text(
             text = text,
             style = outline,
-            color = Color.Black.copy(alpha = 0.88f),
+            color = LocalCinefinColors.current.scrim.copy(alpha = 0.88f),
             maxLines = 1,
             modifier = Modifier.clearAndSetSemantics {},
         )
