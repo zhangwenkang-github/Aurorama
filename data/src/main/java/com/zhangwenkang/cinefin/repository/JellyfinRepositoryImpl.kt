@@ -142,12 +142,14 @@ class JellyfinRepositoryImpl(
     private var searchItemsIoDispatcher: CoroutineDispatcher = Dispatchers.IO
     private var searchItemsFetch: suspend (JellyfinApi, String, SearchScope) -> List<BaseItemDto> =
         { api, query, scope ->
+            val itemTypes = SearchQueryRules.itemTypes(scope)
             api.itemsApi
                 .getItems(
                     api.userId!!,
                     searchTerm = query,
-                    includeItemTypes = SearchQueryRules.itemTypes(scope),
+                    includeItemTypes = itemTypes,
                     recursive = true,
+                    fields = videoPermissionFields(itemTypes).ifEmpty { null },
                 )
                 .content
                 .items
@@ -843,6 +845,7 @@ class JellyfinRepositoryImpl(
                             fields =
                                 buildList {
                                     add(ItemFields.PATH)
+                                    addAll(videoPermissionFields(includeTypes))
                                     if (includeTypes?.contains(BaseItemKind.BOOK) == true) {
                                         add(ItemFields.PEOPLE)
                                     }
@@ -1068,6 +1071,7 @@ class JellyfinRepositoryImpl(
                         recursive = true,
                         sortBy = listOf(ItemSortBy.fromName(sortBy.sortString)),
                         sortOrder = listOf(ItemSortOrder.fromName(sortOrder.sortString)),
+                        fields = listOf(ItemFields.CAN_DELETE),
                     )
                     .content
                     .items
@@ -1357,7 +1361,9 @@ class JellyfinRepositoryImpl(
                                     filters = query.filters,
                                     genres = query.genres,
                                     studios = query.studios,
-                                    fields = listOf(ItemFields.PATH),
+                                    fields =
+                                        listOf(ItemFields.PATH) +
+                                            videoPermissionFields(query.includeTypes),
                                 )
                                 .content
                                 .items
@@ -1751,7 +1757,14 @@ class JellyfinRepositoryImpl(
             key = MetadataCacheKeys.seasons(seriesId, offline = false),
             fetch = {
                 withContext(Dispatchers.IO) {
-                    jellyfinApi.showsApi.getSeasons(seriesId, jellyfinApi.userId!!).content.items
+                    jellyfinApi.showsApi
+                        .getSeasons(
+                            seriesId,
+                            jellyfinApi.userId!!,
+                            fields = listOf(ItemFields.CAN_DELETE),
+                        )
+                        .content
+                        .items
                 }
             },
             materialize = { dtos ->
@@ -2590,7 +2603,23 @@ class JellyfinRepositoryImpl(
         return jellyfinApi.userId!!
     }
 
+    private fun videoPermissionFields(includeTypes: List<BaseItemKind>?): List<ItemFields> =
+        if (includeTypes == null || includeTypes.any { it in VideoPermissionItemTypes }) {
+            listOf(ItemFields.CAN_DELETE)
+        } else {
+            emptyList()
+        }
+
     private companion object {
+        val VideoPermissionItemTypes =
+            setOf(
+                BaseItemKind.MOVIE,
+                BaseItemKind.SERIES,
+                BaseItemKind.SEASON,
+                BaseItemKind.EPISODE,
+                BaseItemKind.VIDEO,
+            )
+
         /** 音乐曲库上限，与音乐线曲库快照一致。 */
         const val MUSIC_TRACK_LIMIT = 500
 

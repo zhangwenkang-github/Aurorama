@@ -27,6 +27,7 @@ data class FindroidSeason(
     override val chapters: List<FindroidChapter> = emptyList(),
     /** W8-T3'：服务器社区评分（`BaseItemDto.CommunityRating`）；离线合成条目没有该字段，保持 null。 */
     val communityRating: Float? = null,
+    val canDelete: Boolean = false,
 ) : FindroidItem
 
 fun BaseItemDto.toFindroidSeason(jellyfinRepository: JellyfinRepository): FindroidSeason {
@@ -46,6 +47,7 @@ fun BaseItemDto.toFindroidSeason(jellyfinRepository: JellyfinRepository): Findro
         seriesId = seriesId!!,
         seriesName = seriesName.orEmpty(),
         images = toFindroidImages(jellyfinRepository),
+        canDelete = canDelete == true,
         communityRating = communityRating,
     )
 }
