@@ -15,7 +15,12 @@ enum class MusicTab {
     SONGS,
     ALBUMS,
     ARTISTS,
-    PLAYLISTS,
+    PLAYLISTS;
+
+    companion object {
+        fun fromStoredValue(raw: String?): MusicTab =
+            entries.firstOrNull { tab -> tab.name == raw } ?: SUGGESTIONS
+    }
 }
 
 /** 多选 key：本地歌单条目必须用持久 entryId 区分同 itemId 的不同命名空间。 */

@@ -431,6 +431,9 @@ class AppPreferences @Inject constructor(val sharedPreferences: SharedPreference
     /** 应用重启后恢复上次音乐队列与播放位置（MU-3 队列保存）。默认开。 */
     val musicResumeQueue = Preference("pref_music_resume_queue", true)
 
+    /** 音乐页最近停留的分类；冷启动和重新进入时直接恢复，未知旧值回落「建议」。 */
+    val musicLastTab = Preference("pref_music_last_tab", "SUGGESTIONS")
+
     // Music（W5-T12 Auto DJ；继续只追加 pref_music_* 前缀，不重排既有键）
     /** 队列自然播完后自动续播相似曲目（Auto DJ，MUSIC-14）；默认关。 */
     val musicAutoDj = Preference("pref_music_auto_dj", false)

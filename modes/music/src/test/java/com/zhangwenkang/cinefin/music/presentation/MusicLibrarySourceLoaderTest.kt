@@ -1,5 +1,6 @@
 package com.zhangwenkang.cinefin.music.presentation
 
+import com.zhangwenkang.cinefin.music.data.MusicItemSourceFilter
 import com.zhangwenkang.cinefin.music.data.MusicLibrary
 import com.zhangwenkang.cinefin.music.data.MusicPlaylist
 import com.zhangwenkang.cinefin.music.data.MusicSong
@@ -181,11 +182,16 @@ class MusicLibrarySourceLoaderTest {
         val localLibrary = emptyLibrary()
         var serverLibraryCalls = 0
         var serverPlaylistCalls = 0
+        var cacheCalls = 0
 
         val result =
             loadMusicLibrarySources(
                 offline = true,
                 forceServerPlaylistRefresh = true,
+                loadCachedLibrary = {
+                    cacheCalls += 1
+                    error("online cache must not be read in active offline mode")
+                },
                 loadLibrary = {
                     serverLibraryCalls += 1
                     error("server library must not be requested")
@@ -201,8 +207,120 @@ class MusicLibrarySourceLoaderTest {
 
         assertEquals(0, serverLibraryCalls)
         assertEquals(0, serverPlaylistCalls)
+        assertEquals(0, cacheCalls)
         assertEquals(localLibrary, result.library)
         assertEquals(emptyList<MusicPlaylist>(), result.playlists)
+    }
+
+    @Test
+    fun `active offline always lists local playable music regardless of saved filter`() {
+        assertEquals(
+            MusicItemSourceFilter.LOCAL,
+            musicVisibleSourceFilter(
+                offline = true,
+                selected = MusicItemSourceFilter.SERVER,
+            ),
+        )
+        assertEquals(
+            MusicItemSourceFilter.LOCAL,
+            musicVisibleSourceFilter(
+                offline = true,
+                selected = MusicItemSourceFilter.ALL,
+            ),
+        )
+        assertEquals(
+            MusicItemSourceFilter.SERVER,
+            musicVisibleSourceFilter(
+                offline = false,
+                selected = MusicItemSourceFilter.SERVER,
+            ),
+        )
+    }
+
+    @Test
+    fun `cached library publishes before a slow network refresh finishes`() = runBlocking {
+        val cached = emptyLibrary()
+        val releaseNetwork = CompletableDeferred<Unit>()
+        val cachePublished = CompletableDeferred<Unit>()
+
+        val load =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                loadMusicLibrarySources(
+                    offline = false,
+                    forceServerPlaylistRefresh = false,
+                    loadCachedLibrary = { cached },
+                    loadLibrary = {
+                        releaseNetwork.await()
+                        emptyLibrary()
+                    },
+                    loadOfflineLibrary = { error("offline library must not be used") },
+                    loadPlaylists = { emptyList() },
+                    onLibraryLoaded = {},
+                    onCachedLibraryLoaded = { cachePublished.complete(Unit) },
+                    onPlaylistsLoaded = {},
+                )
+            }
+
+        withTimeout(1_000) { cachePublished.await() }
+        assertFalse(load.isCompleted)
+
+        releaseNetwork.complete(Unit)
+        assertTrue(load.await().libraryLoadedFromCache)
+    }
+
+    @Test
+    fun `failed refresh keeps a valid empty snapshot instead of replacing it with downloads`() =
+        runBlocking {
+            val cachedEmpty = emptyLibrary()
+            val downloaded =
+                MusicLibrary(
+                    songs = listOf(downloadedSong("已下载曲目")),
+                    albums = emptyList(),
+                    artists = emptyList(),
+                )
+            val offlineError = IOException("HTTP host unreachable")
+            var offlineCalls = 0
+
+            val result =
+                loadMusicLibrarySources(
+                    offline = false,
+                    forceServerPlaylistRefresh = false,
+                    loadCachedLibrary = { cachedEmpty },
+                    loadLibrary = { throw offlineError },
+                    loadOfflineLibrary = {
+                        offlineCalls += 1
+                        downloaded
+                    },
+                    loadPlaylists = { emptyList() },
+                    onLibraryLoaded = {},
+                    onCachedLibraryLoaded = {},
+                    onPlaylistsLoaded = {},
+                )
+
+            assertEquals(cachedEmpty, result.cachedLibrary)
+            assertTrue(result.libraryLoadedFromCache)
+            assertNull(result.library)
+            assertFalse(result.libraryFallback)
+            assertEquals(0, offlineCalls)
+            assertEquals(offlineError, result.libraryError)
+        }
+
+    @Test
+    fun `hydrated empty library does not turn a cached failure into a blocking empty page`() {
+        val state =
+            MusicModeViewModel.UiState(
+                loading = false,
+                libraryLoaded = true,
+                loadErrorTitle = "曲库加载失败",
+                loadErrorMessage = "网络不可用",
+            )
+
+        assertFalse(
+            shouldShowBlockingMusicError(
+                errorMessage = state.loadErrorMessage,
+                hasRenderableContent = state.hasRenderableMusicContent(),
+            )
+        )
     }
 
     @Test

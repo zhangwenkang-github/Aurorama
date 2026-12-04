@@ -1,5 +1,6 @@
 package com.zhangwenkang.cinefin.music.presentation
 
+import com.zhangwenkang.cinefin.music.data.MusicItemSourceFilter
 import com.zhangwenkang.cinefin.music.data.MusicLibrary
 import com.zhangwenkang.cinefin.music.data.MusicPlaylist
 import kotlinx.coroutines.CancellationException
@@ -12,6 +13,9 @@ internal data class MusicLibrarySources(
     val playlists: List<MusicPlaylist>?,
     val libraryError: Throwable?,
     val playlistsError: Throwable?,
+    /** 本次联网刷新前已发布的有效本地快照；空曲库也在这里用非 null 表示命中。 */
+    val cachedLibrary: MusicLibrary? = null,
+    val libraryLoadedFromCache: Boolean = false,
     /**
      * W9-T5（F4）：[library] 来自「已下载曲库」的降级读取（服务器曲库加载失败时），不是服务器曲库。
      *
@@ -36,6 +40,8 @@ internal suspend fun loadMusicLibrarySources(
     loadPlaylists: suspend (Boolean) -> List<MusicPlaylist>,
     onLibraryLoaded: (MusicLibrary) -> Unit,
     onPlaylistsLoaded: (List<MusicPlaylist>) -> Unit,
+    loadCachedLibrary: suspend () -> MusicLibrary? = { null },
+    onCachedLibraryLoaded: (MusicLibrary) -> Unit = {},
 ): MusicLibrarySources {
     if (offline) {
         val library = captureSource(loadOfflineLibrary)
@@ -48,6 +54,11 @@ internal suspend fun loadMusicLibrarySources(
         )
     }
 
+    val cachedLibrary =
+        captureSource(loadCachedLibrary).getOrNull()?.also { library ->
+            onCachedLibraryLoaded(library)
+        }
+
     return supervisorScope {
         val library = async {
             captureSource(loadLibrary).also { result -> result.getOrNull()?.let(onLibraryLoaded) }
@@ -59,7 +70,7 @@ internal suspend fun loadMusicLibrarySources(
         val libraryResult = library.await()
         val playlistResult = playlists.await()
         val fallback =
-            if (libraryResult.isFailure) {
+            if (libraryResult.isFailure && cachedLibrary == null) {
                 captureSource(loadOfflineLibrary)
                     .getOrNull()
                     ?.takeIf { offlineLibrary -> offlineLibrary.songs.isNotEmpty() }
@@ -77,6 +88,8 @@ internal suspend fun loadMusicLibrarySources(
             playlists = playlistResult.getOrNull(),
             libraryError = libraryResult.exceptionOrNull(),
             playlistsError = playlistResult.exceptionOrNull(),
+            cachedLibrary = cachedLibrary,
+            libraryLoadedFromCache = cachedLibrary != null,
             libraryFallback = fallback != null,
         )
     }
@@ -96,8 +109,14 @@ internal fun shouldShowBlockingMusicError(
     hasRenderableContent: Boolean,
 ): Boolean = errorMessage != null && !hasRenderableContent
 
+internal fun musicVisibleSourceFilter(
+    offline: Boolean,
+    selected: MusicItemSourceFilter,
+): MusicItemSourceFilter = if (offline) MusicItemSourceFilter.LOCAL else selected
+
 internal fun MusicModeViewModel.UiState.hasRenderableMusicContent(): Boolean =
-    detail != null ||
+    libraryLoaded ||
+        detail != null ||
         albums.isNotEmpty() ||
         artists.isNotEmpty() ||
         songs.isNotEmpty() ||

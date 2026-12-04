@@ -20,6 +20,7 @@ import com.zhangwenkang.cinefin.music.data.MusicAutoDjController
 import com.zhangwenkang.cinefin.music.data.MusicItemSource
 import com.zhangwenkang.cinefin.music.data.MusicItemSourceFilter
 import com.zhangwenkang.cinefin.music.data.MusicLibrary
+import com.zhangwenkang.cinefin.music.data.MusicLibraryCacheScope
 import com.zhangwenkang.cinefin.music.data.MusicLyricsOverlayController
 import com.zhangwenkang.cinefin.music.data.MusicPlayMode
 import com.zhangwenkang.cinefin.music.data.MusicPlaybackHistoryTracker
@@ -283,6 +284,8 @@ constructor(
 
     data class UiState(
         val loading: Boolean = true,
+        /** 已发布服务器快照 / 本次本地曲库，或确认服务器返回了有效空曲库。 */
+        val libraryLoaded: Boolean = false,
         /** W39：下拉刷新进行中（与首次加载区分：刷新保留现有列表，只转顶部指示）。 */
         val refreshing: Boolean = false,
         val tab: MusicTab = MusicTab.SUGGESTIONS,
@@ -399,6 +402,10 @@ constructor(
     private var playJob: Job? = null
     private var restorePlayJob: Job? = null
     private var nextPlayRequestId = 0L
+    private var activeLibraryScope: MusicLibraryCacheScope? = null
+    private val libraryRequestGate = MusicLibraryRequestGate {
+        repository.currentLibraryScope(selectedMusicLibraryId())
+    }
     /** W82 #25：搜索路由要求起播的曲目（曲库尚未加载时暂存，加载完成后再播）。 */
     private var pendingRouteSongId: UUID? = null
     private var pendingRouteSongIds: List<UUID>? = null
@@ -651,10 +658,14 @@ constructor(
         )
     }
 
-    /** W36：离线模式开关变化时曲库来源也跟着变（离线 = 本机已下载曲目，在线 = 服务器曲库）。 */
+    /** 离线开关、服务器或账户提交变化时重载；请求门会丢弃旧作用域的晚到结果。 */
     private val offlineModeListener =
         android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == appPreferences.offlineMode.backendName) {
+            if (
+                key == appPreferences.offlineMode.backendName ||
+                    key == appPreferences.currentServer.backendName ||
+                    key == appPreferences.mediaCatalogScopeRevision.backendName
+            ) {
                 refresh()
             }
         }
@@ -683,6 +694,8 @@ constructor(
                     normalizeMusicSongPageSize(
                         appPreferences.getValue(appPreferences.musicSongPageSize)
                     ),
+                tab =
+                    MusicTab.fromStoredValue(appPreferences.getValue(appPreferences.musicLastTab)),
             )
         }
         refresh(forceServerPlaylistRefresh = false)
@@ -1256,7 +1269,31 @@ constructor(
         refreshJob = viewModelScope.launch {
             // W39 验收取证：下拉刷新 / 重试都走这里；logcat 关键词「曲库刷新」。
             val offlineMode = appPreferences.getValue(appPreferences.offlineMode)
+            val libraryId = selectedMusicLibraryId()
+            val requestScope = repository.currentLibraryScope(libraryId)
+            val request = libraryRequestGate.begin(requestScope)
             Timber.d("曲库刷新：requested offline=%s", offlineMode)
+            if (activeLibraryScope != requestScope) {
+                activeLibraryScope = requestScope
+                serverLibrary = MusicLibrary(emptyList(), emptyList(), emptyList())
+                serverPlaylists = emptyList()
+                _uiState.update {
+                    it.copy(
+                        loading = true,
+                        libraryLoaded = false,
+                        refreshing = false,
+                        musicLibraries = emptyList(),
+                        selectedMusicLibraryId = libraryId,
+                        selectedMusicLibraryName = null,
+                        errorTitle = null,
+                        errorMessage = null,
+                        loadErrorTitle = null,
+                        loadErrorMessage = null,
+                    )
+                }
+                publishLibraries()
+                publishPlaylists()
+            }
             // W39：首次加载走整页 loading；已有内容时走 PullToRefreshBox 指示，列表不闪空。
             val firstLoad = _uiState.value.loading
             _uiState.update {
@@ -1284,7 +1321,7 @@ constructor(
                     loadMusicLibrarySources(
                         offline = offlineMode,
                         forceServerPlaylistRefresh = forceServerPlaylistRefresh,
-                        loadLibrary = { loadLibraryWithRetry() },
+                        loadLibrary = { loadLibraryWithRetry(libraryId, request) },
                         loadOfflineLibrary = {
                             runCatching { loadOfflineLibrary() }
                                 .onFailure { Timber.w(it, "读取离线曲库失败") }
@@ -1294,26 +1331,69 @@ constructor(
                             repository.getPlaylists(forceRefresh = forceRefresh)
                         },
                         onLibraryLoaded = { library ->
+                            if (!libraryRequestGate.isCurrent(request)) {
+                                return@loadMusicLibrarySources
+                            }
+                            activeLibraryScope = requestScope
                             serverLibrary = library
-                            _uiState.update { it.copy(loading = false, offline = offlineMode) }
+                            _uiState.update {
+                                it.copy(
+                                    loading = false,
+                                    libraryLoaded = true,
+                                    offline = offlineMode,
+                                    selectedMusicLibraryId = libraryId,
+                                )
+                            }
                             publishLibraries()
                             playPendingRouteSong()
-                            scheduleArtworkBackfill()
+                            if (!offlineMode) scheduleArtworkBackfill()
                         },
                         onPlaylistsLoaded = { playlists ->
+                            if (!libraryRequestGate.isCurrent(request)) {
+                                return@loadMusicLibrarySources
+                            }
                             serverPlaylists = playlists
                             _uiState.update { it.copy(loading = false, offline = offlineMode) }
                             publishPlaylists()
                         },
+                        loadCachedLibrary = {
+                            if (offlineMode || requestScope == null) {
+                                null
+                            } else {
+                                repository.getCachedLibrary(requestScope)
+                            }
+                        },
+                        onCachedLibraryLoaded = { library ->
+                            if (offlineMode || !libraryRequestGate.isCurrent(request)) {
+                                return@loadMusicLibrarySources
+                            }
+                            activeLibraryScope = requestScope
+                            serverLibrary = library
+                            _uiState.update {
+                                it.copy(
+                                    loading = false,
+                                    libraryLoaded = true,
+                                    offline = false,
+                                    selectedMusicLibraryId = libraryId,
+                                )
+                            }
+                            publishLibraries()
+                            playPendingRouteSong()
+                        },
                     )
+                if (!libraryRequestGate.isCurrent(request)) return@launch
                 localLibrary = loadLocalLibrary()
+                if (!libraryRequestGate.isCurrent(request)) return@launch
 
                 if (offlineMode) {
                     Timber.d("曲库刷新：离线模式 → 只重读本机索引（不发服务器请求）")
+                    serverLibrary = MusicLibrary(emptyList(), emptyList(), emptyList())
                     serverPlaylists = emptyList()
+                    activeLibraryScope = requestScope
                     _uiState.update {
                         it.copy(
                             loading = false,
+                            libraryLoaded = true,
                             refreshing = false,
                             offline = true,
                             musicLibraries = emptyList(),
@@ -1339,13 +1419,16 @@ constructor(
 
                 // W9-T5（F4）：降级曲库（已下载）只在原本没有曲库时填补，绝不覆盖已上屏的服务器曲库。
                 val onlineLibrary = sources.library.takeIf { !sources.libraryFallback }
-                onlineLibrary?.let { serverLibrary = it }
-                if (onlineLibrary == null && serverLibrary.songs.isEmpty()) {
-                    sources.library?.let { serverLibrary = it }
+                when {
+                    onlineLibrary != null -> serverLibrary = onlineLibrary
+                    sources.libraryFallback -> {
+                        sources.library?.let { serverLibrary = it }
+                    }
                 }
                 sources.playlists?.let { serverPlaylists = it }
                 val musicLibraries =
                     if (onlineLibrary != null) loadMusicLibraryList() else emptyList()
+                if (!libraryRequestGate.isCurrent(request)) return@launch
                 val selectedMusicLibrary =
                     if (onlineLibrary != null) {
                         resolveSelectedMusicLibrary(
@@ -1355,9 +1438,15 @@ constructor(
                     } else {
                         null
                     }
+                val libraryLoaded =
+                    onlineLibrary != null ||
+                        sources.libraryFallback ||
+                        sources.libraryLoadedFromCache ||
+                        _uiState.value.libraryLoaded
                 _uiState.update {
                     it.copy(
                         loading = false,
+                        libraryLoaded = libraryLoaded,
                         refreshing = false,
                         offline = false,
                         musicLibraries =
@@ -1393,7 +1482,11 @@ constructor(
                             musicTabAfterInitialSourceLoad(
                                 currentTab = it.tab,
                                 firstLoad = firstLoad,
-                                libraryFailed = sources.libraryError != null,
+                                libraryFailed =
+                                    sources.libraryError != null &&
+                                        onlineLibrary == null &&
+                                        !sources.libraryFallback &&
+                                        !sources.libraryLoadedFromCache,
                                 albumCount = it.albums.size,
                                 playlistCount = serverPlaylists.size,
                             ),
@@ -1411,10 +1504,11 @@ constructor(
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
+                if (!libraryRequestGate.isCurrent(request)) return@launch
                 // 服务器不可达时本地媒体库仍然可用（错误面板关闭后能看到本地曲目）。
                 localLibrary = loadLocalLibrary()
                 // W9-T5（F4）：整次刷新失败（非单源失败）时同样降级读已下载曲库，冷启动离线也能看到已下载音乐。
-                if (serverLibrary.songs.isEmpty()) {
+                if (serverLibrary.songs.isEmpty() && !_uiState.value.libraryLoaded) {
                     runCatching { loadOfflineLibrary() }
                         .onFailure { Timber.w(it, "读取离线曲库失败") }
                         .getOrNull()
@@ -1429,15 +1523,27 @@ constructor(
                 }
                 publishLibraries()
                 publishPlaylists()
+                val hasLibrary = _uiState.value.libraryLoaded || serverLibrary.songs.isNotEmpty()
                 _uiState.update {
-                    it.copy(
-                        loading = false,
-                        refreshing = false,
-                        errorTitle = "曲库加载失败",
-                        errorMessage =
-                            error.message?.takeIf { message -> message.isNotBlank() }
-                                ?: "无法连接服务器，请检查网络后重试",
-                    )
+                    if (hasLibrary) {
+                        it.copy(
+                            loading = false,
+                            refreshing = false,
+                            loadErrorTitle = "曲库加载失败",
+                            loadErrorMessage =
+                                error.message?.takeIf { message -> message.isNotBlank() }
+                                    ?: "无法连接服务器，请检查网络后重试",
+                        )
+                    } else {
+                        it.copy(
+                            loading = false,
+                            refreshing = false,
+                            errorTitle = "曲库加载失败",
+                            errorMessage =
+                                error.message?.takeIf { message -> message.isNotBlank() }
+                                    ?: "无法连接服务器，请检查网络后重试",
+                        )
+                    }
                 }
             }
         }
@@ -1515,20 +1621,38 @@ constructor(
         if (_uiState.value.selectedMusicLibraryId == libraryId) return
         appPreferences.setValue(appPreferences.uiMusicLibraryId, libraryId?.toString())
         clearBatchSelection()
-        _uiState.update { it.copy(detail = null) }
+        activeLibraryScope = null
+        serverLibrary = MusicLibrary(emptyList(), emptyList(), emptyList())
+        serverPlaylists = emptyList()
+        _uiState.update {
+            it.copy(
+                detail = null,
+                loading = true,
+                libraryLoaded = false,
+                selectedMusicLibraryId = libraryId,
+                selectedMusicLibraryName = null,
+            )
+        }
+        publishLibraries()
+        publishPlaylists()
         refresh()
     }
 
     /** 当前筛选下的曲库视图（专辑 / 艺术家 / 歌曲三个维度同源重建）。 */
     private fun publishLibraries() {
+        val state = _uiState.value
+        val effectiveFilter =
+            musicVisibleSourceFilter(
+                offline = state.offline,
+                selected = state.sourceFilter,
+            )
         val songs =
-            when (_uiState.value.sourceFilter) {
+            when (effectiveFilter) {
                 MusicItemSourceFilter.ALL -> serverLibrary.songs + localLibrary.songs
                 MusicItemSourceFilter.SERVER -> serverLibrary.songs
                 MusicItemSourceFilter.LOCAL -> localLibrary.songs
             }
         // W3-T14：「筛选 · 仅收藏」+ 客户端排序只作用于歌曲 Tab 列表；专辑 / 艺术家分组仍用全量曲目。
-        val state = _uiState.value
         val visibleSongs =
             sortMusicSongs(
                 songs = if (state.songsFavoritesOnly) songs.filter { it.isFavorite } else songs,
@@ -1592,19 +1716,28 @@ constructor(
     }
 
     /** 第一次失败视为偶发（服务端超时 / 弱网），自动重试一次后仍失败才抛给调用方。 */
-    private suspend fun loadLibraryWithRetry(): MusicLibrary =
-        try {
-            loadLibraryOnce()
+    private suspend fun loadLibraryWithRetry(
+        libraryId: UUID?,
+        request: MusicLibraryRequest,
+    ): MusicLibrary {
+        if (!libraryRequestGate.isCurrent(request)) {
+            throw CancellationException("music library scope changed before request")
+        }
+        return try {
+            loadLibraryOnce(libraryId)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (first: Exception) {
             Timber.w(first, "曲库加载失败，自动重试一次")
             delay(AUTO_RETRY_DELAY_MS)
-            loadLibraryOnce()
+            if (!libraryRequestGate.isCurrent(request)) {
+                throw CancellationException("music library scope changed before retry")
+            }
+            loadLibraryOnce(libraryId)
         }
+    }
 
-    private suspend fun loadLibraryOnce(): MusicLibrary {
-        val libraryId = selectedMusicLibraryId()
+    private suspend fun loadLibraryOnce(libraryId: UUID?): MusicLibrary {
         Timber.d("曲库刷新：重新请求服务器曲库 library=%s", libraryId)
         return repository.getLibrary(libraryId = libraryId)
     }
@@ -1673,6 +1806,7 @@ constructor(
 
     fun selectTab(tab: MusicTab) {
         clearBatchSelection()
+        appPreferences.setValue(appPreferences.musicLastTab, tab.name)
         _uiState.update { it.copy(tab = tab, detail = null) }
     }
 

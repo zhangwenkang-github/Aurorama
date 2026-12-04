@@ -163,6 +163,12 @@ sealed interface ServerPlaylistCreateOutcome {
 
 /** 音乐曲库仓库（W1 R2 建立，W2 R2 扩展浏览维度）。 */
 interface MusicRepository {
+    /** 当前服务器 / 账户 / 音乐库的稳定缓存作用域；任一身份缺失时 fail closed。 */
+    fun currentLibraryScope(libraryId: UUID?): MusicLibraryCacheScope?
+
+    /** 只读取已验证的本地曲库快照；有效空结果返回空 [MusicLibrary] 而不是 null。 */
+    suspend fun getCachedLibrary(scope: MusicLibraryCacheScope): MusicLibrary?
+
     /**
      * 全部音乐曲目与客户端聚合结果（专辑 / 艺术家 / 歌曲三个维度共用一次请求）。
      *
@@ -316,6 +322,28 @@ constructor(
     private val metadataSnapshotStore: MetadataSnapshotStore,
 ) : MusicRepository {
 
+    private val librarySnapshotCache =
+        MusicLibrarySnapshotCache(
+            readSnapshot = { scope, key, maxAgeMs ->
+                val hit =
+                    metadataSnapshotStore.read(
+                        namespace =
+                            MetadataNamespace(serverId = scope.serverId, userId = scope.userId),
+                        logicalKey = key,
+                        maxAgeMs = maxAgeMs,
+                    ) as? MetadataSnapshotReadResult.Hit
+                hit?.value as? String
+            },
+            writeSnapshot = { scope, key, raw, savedAtMs ->
+                metadataSnapshotStore.write(
+                    namespace = MetadataNamespace(serverId = scope.serverId, userId = scope.userId),
+                    logicalKey = key,
+                    value = raw,
+                    savedAtEpochMs = savedAtMs,
+                )
+            },
+        )
+
     private val playlistCardCache =
         ServerPlaylistCardCache(
             readSnapshot = { namespace, key, maxAgeMs ->
@@ -345,14 +373,45 @@ constructor(
             },
         )
 
+    override fun currentLibraryScope(libraryId: UUID?): MusicLibraryCacheScope? =
+        currentNamespace()?.let { namespace ->
+            MusicLibraryCacheScope(
+                serverId = namespace.serverId,
+                userId = namespace.userId,
+                libraryId = libraryId,
+            )
+        }
+
+    override suspend fun getCachedLibrary(scope: MusicLibraryCacheScope): MusicLibrary? =
+        withContext(Dispatchers.IO) {
+            if (currentLibraryScope(scope.libraryId) != scope) return@withContext null
+            librarySnapshotCache.read(scope)?.takeIf {
+                currentLibraryScope(scope.libraryId) == scope
+            }
+        }
+
     override suspend fun getLibrary(libraryId: UUID?): MusicLibrary =
         withContext(Dispatchers.IO) {
-            val songs = querySongs(libraryId)
-            MusicLibrary(
-                songs = songs,
-                albums = groupAlbums(songs),
-                artists = groupArtists(songs),
-            )
+            val namespace = currentNamespace()
+            val scope = namespace?.let {
+                MusicLibraryCacheScope(
+                    serverId = it.serverId,
+                    userId = it.userId,
+                    libraryId = libraryId,
+                )
+            }
+            val requestVersion = scope?.let(librarySnapshotCache::beginRequest)
+            val songs = querySongs(libraryId, namespace)
+            val library =
+                MusicLibrary(
+                    songs = songs,
+                    albums = groupAlbums(songs),
+                    artists = groupArtists(songs),
+                )
+            if (scope != null && requestVersion != null) {
+                librarySnapshotCache.writeIfLatest(scope, requestVersion, library)
+            }
+            library
         }
 
     override suspend fun getPlaylists(forceRefresh: Boolean): List<MusicPlaylist> =
@@ -669,10 +728,15 @@ constructor(
                 .getOrNull()
         }
 
-    private suspend fun querySongs(libraryId: UUID?): List<MusicSong> {
-        val userId = jellyfinApi.userId ?: return emptyList()
+    private suspend fun querySongs(
+        libraryId: UUID?,
+        namespace: MetadataNamespace?,
+    ): List<MusicSong> {
+        val userId =
+            namespace?.userId?.let { raw -> runCatching { UUID.fromString(raw) }.getOrNull() }
+                ?: jellyfinApi.userId
+                ?: return emptyList()
         val baseUrl = jellyfinRepository.getBaseUrl().trimEnd('/')
-        val namespace = currentNamespace()
         return jellyfinApi.itemsApi
             .getItems(
                 userId,
