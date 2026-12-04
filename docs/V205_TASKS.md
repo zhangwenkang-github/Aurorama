@@ -10,17 +10,21 @@
 - **V01 Pad 复验（2026-12-05）** 同一 `a2ed389f` 调试包、测试服与片源，ExoPlayer 实际推进 589098→682807 ms。第一次系统返回约 1 秒内抵达原详情，录屏从转场开始至首个可辨认详情帧约 0.2 秒。25 秒内详情稳定，过滤日志未见失败的详情请求；再退库，原五个锚点的可见边界一致。旧异常本轮未复现，触发条件仍待确认。Pad 已恢复正式版首页，调试播放结束。证据 `F:\Develop\code_data\qa\aurorama-v205-v01-pad\a2ed389f\recheck-20261205-01\SUMMARY.md`。[复验聊天](codex://threads/01a24264-a7a4-7b60-8615-4bedb50f750a)
 - 证据根 `F:\Develop\code_data\qa\aurorama-v205-batch2\a2ed389f`。两台设备安装指纹均为 `8902EC932828D7A8242264D91F945916ED949AB411C0146B038C64D4EE9D2563`。K60 回到 Debug 首页，播放 `NONE`，视频显示方式恢复库卡列表。Pad 回到正式版首页，实验 Debug 包的媒体会话已停止，Debug 首次通知提示由验收代理选择拒绝。关键路径见 `k60/SUMMARY.md`、`k60/lead-favorites-and-state.md`、`pad/verification-report.md` 和 `pad/lead-review.md`，Pad 的评分、箭头以负责人复核为准。[K60 取证聊天](codex://threads/01a2424d-4b74-7632-a18f-6ad0c7cfc4b3) · [Pad 取证聊天](codex://threads/01a2424d-4b74-7511-b6ac-21e109429957)
 
-- **第三批进行中。** B01 浏览侧位于 `F:\Develop\code_data\work_tree\Aurorama\v2.0.5-b01\Aurorama`（`codex/v2.0.5-b01`），M02 播放侧位于 `F:\Develop\code_data\work_tree\Aurorama\v2.0.5-m02\Aurorama`（`codex/v2.0.5-m02`）。两卡分别实现，集成后统一用一份候选做代码门禁和真机验收。[B01 执行聊天](codex://threads/01a24266-129e-7a22-958d-c0e602cb8631) · [M02 执行聊天](codex://threads/01a24266-129e-7d72-8eed-ea4d56eeddab)
+**第三批 B01、M02 已合入。** 首轮双机候选 `e4076cf1`，最终候选 `89918fa4` 通过手机 Libre Debug、全仓 `ktfmtCheck`、graphify 与 2760 项相关单测，0 失败、0 跳过。两个证据目录位于 `F:\Develop\code_data\qa\aurorama-v205-batch3`，各自的 `verification.json` 记录 APK 指纹和测试。
+
+- **B01** 独立提交 `3636d631`，合入 `e4076cf1`。K60 三列、Pad 五列方形歌曲卡，五个音乐分类及独立更多、封面起播已验。Pad 核对专辑同列宽、书架三分类、列表／海报实际切换、排序、漏斗筛选和通用视频库工具。音乐空态未造样本，视频根页保持原工具适用范围。证据见 `e4076cf1/k60/SUMMARY.md`、`e4076cf1/pad/SUMMARY.md`。[实现聊天](codex://threads/01a24266-129e-7a22-958d-c0e602cb8631) · [Pad 取证](codex://threads/01a2428e-cb88-7bd0-8585-32d435003523)
+- **M02** 独立提交 `0e8747c7`，合入 `2c50616f`，`99b9ce15` 补同曲重播后的播放会话恢复。K60 在 `e4076cf1` 验五模式和非零暂停续播。临时关闭 Auto DJ 后，同曲两次自然结束，分别在全屏和迷你条点击播放，均从零位实际推进。Auto DJ 开启时观察到自动追加 10 首和同曲零位起播，单列样本。Pad 验底部模式、音效、歌词与队列入口。[实现聊天](codex://threads/01a24266-129e-7d72-8eed-ea4d56eeddab) · [K60 取证](codex://threads/01a2428e-cb88-7a22-8946-610b12125c47)
+- **长标题返修** K60 首轮发现两行歌名与歌手、专辑重叠。新增 1.3 倍字体的 Compose 红绿测试，`89918fa4` 调整标题区纵向布局。最终包在 K60、Pad 同一首长歌名实播复验通过，控件可见。真机横屏和系统大字体未另测，首轮的 B01 与自然结束重播未在最终包重复。证据见 `89918fa4/title-recheck.md`。K60 调试首页、Pad 正式版首页，两台已停播且保留最终调试包。K60 Auto DJ 原为开，已恢复；Pad 原顺序模式已恢复。
 
 ### 下会话开工提示词
 
 ```text
 1. 角色与工作区：你是 Aurorama 2.0.5 当任负责人。进入 F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama（codex/v2.0.5）。
 2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V205_TASKS.md 当前状态 → 当前宿主共享 Engramory 索引。
-3. 现状：HEAD 以 Git 为准。第二批候选 a2ed389f 已过构建、ktfmtCheck、2546 项单测与双机关键界面验收；Pad V01 一次真实推进后原样返回，历史错误未复现。第三批暂未集成，两台设备已交还。
-4. 本会话任务：先核对上述 B01、M02 执行聊天及工作树状态，复核提交与门禁后合入，串行核对共用音乐页面。用集成候选做真机抽验；V01 若再现，抓首条失败详情请求、回栈目的地和首帧。
-5. 设计分权：以 docs/V205_DESIGN.md「音乐与书架」为定稿，负责人复核关键 diff 与视觉。其余范围见活动台账。
-6. 门禁与纪律：见 AGENTS.md。B01 验分类、方形歌曲卡、浏览工具和书架；M02 验五模式与暂停续播、自然结束从本曲零位重播、全屏与迷你播放一致；K60/Pad 证据按候选 SHA 保存。
+3. 现状：HEAD 以 Git 为准。第三批最终源码 89918fa4 已过构建、ktfmtCheck、2760 项相关单测及双机长标题返修。B01、M02 主链路验收在 e4076cf1。Pad V01 历史错误本轮未复现。两台已交还，包版本仍为 2.0.4（11）。
+4. 本会话任务：领取第四批 D01 下载。先逐项对照定稿和现有下载入口，确认分类、节目／季／集层级、Pad 双栏状态与批量确认的代码归属，再按任务卡实施。V01 若再现，留首条失败详情请求、回栈目的地和首帧。
+5. 设计分权：以 docs/V205_DESIGN.md「下载」为定稿，负责人复核关键 diff 与视觉。
+6. 门禁与纪律：见 AGENTS.md。D01 验电影、有季、无季、混合归季，Pad 左栏位置独立。用真实协议形状核对未入队数、去重、原始画质、连接策略及取消／确认。双机证据按候选 SHA 保存。
 7. 交接：覆盖本节状态，更新项目焦点，保留仍待验路径。需要再次交接时写可直接使用的提示词。
 ```
 
