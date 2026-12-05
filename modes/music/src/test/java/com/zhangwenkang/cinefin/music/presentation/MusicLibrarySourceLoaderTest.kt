@@ -146,6 +146,17 @@ class MusicLibrarySourceLoaderTest {
     }
 
     @Test
+    fun `playlist summaries arriving first never publish a zero song count`() {
+        val songs = MusicModeViewModel.UiState(tab = MusicTab.SONGS)
+        val playlistsReady = songs.copy(playlistsLoaded = true, playlists = listOf(playlist))
+        assertTrue(songs.waitingForMusicTab())
+        assertTrue(playlistsReady.waitingForMusicTab())
+        assertFalse(playlistsReady.copy(tab = MusicTab.PLAYLISTS).waitingForMusicTab())
+        assertFalse(playlistsReady.copy(libraryLoaded = true).waitingForMusicTab())
+        assertFalse(songs.copy(loading = false).waitingForMusicTab())
+    }
+
+    @Test
     fun `initial load is cache first and explicit refresh forces playlists`() = runBlocking {
         val requestedRefreshFlags = mutableListOf<Boolean>()
 

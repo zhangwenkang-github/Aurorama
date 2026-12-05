@@ -125,6 +125,13 @@ internal fun visibleMusicSongs(
     }
 }
 
+internal fun MusicModeViewModel.UiState.waitingForMusicTab(): Boolean =
+    loading && detail == null &&
+        when (tab) {
+            MusicTab.PLAYLISTS -> !playlistsLoaded && playlists.isEmpty()
+            else -> !libraryLoaded
+        }
+
 internal fun MusicModeViewModel.UiState.hasRenderableMusicContent(): Boolean =
     libraryLoaded ||
         detail != null ||

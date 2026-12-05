@@ -292,6 +292,7 @@ constructor(
         val loading: Boolean = true,
         /** 已发布服务器快照 / 本次本地曲库，或确认服务器返回了有效空曲库。 */
         val libraryLoaded: Boolean = false,
+        val playlistsLoaded: Boolean = false,
         /** W39：下拉刷新进行中（与首次加载区分：刷新保留现有列表，只转顶部指示）。 */
         val refreshing: Boolean = false,
         val tab: MusicTab = MusicTab.SUGGESTIONS,
@@ -1366,6 +1367,7 @@ constructor(
                     it.copy(
                         loading = true,
                         libraryLoaded = false,
+                        playlistsLoaded = false,
                         refreshing = false,
                         offline = offlineMode,
                         detail = null,
@@ -1423,15 +1425,14 @@ constructor(
                             }
                             activeLibraryScope = requestScope
                             serverLibrary = library
+                            publishLibraries()
                             _uiState.update {
                                 it.copy(
-                                    loading = false,
                                     libraryLoaded = true,
                                     offline = offlineMode,
                                     selectedMusicLibraryId = libraryId,
                                 )
                             }
-                            publishLibraries()
                             playPendingRouteSong()
                             if (!offlineMode) scheduleArtworkBackfill()
                         },
@@ -1440,8 +1441,7 @@ constructor(
                                 return@loadMusicLibrarySources
                             }
                             serverPlaylists = playlists
-                            _uiState.update { it.copy(loading = false, offline = offlineMode) }
-                            publishPlaylists()
+                            publishPlaylists(summariesLoaded = true)
                         },
                         loadCachedLibrary = {
                             if (offlineMode || requestScope == null) {
@@ -1456,15 +1456,14 @@ constructor(
                             }
                             activeLibraryScope = requestScope
                             serverLibrary = library
+                            publishLibraries()
                             _uiState.update {
                                 it.copy(
-                                    loading = false,
                                     libraryLoaded = true,
                                     offline = false,
                                     selectedMusicLibraryId = libraryId,
                                 )
                             }
-                            publishLibraries()
                             playPendingRouteSong()
                         },
                     )
@@ -1719,6 +1718,7 @@ constructor(
                 detail = null,
                 loading = true,
                 libraryLoaded = false,
+                playlistsLoaded = false,
                 selectedMusicLibraryId = libraryId,
                 selectedMusicLibraryName = null,
             )
@@ -1788,7 +1788,7 @@ constructor(
         )
     }
 
-    private fun publishPlaylists() {
+    private fun publishPlaylists(summariesLoaded: Boolean = false) {
         val localRows = localPlaylists.map { playlist ->
             MusicPlaylist(
                 id = playlist.id,
@@ -1798,7 +1798,12 @@ constructor(
                 kind = MusicPlaylistKind.LOCAL,
             )
         }
-        _uiState.update { it.copy(playlists = localRows + serverPlaylists) }
+        _uiState.update {
+            it.copy(
+                playlists = localRows + serverPlaylists,
+                playlistsLoaded = it.playlistsLoaded || summariesLoaded,
+            )
+        }
         retryPendingRouteDetail()
     }
 
