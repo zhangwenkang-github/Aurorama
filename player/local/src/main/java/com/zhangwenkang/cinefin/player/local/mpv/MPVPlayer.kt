@@ -438,6 +438,8 @@ class MPVPlayer(
         }
     private val videoListeners = CopyOnWriteArraySet<Player.Listener>()
     private var internalMediaItems = mutableListOf<MediaItem>()
+    // prepareMediaItem has already opened the target's epoch when mpv reports its new index.
+    @Volatile private var preparedPlaylistItem: MediaItem? = null
     @Player.State private var playbackState: Int = STATE_IDLE
     private var currentPlayWhenReady: Boolean = false
     @Player.RepeatMode private val repeatMode: Int = REPEAT_MODE_OFF
@@ -960,6 +962,8 @@ class MPVPlayer(
         }
         val owner = initialCommandOwners.lastOrNull { it.epoch == attempt.epoch }
         if (owner != null) return attemptMatchesOwnerLocked(owner, attempt)
+        val prepared = preparedPlaylistItem
+        if (prepared != null && sourceIdentity(prepared) == attempt.sourceIdentity) return true
         return attemptMatchesActiveSourceLocked(attempt)
     }
 
@@ -2124,10 +2128,11 @@ class MPVPlayer(
     }
 
     private fun sourceIdentity(items: List<MediaItem>, index: Int): String? =
-        items.getOrNull(index)?.let {
-            "${it.mediaId}|${it.mediaMetadata.extras?.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID)}|" +
-                (it.localConfiguration?.uri ?: it.requestMetadata.mediaUri)
-        }
+        items.getOrNull(index)?.let(::sourceIdentity)
+
+    private fun sourceIdentity(item: MediaItem): String =
+        "${item.mediaId}|${item.mediaMetadata.extras?.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID)}|" +
+            (item.localConfiguration?.uri ?: item.requestMetadata.mediaUri)
 
     private fun mediaUri(item: MediaItem): Uri =
         requireNotNull(item.localConfiguration?.uri ?: item.requestMetadata.mediaUri) {
@@ -2143,14 +2148,20 @@ class MPVPlayer(
             sourceIdentity(internalMediaItems, currentMediaItemIndex) !=
                 sourceIdentity(items, index)
         val indexChanged = currentMediaItemIndex != index
-        if (identityChanged) {
+        val prepared = preparedPlaylistItem
+        val confirmsPrepared =
+            !remapPending && prepared != null && items.getOrNull(index) === prepared
+        val preparedRemoved =
+            prepared != null && items !== internalMediaItems && items.none { it === prepared }
+        if (identityChanged || preparedRemoved) {
             initialSeekTo = 0L
-            advanceSourceEpoch()
+            if (!confirmsPrepared) advanceSourceEpoch()
             preserveSourceOnPrepare = false
             preparePreservedSourceOnPrepare = false
         }
         internalMediaItems = items
         currentMediaItemIndex = index
+        if (confirmsPrepared) preparedPlaylistItem = null
         if (remapPending) {
             pendingPlaylistRemap = !identityChanged && (pendingPlaylistRemap || indexChanged)
         }
@@ -2216,6 +2227,7 @@ class MPVPlayer(
     }
 
     private fun advanceSourceEpoch(): Long {
+        preparedPlaylistItem = null
         val nextEpoch = sourceEpoch.incrementAndGet()
         initialSeekInFlight = null
         sourcePosition = sourcePosition.replaceSource(nextEpoch)
@@ -2376,6 +2388,7 @@ class MPVPlayer(
         internalMediaItems.getOrNull(index)?.let { mediaItem ->
             markIntentionalEndFile()
             resetInternalState()
+            if (postSelection && index != currentMediaItemIndex) preparedPlaylistItem = mediaItem
             pendingServerSubtitles = mediaItem.serverSubtitleSources().takeIf { it.isNotEmpty() }
             queuedServerSubtitleIndices +=
                 pendingServerSubtitles.orEmpty().filter { it.isTextBased }.map { it.index }

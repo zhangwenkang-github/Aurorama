@@ -29,6 +29,7 @@ import dev.jdtech.mpv.MpvSourceCommandNativeResult
 import dev.jdtech.mpv.binding.MpvPlaybackEvent
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.invoke.MethodHandles
@@ -1391,6 +1392,135 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `auto next index before loaded attaches external subtitle once and enables primary`() {
+        assertExternalSubtitleSourceOrder(reopen = false, loadedBeforeIndex = false)
+    }
+
+    @Test
+    fun `auto next loaded before index attaches external subtitle once and enables primary`() {
+        assertExternalSubtitleSourceOrder(reopen = false, loadedBeforeIndex = true)
+    }
+
+    @Test
+    fun `auto next queued index then loaded keeps B primary subtitle available`() {
+        assertExternalSubtitleSourceOrder(
+            reopen = false,
+            loadedBeforeIndex = false,
+            drainBetween = false,
+        )
+    }
+
+    @Test
+    fun `auto next queued loaded then index keeps B primary subtitle available`() {
+        assertExternalSubtitleSourceOrder(
+            reopen = false,
+            loadedBeforeIndex = true,
+            drainBetween = false,
+        )
+    }
+
+    @Test
+    fun `reopen same B index before loaded attaches external subtitle once`() {
+        assertExternalSubtitleSourceOrder(reopen = true, loadedBeforeIndex = false)
+    }
+
+    @Test
+    fun `reopen same B loaded before index attaches external subtitle once`() {
+        assertExternalSubtitleSourceOrder(reopen = true, loadedBeforeIndex = true)
+    }
+
+    @Test
+    fun `claimed source cannot transfer to the same URI with different media identity`() {
+        val source =
+            PlayerSubtitleSource(
+                index = 3,
+                title = "external",
+                language = "zh",
+                uri = "https://media.example/b.srt",
+                codec = "srt",
+                isExternal = true,
+            )
+        val episodeA = mediaItem("episode-a", "https://media.example/a")
+        val episodeB =
+            mediaItemWithServerSubtitles(
+                mediaId = "episode-b",
+                uri = "https://media.example/b",
+                subtitles = listOf(source),
+            )
+        val replacements =
+            listOf(
+                "different mediaId" to
+                    mediaItemWithServerSubtitles(
+                        mediaId = "episode-other",
+                        uri = "https://media.example/b",
+                        subtitles = listOf(source),
+                        mediaSourceId = "source-episode-b",
+                    ),
+                "different mediaSourceId" to
+                    mediaItemWithServerSubtitles(
+                        mediaId = "episode-b",
+                        uri = "https://media.example/b",
+                        subtitles = listOf(source),
+                        mediaSourceId = "source-other",
+                    ),
+            )
+
+        replacements.forEach { (label, replacement) ->
+            val epoch = 307L
+            val player =
+                allocatedMpvPlayer(
+                    sourceEpoch = epoch,
+                    mediaItems = mutableListOf(episodeA, episodeB),
+                    currentIndex = 0,
+                    sourcePosition = MpvSourcePositionState(sourceEpoch = epoch),
+                )
+            setField(player, "sourceEpochReady", true)
+            setField(player, "isPlayerReady", false)
+            setField(player, "initialIndex", 0)
+            val mpv = mockk<MPVLib>(relaxed = true)
+            every { mpv.getPropertyString("track-list") } returns "[]"
+            setField(player, "mpvLib", mpv)
+            val commands = captureCommands(player)
+            val callbacks = captureEventCallbacks(player)
+
+            MPVPlayer::class
+                .java
+                .getDeclaredMethod("prepareMediaItem", Integer.TYPE, java.lang.Boolean.TYPE)
+                .apply { isAccessible = true }
+                .invoke(player, 1, true)
+            callbacks.forEach(Runnable::run)
+            callbacks.clear()
+            deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+            callbacks.forEach(Runnable::run)
+            callbacks.clear()
+            val generation = sourceActionGeneration(player)
+
+            setField(player, "internalMediaItems", mutableListOf(episodeA, replacement))
+            commands.clear()
+            player.eventProperty("playlist-current-pos", 1L)
+            callbacks.forEach(Runnable::run)
+            callbacks.clear()
+            player.playbackEvent(
+                sourceEvent(
+                    MpvEvent.MPV_EVENT_FILE_LOADED,
+                    1_000_000L + generation,
+                    generation,
+                    generation,
+                )
+            )
+            callbacks.forEach(Runnable::run)
+
+            assertTrue(
+                "$label: 同 URI 异身份不得领取已认领的 B 字幕: $commands",
+                commands.none { it.firstOrNull() == "sub-add" },
+            )
+            assertEquals(setOf(3), player.pendingSubtitleSourceIndices())
+            assertEquals(1, player.currentMediaItemIndex)
+            assertTrue(player.currentSourceEpoch() > epoch)
+        }
+    }
+
+    @Test
     fun `same URI with a different media id cannot inherit owned initial commands`() {
         val epoch = 281L
         val sharedUri = "https://media.example/shared-cold-start"
@@ -1529,6 +1659,160 @@ class PlaybackSessionRulesTest {
         player.playbackEvent(loaded)
         callbacks.forEach(Runnable::run)
         assertTrue("重复 FILE_LOADED 不得重复 sub-add: $commands", commands.isEmpty())
+    }
+
+    private fun assertExternalSubtitleSourceOrder(
+        reopen: Boolean,
+        loadedBeforeIndex: Boolean,
+        drainBetween: Boolean = true,
+    ) {
+        val route =
+            "${if (reopen) "reopen" else "auto-next"} " +
+                if (loadedBeforeIndex) "loaded-before-index" else "index-before-loaded"
+        val source =
+            PlayerSubtitleSource(
+                index = 3,
+                title = "external",
+                language = "zh",
+                uri = "https://media.example/b.srt",
+                codec = "srt",
+                isExternal = true,
+            )
+        val episodeA = mediaItem("episode-a", "https://media.example/a")
+        val episodeB =
+            mediaItemWithServerSubtitles(
+                mediaId = "episode-b",
+                uri = "https://media.example/b",
+                subtitles = listOf(source),
+            )
+        val epoch = 293L
+        val player =
+            allocatedMpvPlayer(
+                sourceEpoch = epoch,
+                mediaItems = mutableListOf(episodeA, episodeB),
+                currentIndex = if (reopen) 1 else 0,
+                sourcePosition = MpvSourcePositionState(sourceEpoch = epoch),
+            )
+        setField(player, "sourceEpochReady", true)
+        setField(player, "isPlayerReady", false)
+        setField(player, "initialIndex", if (reopen) 1 else 0)
+        val mpv = mockk<MPVLib>(relaxed = true)
+        every { mpv.getPropertyString("track-list") } returns "[]"
+        setField(player, "mpvLib", mpv)
+        val handler = mockk<Handler>()
+        every { handler.post(any()) } answers
+            {
+                firstArg<Runnable>().run()
+                true
+            }
+        setField(player, "handler", handler)
+        val commands = captureCommands(player)
+        val callbacks = captureEventCallbacks(player)
+
+        fun flush() {
+            while (callbacks.isNotEmpty()) callbacks.removeAt(0).run()
+        }
+
+        if (reopen) {
+            player.prepare()
+        } else {
+            MPVPlayer::class
+                .java
+                .getDeclaredMethod("prepareMediaItem", Integer.TYPE, java.lang.Boolean.TYPE)
+                .apply { isAccessible = true }
+                .invoke(player, 1, true)
+        }
+        flush()
+        deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+        flush()
+        val generation = sourceActionGeneration(player)
+        val loadedEvent =
+            sourceEvent(
+                MpvEvent.MPV_EVENT_FILE_LOADED,
+                1_000_000L + generation,
+                generation,
+                generation,
+            )
+
+        if (loadedBeforeIndex) player.playbackEvent(loadedEvent)
+        else player.eventProperty("playlist-current-pos", 1L)
+        if (drainBetween) flush()
+        if (loadedBeforeIndex) player.eventProperty("playlist-current-pos", 1L)
+        else player.playbackEvent(loadedEvent)
+        flush()
+
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals("episode-b", itemAt(player, player.currentMediaItemIndex).mediaId)
+        assertEquals(
+            "$route: B 的外挂字幕必须恰好提交一次 sub-add",
+            1,
+            commands.count { it.firstOrNull() == "sub-add" },
+        )
+        assertEquals(setOf(3), player.pendingSubtitleSourceIndices())
+
+        player.playbackEvent(loadedEvent)
+        flush()
+        player.playbackEvent(
+            sourceEvent(
+                MpvEvent.MPV_EVENT_FILE_LOADED,
+                9_000_001L,
+                500L,
+                Long.MAX_VALUE,
+            )
+        )
+        flush()
+        assertEquals(
+            "$route: 重复或旧 FILE_LOADED 不得再次 sub-add",
+            1,
+            commands.count { it.firstOrNull() == "sub-add" },
+        )
+
+        player.eventProperty(
+            "track-list",
+            """
+            [
+              {
+                "id": 7,
+                "type": "sub",
+                "title": "external",
+                "lang": "zh",
+                "codec": "srt",
+                "external": true,
+                "external-filename": "https://media.example/b.srt"
+              }
+            ]
+            """
+                .trimIndent(),
+        )
+
+        assertTrue("$route: 必须观察到真实 track-list", player.hasObservedTrackList())
+        assertEquals(emptySet<Int>(), player.pendingSubtitleSourceIndices())
+        assertEquals(3, player.subtitleSourceIndexForTrack(7))
+        val option =
+            buildMpvSubtitleOptions(
+                    nativeTracks =
+                        listOf(
+                            NativeSubtitleTrackUi(
+                                id = 7,
+                                sourceIndex = 3,
+                                label = source.title,
+                                language = source.language,
+                                codec = source.codec,
+                                selected = false,
+                                sideloaded = false,
+                            )
+                        ),
+                    sources = listOf(source),
+                    currentSid = null,
+                    secondaryIndex = null,
+                    secondarySelectable = true,
+                    pendingSourceIndices = player.pendingSubtitleSourceIndices(),
+                    failedSourceIndices = player.failedSubtitleSourceIndices(),
+                )
+                .single()
+        assertEquals(7, option.primaryActionId)
+        player.selectSubtitleTrack(option.primaryActionId)
+        verify(exactly = 1) { mpv.setPropertyString("sid", "7") }
     }
 
     @Test
@@ -4595,10 +4879,11 @@ class PlaybackSessionRulesTest {
         mediaId: String,
         uri: String,
         subtitles: List<PlayerSubtitleSource>,
+        mediaSourceId: String = "source-$mediaId",
     ): MediaItem {
         val mediaUri = TestUriFactory.uri(uri)
         val extras = mockk<Bundle>()
-        every { extras.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID) } returns "source-$mediaId"
+        every { extras.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID) } returns mediaSourceId
         every {
             extras.getParcelableArrayList<PlayerSubtitleSource>(PLAYER_EXTRA_SUBTITLE_SOURCES)
         } returns ArrayList(subtitles)
@@ -4659,6 +4944,7 @@ class PlaybackSessionRulesTest {
         setField(player, "pendingSideloadedSubtitleAdds", CopyOnWriteArraySet<String>())
         setField(player, "currentTracks", Tracks.EMPTY)
         setField(player, "playbackState", Player.STATE_IDLE)
+        setField(player, "timeline", Timeline.EMPTY)
         setField(player, "listeners", testListeners())
         trySetField(player, "handler", Handler())
         trySetField(player, "initialCommandOwners", ArrayDeque<Any>())
