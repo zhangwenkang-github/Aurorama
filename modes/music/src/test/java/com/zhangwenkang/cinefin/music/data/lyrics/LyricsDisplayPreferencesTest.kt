@@ -35,6 +35,14 @@ class LyricsDisplayPreferencesTest {
     }
 
     @Test
+    fun `alignment defaults to start and restores center`() {
+        assertEquals(LyricsAlignment.START, LyricsAlignment.DEFAULT)
+        assertEquals(LyricsAlignment.START, LyricsAlignment.fromKey(null))
+        assertEquals(LyricsAlignment.START, LyricsAlignment.fromKey("unknown"))
+        assertEquals(LyricsAlignment.CENTER, LyricsAlignment.fromKey("center"))
+    }
+
+    @Test
     fun `standard settings keep the natural line box of both surfaces`() {
         val settings = LyricsTextSettings()
 
@@ -112,6 +120,14 @@ class LyricsDisplayPreferencesTest {
             LyricsTextSettings(LyricsFontScale.LARGE, LyricsLineSpacing.TIGHT),
             LyricsTextSettings.fromKeys("large", "tight"),
         )
+        assertEquals(
+            LyricsTextSettings(
+                fontScale = LyricsFontScale.LARGE,
+                lineSpacing = LyricsLineSpacing.TIGHT,
+                alignment = LyricsAlignment.CENTER,
+            ),
+            LyricsTextSettings.fromKeys("large", "tight", "center"),
+        )
         assertEquals(LyricsTextSettings(), LyricsTextSettings.fromKeys(null, ""))
         assertEquals(
             LyricsTextSettings(),
@@ -120,6 +136,17 @@ class LyricsDisplayPreferencesTest {
                 .withLineSpacing(LyricsLineSpacing.STANDARD)
                 .withFontScale(LyricsFontScale.STANDARD),
         )
+    }
+
+    @Test
+    fun `alignment survives later font and spacing changes`() {
+        val settings =
+            LyricsTextSettings()
+                .withAlignment(LyricsAlignment.CENTER)
+                .withFontScale(LyricsFontScale.LARGE)
+                .withLineSpacing(LyricsLineSpacing.LOOSE)
+
+        assertEquals(LyricsAlignment.CENTER, settings.alignment)
     }
 
     @Test

@@ -19,7 +19,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
@@ -808,18 +809,18 @@ fun MusicModeScreen(
                                     )
                                 ),
                         ) {
+                            val currentMeta = viewModel.songMeta(displayCurrentItem?.itemId)
                             NowPlayingBar(
                                 item = displayCurrentItem,
+                                imageUri =
+                                    currentMeta?.imageUri ?: displayCurrentItem?.thumbnailUri,
                                 isPlaying = isPlaying,
                                 isBuffering = isBuffering,
                                 isRestored = isRestored && optimisticCurrentItem == null,
                                 positionMs = if (optimisticCurrentItem == null) positionMs else 0L,
                                 durationMs = if (optimisticCurrentItem == null) durationMs else 0L,
                                 fallbackDurationMs =
-                                    viewModel
-                                        .songMeta(displayCurrentItem?.itemId)
-                                        ?.runtimeTicks
-                                        ?.div(TICKS_PER_MS) ?: 0L,
+                                    currentMeta?.runtimeTicks?.div(TICKS_PER_MS) ?: 0L,
                                 // W5-T2（MUSIC-23）：左右滑切歌的邻曲封面（探入动画只用封面，不读邻曲元数据）。
                                 previousArtworkUri = liveQueue?.previousArtworkUri(),
                                 nextArtworkUri = liveQueue?.nextArtworkUri(),
@@ -840,9 +841,7 @@ fun MusicModeScreen(
             }
 
             val currentQueue = queue
-            // W5-T3（MUSIC-39）：容器变换——全屏页 scaleIn(0.94, SpringExpand) + fadeIn(280)，收起 SpringCollapse
-            // + fadeOut(200)。
-            // 不做真共享元素（Kimi 定稿二 §2：用「全屏整体弹簧展开 + 迷你条同时淡出」近似）。
+            // M04：全屏播放器从底部纵向进入，收起时向下退出；迷你条同步淡出 / 重现。
             val playerReduceMotion = CinefinMotion.reduceMotion()
             AnimatedVisibility(
                 visible = nowPlayingOpen && currentQueue != null,
@@ -850,18 +849,26 @@ fun MusicModeScreen(
                     if (playerReduceMotion) {
                         fadeIn(tween(CinefinMotion.ReducedMotionMillis))
                     } else {
-                        scaleIn(
-                            initialScale = MusicFullScreenExpandScale,
-                            animationSpec = CinefinMotion.SpringExpand,
-                        ) + fadeIn(tween(CinefinMotion.Player))
+                        slideInVertically(
+                            animationSpec =
+                                tween(
+                                    durationMillis = CinefinMotion.Player,
+                                    easing = CinefinMotion.Standard,
+                                ),
+                            initialOffsetY = { it },
+                        ) + fadeIn(tween(CinefinMotion.Fast))
                     },
                 exit =
                     if (playerReduceMotion) {
                         fadeOut(tween(CinefinMotion.ReducedMotionMillis))
                     } else {
-                        scaleOut(
-                            targetScale = MusicFullScreenExpandScale,
-                            animationSpec = CinefinMotion.SpringCollapse,
+                        slideOutVertically(
+                            animationSpec =
+                                tween(
+                                    durationMillis = CinefinMotion.Player,
+                                    easing = CinefinMotion.Standard,
+                                ),
+                            targetOffsetY = { it },
                         ) + fadeOut(tween(CinefinMotion.Fast))
                     },
             ) {
@@ -897,19 +904,13 @@ fun MusicModeScreen(
                             nowPlayingOpen = false
                             viewModel.openArtistByName(artistName)
                         },
-                        onJumpQueueItem = viewModel::jumpToQueueItem,
-                        onJumpUpNextItem = viewModel::jumpToUpNextItem,
-                        onMoveQueueItem = viewModel::moveQueueItem,
-                        onRemoveQueueItem = viewModel::removeQueueItem,
-                        onUndoQueueItem = viewModel::undoRemoveQueueItem,
-                        onRemoveUpNextItem = viewModel::removeUpNextItem,
-                        onClearUpNext = viewModel::clearUpNext,
                         onToggleFavorite = viewModel::toggleFavorite,
                         onSelectLyricsLanguage = viewModel::selectLyricsLanguage,
                         onToggleLyricsBilingual = viewModel::toggleLyricsBilingual,
                         onToggleLyricsFollow = viewModel::toggleLyricsFollow,
                         onSelectLyricsFontScale = viewModel::selectLyricsFontScale,
                         onSelectLyricsLineSpacing = viewModel::selectLyricsLineSpacing,
+                        onSelectLyricsAlignment = viewModel::selectLyricsAlignment,
                         onSeekLyricLine = viewModel::seekToLyricLine,
                     )
                 }
@@ -926,6 +927,7 @@ fun MusicModeScreen(
                 onToggleFollow = viewModel::toggleLyricsFollow,
                 onSelectFontScale = viewModel::selectLyricsFontScale,
                 onSelectLineSpacing = viewModel::selectLyricsLineSpacing,
+                onSelectAlignment = viewModel::selectLyricsAlignment,
                 onLineClick = viewModel::seekToLyricLine,
             )
         }
@@ -3124,6 +3126,7 @@ private data class MusicMiniBarGesture(
 @Composable
 private fun NowPlayingBar(
     item: PlayerItem?,
+    imageUri: String?,
     isPlaying: Boolean,
     isBuffering: Boolean,
     isRestored: Boolean,
@@ -3292,7 +3295,7 @@ private fun NowPlayingBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     MusicMiniBarArtwork(
-                        imageUri = currentItem.thumbnailUri,
+                        imageUri = imageUri,
                         title = currentItem.name,
                     )
                     Spacer(modifier = Modifier.width(CinefinSpacing.Space3))

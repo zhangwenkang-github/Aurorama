@@ -1,6 +1,5 @@
 package com.zhangwenkang.cinefin.music.presentation
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -21,46 +20,32 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,15 +60,16 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -103,792 +89,26 @@ import com.zhangwenkang.cinefin.core.presentation.theme.auroraGradientBrush
 import com.zhangwenkang.cinefin.music.R
 import com.zhangwenkang.cinefin.music.data.MusicPlayMode
 import com.zhangwenkang.cinefin.music.data.MusicSong
-import com.zhangwenkang.cinefin.music.data.lyrics.LyricsDisplayLanguage
-import com.zhangwenkang.cinefin.music.data.lyrics.LyricsFontScale
-import com.zhangwenkang.cinefin.music.data.lyrics.LyricsLineSpacing
-import com.zhangwenkang.cinefin.music.data.lyrics.LyricsPresenter
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsWindow
-import com.zhangwenkang.cinefin.player.core.domain.models.MusicQueue
 import com.zhangwenkang.cinefin.player.core.domain.models.PlayerItem
 import java.util.UUID
-import kotlin.math.abs
 import kotlin.math.roundToLong
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-
-/**
- * 全屏音乐播放界面（W23-MUSIC · B 组）。
- *
- * 结构对齐主流音乐播放器：左上箭头返回、大封面、歌名 / 歌手、可拖动进度条 + 时间、 上一曲 / 播放暂停 / 下一曲、底部常驻（播放模式 / 音效 / 歌词 / 队列）；收藏 / 桌面歌词
- * / 睡眠定时收在顶栏 ⋮。
- *
- * 全屏是音乐模式内的**覆盖层**（不改 `NavigationRoot.kt` 的导航 IA）：进入靠底栏点击， 退出靠左上箭头 / 下滑手势；右滑进歌词页，歌词页左滑或返回箭头回全屏。
- */
-@Composable
-fun MusicNowPlayingScreen(
-    queue: MusicQueue,
-    lyricsState: MusicModeViewModel.LyricsUiState,
-    isPlaying: Boolean,
-    isBuffering: Boolean = false,
-    isRestored: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    meta: MusicSong?,
-    playMode: MusicPlayMode,
-    lyricsOverlayEnabled: Boolean,
-    onClose: () -> Unit,
-    onPlayPause: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onSeek: (Long) -> Unit,
-    onCyclePlayMode: () -> Unit,
-    onToggleLyricsOverlay: () -> Unit,
-    onOpenEffects: () -> Unit,
-    onOpenQueue: () -> Unit,
-    /** W5 T1：工具栏「上下文菜单 ⋮」→ 睡眠定时面板。 */
-    onOpenSleepTimer: () -> Unit,
-    /** W5 T1：点艺术家名跳艺术家详情页（按艺人名解析）。 */
-    onOpenArtist: (String) -> Unit,
-    /** W5 T1：宽屏右栏「队列」Tab 的队列编辑（与队列 sheet 同一份编辑链路）。 */
-    onJumpQueueItem: (Int) -> Unit,
-    onMoveQueueItem: (Int, Int) -> Unit,
-    onRemoveQueueItem: (Int) -> Unit,
-    /** W5-T3：宽屏「队列」Tab 左滑移除的撤销（与队列 sheet 同一份）。 */
-    onUndoQueueItem: (Int, PlayerItem) -> Unit = { _, _ -> },
-    /** W5 T5：接下来播放分区的跳播 / 移除 / 清空（宽屏「队列」Tab 与队列 sheet 同一份）。 */
-    onJumpUpNextItem: (Int) -> Unit = {},
-    onRemoveUpNextItem: (Int) -> Unit = {},
-    onClearUpNext: () -> Unit = {},
-    onToggleFavorite: (MusicSong) -> Unit,
-    onSelectLyricsLanguage: (LyricsDisplayLanguage) -> Unit,
-    onToggleLyricsBilingual: () -> Unit,
-    onToggleLyricsFollow: () -> Unit,
-    onSelectLyricsFontScale: (LyricsFontScale) -> Unit,
-    onSelectLyricsLineSpacing: (LyricsLineSpacing) -> Unit,
-    onSeekLyricLine: (Long) -> Unit,
-) {
-    val item = queue.currentItem ?: return
-    val colors = LocalCinefinColors.current
-    // 歌词页与全屏播放页同属一个覆盖层（W44：左滑进歌词 / 歌词页右滑返回）
-    var lyricsPage by rememberSaveable(item.itemId) { mutableStateOf(false) }
-    var lyricsEntryToken by rememberSaveable(item.itemId) { mutableLongStateOf(0L) }
-    val openLyrics = {
-        lyricsEntryToken += 1L
-        lyricsPage = true
-    }
-    BackHandler { if (lyricsPage) lyricsPage = false else onClose() }
-    // W5-T3（MUSIC-26）：进歌词 = 封面 fadeOut(200) + 歌词 fadeIn(280) + 内容下滑 16dp；出 = 反向 tween(Player)。
-    val reduceMotion = CinefinMotion.reduceMotion()
-    val lyricsSlidePx = with(LocalDensity.current) { 16.dp.roundToPx() }
-
-    Box(modifier = Modifier.fillMaxSize().background(colors.surface)) {
-        AnimatedContent(
-            targetState = lyricsPage,
-            transitionSpec = {
-                when {
-                    reduceMotion ->
-                        fadeIn(tween(CinefinMotion.ReducedMotionMillis)) togetherWith
-                            fadeOut(tween(CinefinMotion.ReducedMotionMillis))
-                    targetState ->
-                        (fadeIn(tween(CinefinMotion.Player)) +
-                            slideInVertically(CinefinMotion.SpringControlInOffset) {
-                                lyricsSlidePx
-                            }) togetherWith fadeOut(tween(CinefinMotion.Fast))
-                    else ->
-                        fadeIn(tween(CinefinMotion.Player)) togetherWith
-                            fadeOut(tween(CinefinMotion.Player))
-                }
-            },
-            label = "musicLyricsTransition",
-        ) { showLyrics ->
-            if (showLyrics) {
-                MusicLyricsPage(
-                    title = item.name,
-                    state = lyricsState,
-                    entryToken = lyricsEntryToken,
-                    onBack = { lyricsPage = false },
-                    onSelectLanguage = onSelectLyricsLanguage,
-                    onToggleBilingual = onToggleLyricsBilingual,
-                    onToggleFollow = onToggleLyricsFollow,
-                    onSelectFontScale = onSelectLyricsFontScale,
-                    onSelectLineSpacing = onSelectLyricsLineSpacing,
-                    onLineClick = onSeekLyricLine,
-                    modifier =
-                        Modifier.swipeGestures(
-                            onSwipeRight = { lyricsPage = false },
-                            onSwipeDown = { lyricsPage = false },
-                        ),
-                )
-            } else {
-                PlayerPage(
-                    queue = queue,
-                    lyricsState = lyricsState,
-                    isPlaying = isPlaying,
-                    isBuffering = isBuffering,
-                    isRestored = isRestored,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    meta = meta,
-                    playMode = playMode,
-                    lyricsOverlayEnabled = lyricsOverlayEnabled,
-                    onClose = onClose,
-                    onPlayPause = onPlayPause,
-                    onPrevious = onPrevious,
-                    onNext = onNext,
-                    onSeek = onSeek,
-                    onCyclePlayMode = onCyclePlayMode,
-                    onToggleLyricsOverlay = onToggleLyricsOverlay,
-                    onOpenEffects = onOpenEffects,
-                    onOpenLyrics = openLyrics,
-                    onOpenQueue = onOpenQueue,
-                    onOpenSleepTimer = onOpenSleepTimer,
-                    onOpenArtist = onOpenArtist,
-                    onSeekLyricLine = onSeekLyricLine,
-                    onToggleFavorite = onToggleFavorite,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlayerPage(
-    queue: MusicQueue,
-    lyricsState: MusicModeViewModel.LyricsUiState,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-    isRestored: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    meta: MusicSong?,
-    playMode: MusicPlayMode,
-    lyricsOverlayEnabled: Boolean,
-    onClose: () -> Unit,
-    onPlayPause: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onSeek: (Long) -> Unit,
-    onCyclePlayMode: () -> Unit,
-    onToggleLyricsOverlay: () -> Unit,
-    onOpenEffects: () -> Unit,
-    onOpenLyrics: () -> Unit,
-    onOpenQueue: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onSeekLyricLine: (Long) -> Unit,
-    onToggleFavorite: (MusicSong) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (queue.currentItem == null) return
-    val colors = LocalCinefinColors.current
-    // W5-T3（MUSIC-45/46）：全屏页垂直下拉实时位移；松手 ≥18% 屏高或下甩 ≥1200dp/s 飞出关闭，否则 SpringSnap 回位。
-    val reduceMotion = CinefinMotion.reduceMotion()
-    var pullY by remember { mutableFloatStateOf(0f) }
-    var screenHeightPx by remember { mutableIntStateOf(0) }
-    val settleScope = rememberCoroutineScope()
-    var settleJob by remember { mutableStateOf<Job?>(null) }
-    val pullProgress = { musicPullProgress(pullY, screenHeightPx.toFloat()) }
-    // pointerInput 的 key 不随回调重建（否则 500ms 位置 tick 会把进行中的下拉手势打断）
-    val currentOnClose by rememberUpdatedState(onClose)
-    Box(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .onSizeChanged { screenHeightPx = it.height }
-                .graphicsLayer { translationY = pullY }
-                .pointerInput(reduceMotion) {
-                    val densityScale = density
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val tracker = VelocityTracker()
-                        tracker.addPosition(down.uptimeMillis, down.position)
-                        var totalX = 0f
-                        var totalY = 0f
-                        var vertical = false
-                        var horizontal = false
-                        drag(down.id) { change ->
-                            if (!change.pressed) return@drag
-                            val delta = change.positionChange()
-                            totalX += delta.x
-                            totalY += delta.y
-                            tracker.addPosition(change.uptimeMillis, change.position)
-                            if (!vertical && !horizontal) {
-                                val slop = viewConfiguration.touchSlop
-                                if (abs(totalX) > slop || abs(totalY) > slop) {
-                                    if (abs(totalY) >= abs(totalX)) vertical = true
-                                    else horizontal = true
-                                }
-                            }
-                            if (vertical && totalY > 0f) {
-                                // 自消费：进度条 / 列表等子层已消费的拖动走不到这里（MUSIC-45 手势优先级）
-                                change.consume()
-                                settleJob?.cancel()
-                                pullY = totalY
-                            }
-                        }
-                        val velocity = tracker.calculateVelocity()
-                        settleJob?.cancel()
-                        settleJob = settleScope.launch {
-                            if (vertical && pullY > 0f) {
-                                val heightPx = screenHeightPx.toFloat()
-                                val dismiss =
-                                    musicPullDismissReached(
-                                        dragYPx = pullY,
-                                        screenHeightPx = heightPx,
-                                        velocityDpPerSec = velocity.y / densityScale,
-                                    )
-                                if (dismiss) {
-                                    animate(
-                                        initialValue = pullY,
-                                        targetValue = heightPx,
-                                        animationSpec = tween(CinefinMotion.Fast),
-                                    ) { value, _ ->
-                                        pullY = value
-                                    }
-                                    currentOnClose()
-                                } else {
-                                    animate(
-                                        initialValue = pullY,
-                                        targetValue = 0f,
-                                        animationSpec =
-                                            if (reduceMotion) {
-                                                tween(CinefinMotion.ReducedMotionMillis)
-                                            } else {
-                                                CinefinMotion.SpringSnap
-                                            },
-                                    ) { value, _ ->
-                                        pullY = value
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                .background(colors.surface)
-    ) {
-        CompositionLocalProvider(LocalMusicPullProgress provides pullProgress) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
-                when (playerLayoutMode(maxWidth, maxHeight)) {
-                    // W5 T1 · MUSIC-20：宽屏（≥840dp）左右分栏——左封面+信息+进度+传输，右栏仅歌词（W3-T18 §4.5 单入口）
-                    PlayerLayoutMode.Wide ->
-                        WidePlayerLayout(
-                            queue = queue,
-                            lyricsState = lyricsState,
-                            isPlaying = isPlaying,
-                            isBuffering = isBuffering,
-                            isRestored = isRestored,
-                            positionMs = positionMs,
-                            durationMs = durationMs,
-                            meta = meta,
-                            playMode = playMode,
-                            lyricsOverlayEnabled = lyricsOverlayEnabled,
-                            onClose = onClose,
-                            onPlayPause = onPlayPause,
-                            onPrevious = onPrevious,
-                            onNext = onNext,
-                            onSeek = onSeek,
-                            onCyclePlayMode = onCyclePlayMode,
-                            onToggleLyricsOverlay = onToggleLyricsOverlay,
-                            onOpenEffects = onOpenEffects,
-                            onOpenLyrics = onOpenLyrics,
-                            onOpenQueue = onOpenQueue,
-                            onOpenSleepTimer = onOpenSleepTimer,
-                            onOpenArtist = onOpenArtist,
-                            onSeekLyricLine = onSeekLyricLine,
-                            onToggleFavorite = onToggleFavorite,
-                        )
-                    // 横屏手机（K60 横屏 411dp 高）走两栏紧凑布局，避免 W23 单列在矮屏被裁切
-                    PlayerLayoutMode.Compact ->
-                        CompactPlayerLayout(
-                            queue = queue,
-                            lyricsState = lyricsState,
-                            isPlaying = isPlaying,
-                            isBuffering = isBuffering,
-                            isRestored = isRestored,
-                            positionMs = positionMs,
-                            durationMs = durationMs,
-                            meta = meta,
-                            playMode = playMode,
-                            lyricsOverlayEnabled = lyricsOverlayEnabled,
-                            coverSize = minOf(maxWidth * 0.34f, maxHeight * 0.52f, 240.dp),
-                            onClose = onClose,
-                            onPlayPause = onPlayPause,
-                            onPrevious = onPrevious,
-                            onNext = onNext,
-                            onSeek = onSeek,
-                            onCyclePlayMode = onCyclePlayMode,
-                            onToggleLyricsOverlay = onToggleLyricsOverlay,
-                            onOpenEffects = onOpenEffects,
-                            onOpenLyrics = onOpenLyrics,
-                            onOpenQueue = onOpenQueue,
-                            onOpenSleepTimer = onOpenSleepTimer,
-                            onToggleFavorite = onToggleFavorite,
-                        )
-                    else ->
-                        RegularPlayerLayout(
-                            queue = queue,
-                            lyricsState = lyricsState,
-                            isPlaying = isPlaying,
-                            isBuffering = isBuffering,
-                            isRestored = isRestored,
-                            positionMs = positionMs,
-                            durationMs = durationMs,
-                            meta = meta,
-                            playMode = playMode,
-                            lyricsOverlayEnabled = lyricsOverlayEnabled,
-                            // W5 T1：封面 min(宽 × 0.80, 360dp)（MUSIC-20 需求 78–82%）
-                            coverSize = nowPlayingCoverSize(maxWidth),
-                            onClose = onClose,
-                            onPlayPause = onPlayPause,
-                            onPrevious = onPrevious,
-                            onNext = onNext,
-                            onSeek = onSeek,
-                            onCyclePlayMode = onCyclePlayMode,
-                            onToggleLyricsOverlay = onToggleLyricsOverlay,
-                            onOpenEffects = onOpenEffects,
-                            onOpenLyrics = onOpenLyrics,
-                            onOpenQueue = onOpenQueue,
-                            onOpenSleepTimer = onOpenSleepTimer,
-                            onOpenArtist = onOpenArtist,
-                            onToggleFavorite = onToggleFavorite,
-                        )
-                }
-            }
-        }
-    }
-}
-
-/** 常规单列布局（平板 / 竖屏手机，高 ≥ [COMPACT_PLAYER_HEIGHT]）。 */
-@Composable
-private fun RegularPlayerLayout(
-    queue: MusicQueue,
-    lyricsState: MusicModeViewModel.LyricsUiState,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-    isRestored: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    meta: MusicSong?,
-    playMode: MusicPlayMode,
-    lyricsOverlayEnabled: Boolean,
-    coverSize: Dp,
-    onClose: () -> Unit,
-    onPlayPause: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onSeek: (Long) -> Unit,
-    onCyclePlayMode: () -> Unit,
-    onToggleLyricsOverlay: () -> Unit,
-    onOpenEffects: () -> Unit,
-    onOpenLyrics: () -> Unit,
-    onOpenQueue: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onToggleFavorite: (MusicSong) -> Unit,
-) {
-    val item = queue.currentItem ?: return
-    val colors = LocalCinefinColors.current
-    val totalMs = durationMs.takeIf { it > 0L } ?: (meta?.runtimeTicks?.div(TICKS_PER_MS) ?: 0L)
-    val currentMs = if (isRestored) item.playbackPosition else positionMs
-    // 拖动中显示手指位置，松手才 seek（避免 500ms 位置采样把滑块拽回去）
-    var dragValue by remember(item.itemId) { mutableStateOf<Float?>(null) }
-    val sliderValue =
-        (dragValue ?: currentMs.toFloat()).coerceIn(0f, totalMs.coerceAtLeast(0L).toFloat())
-    val lyricsWindow = LyricsPresenter.window(lyricsState.rows, lyricsState.activeIndex)
-    // W3-T18 · §4.5：顶栏固定、内容区可滚动（短屏自然降级）、底部辅助行固定在手势区之上。
-    Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = CinefinSpacing.Space6),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // 工具栏左「收起」、右「上下文菜单 ⋮」；播放模式已常驻底部。
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = CinefinSpacing.Space3),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            ExitFullscreenButton(onClose)
-            PlayerContextMenu(
-                meta = meta,
-                lyricsOverlayEnabled = lyricsOverlayEnabled,
-                onToggleFavorite = onToggleFavorite,
-                onToggleLyricsOverlay = onToggleLyricsOverlay,
-                onOpenSleepTimer = onOpenSleepTimer,
-            )
-        }
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val viewportHeight = maxHeight
-            Column(
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .heightIn(min = viewportHeight),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                TrackCover(item = item, index = queue.currentIndex, size = coverSize)
-                TrackTitles(item = item, meta = meta, compact = false, onOpenArtist = onOpenArtist)
-                // W24 · C8：2–3 行歌词（当前行 ±1）——W3-T18 起仅展示，进歌词页统一走底部「歌词」键
-                LyricsPreview(window = lyricsWindow, message = lyricsState.message)
-                // W5-T3 · MUSIC-21：波浪进度条
-                MusicWaveProgressBar(
-                    value = sliderValue,
-                    onValueChange = { value -> dragValue = value },
-                    onValueChangeFinished = {
-                        dragValue?.let { value -> onSeek(value.roundToLong()) }
-                        dragValue = null
-                    },
-                    valueRange = 0f..totalMs.coerceAtLeast(1L).toFloat(),
-                    enabled = totalMs > 0L && !isRestored,
-                    isPlaying = isPlaying,
-                    resetKey = item.itemId,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                PlaybackTimeRow(
-                    currentText = formatPositionMs(dragValue?.roundToLong() ?: currentMs),
-                    totalText = if (totalMs > 0L) formatPositionMs(totalMs) else "--:--",
-                    isBuffering = isBuffering,
-                )
-                TransportControls(
-                    isPlaying = isPlaying,
-                    onPrevious = onPrevious,
-                    onPlayPause = onPlayPause,
-                    onNext = onNext,
-                )
-            }
-        }
-        PlayerActionRow(
-            playMode = playMode,
-            onCyclePlayMode = onCyclePlayMode,
-            onOpenEffects = onOpenEffects,
-            onOpenLyrics = onOpenLyrics,
-            onOpenQueue = onOpenQueue,
-        )
-        Spacer(modifier = Modifier.height(CinefinSpacing.Space4))
-    }
-}
-
-/**
- * 横屏手机的紧凑两栏布局（高 < [COMPACT_PLAYER_HEIGHT]）：左封面 / 右控制。
- *
- * K60 横屏可用高度只有 411dp，W23 的单列大封面会把进度条与按钮挤出屏幕； 两栏后歌词 2–3 行、进度条、播放列表入口都保持可见。
- */
-@Composable
-private fun CompactPlayerLayout(
-    queue: MusicQueue,
-    lyricsState: MusicModeViewModel.LyricsUiState,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-    isRestored: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    meta: MusicSong?,
-    playMode: MusicPlayMode,
-    lyricsOverlayEnabled: Boolean,
-    coverSize: Dp,
-    onClose: () -> Unit,
-    onPlayPause: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onSeek: (Long) -> Unit,
-    onCyclePlayMode: () -> Unit,
-    onToggleLyricsOverlay: () -> Unit,
-    onOpenEffects: () -> Unit,
-    onOpenLyrics: () -> Unit,
-    onOpenQueue: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
-    onToggleFavorite: (MusicSong) -> Unit,
-) {
-    val item = queue.currentItem ?: return
-    val colors = LocalCinefinColors.current
-    val totalMs = durationMs.takeIf { it > 0L } ?: (meta?.runtimeTicks?.div(TICKS_PER_MS) ?: 0L)
-    val currentMs = if (isRestored) item.playbackPosition else positionMs
-    var dragValue by remember(item.itemId) { mutableStateOf<Float?>(null) }
-    val sliderValue =
-        (dragValue ?: currentMs.toFloat()).coerceIn(0f, totalMs.coerceAtLeast(0L).toFloat())
-    val lyricsWindow = LyricsPresenter.window(lyricsState.rows, lyricsState.activeIndex)
-    Box(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier =
-                Modifier.fillMaxSize()
-                    .padding(horizontal = CinefinSpacing.Space5, vertical = CinefinSpacing.Space2),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier =
-                    Modifier.weight(0.85f).fillMaxHeight().padding(top = CinefinSpacing.Space8),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                TrackCover(item = item, index = queue.currentIndex, size = coverSize)
-                Spacer(modifier = Modifier.height(CinefinSpacing.Space3))
-                TrackTitles(item = item, meta = meta, compact = true)
-            }
-            Column(
-                modifier =
-                    Modifier.weight(1.15f).fillMaxHeight().padding(top = CinefinSpacing.Space8),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    LyricsPreview(window = lyricsWindow, message = lyricsState.message)
-                    Spacer(modifier = Modifier.height(CinefinSpacing.Space2))
-                    MusicWaveProgressBar(
-                        value = sliderValue,
-                        onValueChange = { value -> dragValue = value },
-                        onValueChangeFinished = {
-                            dragValue?.let { value -> onSeek(value.roundToLong()) }
-                            dragValue = null
-                        },
-                        valueRange = 0f..totalMs.coerceAtLeast(1L).toFloat(),
-                        enabled = totalMs > 0L && !isRestored,
-                        isPlaying = isPlaying,
-                        resetKey = item.itemId,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    PlaybackTimeRow(
-                        currentText = formatPositionMs(dragValue?.roundToLong() ?: currentMs),
-                        totalText = if (totalMs > 0L) formatPositionMs(totalMs) else "--:--",
-                        isBuffering = isBuffering,
-                    )
-                    Spacer(modifier = Modifier.height(CinefinSpacing.Space3))
-                    TransportControls(
-                        isPlaying = isPlaying,
-                        onPrevious = onPrevious,
-                        onPlayPause = onPlayPause,
-                        onNext = onNext,
-                    )
-                }
-                PlayerActionRow(
-                    playMode = playMode,
-                    onCyclePlayMode = onCyclePlayMode,
-                    onOpenEffects = onOpenEffects,
-                    onOpenLyrics = onOpenLyrics,
-                    onOpenQueue = onOpenQueue,
-                )
-            }
-        }
-        Row(
-            modifier =
-                Modifier.fillMaxWidth()
-                    .padding(horizontal = CinefinSpacing.Space3, vertical = CinefinSpacing.Space2),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            ExitFullscreenButton(onClose)
-            PlayerContextMenu(
-                meta = meta,
-                lyricsOverlayEnabled = lyricsOverlayEnabled,
-                onToggleFavorite = onToggleFavorite,
-                onToggleLyricsOverlay = onToggleLyricsOverlay,
-                onOpenSleepTimer = onOpenSleepTimer,
-            )
-        }
-    }
-}
-
-/**
- * 宽屏（≥ [WIDE_PLAYER_WIDTH]）左右分栏：左栏封面 + 信息 + 进度 + 传输（居中，最大 [WIDE_PLAYER_COLUMN_MAX] 列宽）， 右栏「歌词 |
- * 队列」Tab（默认歌词，MUSIC-20）。
- *
- * 两栏各自独立滚动（左栏 `verticalScroll`、右栏歌词/队列本身是列表），栏间只留 [CinefinSpacing.Space6]，无分隔线。
- */
-@Composable
-private fun WidePlayerLayout(
-    queue: MusicQueue,
-    lyricsState: MusicModeViewModel.LyricsUiState,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-    isRestored: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    meta: MusicSong?,
-    playMode: MusicPlayMode,
-    lyricsOverlayEnabled: Boolean,
-    onClose: () -> Unit,
-    onPlayPause: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onSeek: (Long) -> Unit,
-    onCyclePlayMode: () -> Unit,
-    onToggleLyricsOverlay: () -> Unit,
-    onOpenEffects: () -> Unit,
-    onOpenLyrics: () -> Unit,
-    onOpenQueue: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onToggleFavorite: (MusicSong) -> Unit,
-    onSeekLyricLine: (Long) -> Unit,
-) {
-    val item = queue.currentItem ?: return
-    val colors = LocalCinefinColors.current
-    val totalMs = durationMs.takeIf { it > 0L } ?: (meta?.runtimeTicks?.div(TICKS_PER_MS) ?: 0L)
-    val currentMs = if (isRestored) item.playbackPosition else positionMs
-    var dragValue by remember(item.itemId) { mutableStateOf<Float?>(null) }
-    val sliderValue =
-        (dragValue ?: currentMs.toFloat()).coerceIn(0f, totalMs.coerceAtLeast(0L).toFloat())
-    var followState by
-        remember(item.itemId) {
-            mutableStateOf(LyricsFollowUiState().onPageEntered(lyricsState.display.follow))
-        }
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = CinefinSpacing.Space6)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = CinefinSpacing.Space3),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            ExitFullscreenButton(onClose)
-            PlayerContextMenu(
-                meta = meta,
-                lyricsOverlayEnabled = lyricsOverlayEnabled,
-                onToggleFavorite = onToggleFavorite,
-                onToggleLyricsOverlay = onToggleLyricsOverlay,
-                onOpenSleepTimer = onOpenSleepTimer,
-            )
-        }
-        Row(modifier = Modifier.fillMaxSize()) {
-            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                // 列宽在 BoxWithConstraints 作用域取；Column 内受 DSL marker 限制拿不到外层 maxWidth
-                val columnWidth = maxWidth
-                Column(
-                    modifier =
-                        Modifier.widthIn(max = WIDE_PLAYER_COLUMN_MAX)
-                            .fillMaxHeight()
-                            .align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        val viewportHeight = maxHeight
-                        Column(
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .verticalScroll(rememberScrollState())
-                                    .heightIn(min = viewportHeight),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.SpaceEvenly,
-                        ) {
-                            TrackCover(
-                                item = item,
-                                index = queue.currentIndex,
-                                size = nowPlayingCoverSize(columnWidth),
-                            )
-                            TrackTitles(
-                                item = item,
-                                meta = meta,
-                                compact = false,
-                                onOpenArtist = onOpenArtist,
-                            )
-                            MusicWaveProgressBar(
-                                value = sliderValue,
-                                onValueChange = { value -> dragValue = value },
-                                onValueChangeFinished = {
-                                    dragValue?.let { value -> onSeek(value.roundToLong()) }
-                                    dragValue = null
-                                },
-                                valueRange = 0f..totalMs.coerceAtLeast(1L).toFloat(),
-                                enabled = totalMs > 0L && !isRestored,
-                                isPlaying = isPlaying,
-                                resetKey = item.itemId,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            PlaybackTimeRow(
-                                currentText =
-                                    formatPositionMs(dragValue?.roundToLong() ?: currentMs),
-                                totalText =
-                                    if (totalMs > 0L) formatPositionMs(totalMs) else "--:--",
-                                isBuffering = isBuffering,
-                            )
-                            TransportControls(
-                                isPlaying = isPlaying,
-                                onPrevious = onPrevious,
-                                onPlayPause = onPlayPause,
-                                onNext = onNext,
-                            )
-                        }
-                    }
-                    PlayerActionRow(
-                        playMode = playMode,
-                        onCyclePlayMode = onCyclePlayMode,
-                        onOpenEffects = onOpenEffects,
-                        onOpenLyrics = onOpenLyrics,
-                        onOpenQueue = onOpenQueue,
-                    )
-                    Spacer(modifier = Modifier.height(CinefinSpacing.Space4))
-                }
-            }
-            Spacer(modifier = Modifier.width(CinefinSpacing.Space6))
-            // W3-T18 · §4.5 单入口：右栏只保留歌词视图；队列入口统一在底部辅助行。
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                WideLyricsPane(
-                    state = lyricsState,
-                    followState = followState,
-                    onFollowStateChange = { next -> followState = next },
-                    onLineClick = onSeekLyricLine,
-                )
-            }
-        }
-    }
-}
-
-/** 宽屏右栏歌词：已加载即有行（复用歌词页的跟随/居中滚动），空态回落加载态或「暂无歌词」提示。 */
-@Composable
-private fun WideLyricsPane(
-    state: MusicModeViewModel.LyricsUiState,
-    followState: LyricsFollowUiState,
-    onFollowStateChange: (LyricsFollowUiState) -> Unit,
-    onLineClick: (Long) -> Unit,
-) {
-    val colors = LocalCinefinColors.current
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        when {
-            state.loading -> CircularProgressIndicator()
-            state.rows.isEmpty() ->
-                Text(
-                    text = state.message ?: "该曲目暂无歌词",
-                    style = CinefinType.BodyMedium,
-                    color = colors.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = CinefinSpacing.Space6),
-                )
-            else ->
-                LyricsLines(
-                    state = state,
-                    followState = followState,
-                    onFollowStateChange = onFollowStateChange,
-                    onLineClick = onLineClick,
-                )
-        }
-    }
-}
-
-@Composable
-private fun ExitFullscreenButton(onClose: () -> Unit) {
-    CinefinIconButton(onClick = onClose) { tint ->
-        Icon(
-            painter = painterResource(CoreR.drawable.ic_arrow_left),
-            contentDescription = "退出全屏",
-            tint = tint,
-            modifier = Modifier.size(22.dp),
-        )
-    }
-}
 
 /**
  * 全屏播放页工具栏右侧「上下文菜单 ⋮」（W3-T18 · §4.5 单入口原则）。
  *
- * 只保留底部辅助行没有的功能：收藏 / 桌面歌词 / 睡眠定时；播放模式、队列与音效已收敛到底部，菜单不再重复。 分享占位按设计定稿一 §1 **不做**；菜单容器沿用音乐页既有
- * DropdownMenu 口径（`surfaceContainerHighest` + `Card` 圆角 + 无阴影）。
+ * 收纳五键之外的功能：收藏 / 音效 / 桌面歌词 / 睡眠定时。分享占位按设计定稿 **不做**；菜单容器沿用音乐页既有 DropdownMenu
+ * 口径（`surfaceContainerHighest` + `Card` 圆角 + 无阴影）。
  */
 @Composable
-private fun PlayerContextMenu(
+internal fun PlayerContextMenu(
     meta: MusicSong?,
     lyricsOverlayEnabled: Boolean,
     onToggleFavorite: (MusicSong) -> Unit,
     onToggleLyricsOverlay: () -> Unit,
     onOpenSleepTimer: () -> Unit,
+    onOpenEffects: () -> Unit = {},
 ) {
     val colors = LocalCinefinColors.current
     var expanded by remember { mutableStateOf(false) }
@@ -916,6 +136,15 @@ private fun PlayerContextMenu(
                             onClick = {
                                 expanded = false
                                 meta?.let(onToggleFavorite)
+                            },
+                        )
+                    NowPlayingMenuAction.EFFECTS ->
+                        PlayerContextMenuItem(
+                            icon = R.drawable.ic_music_equalizer,
+                            label = "音效",
+                            onClick = {
+                                expanded = false
+                                onOpenEffects()
                             },
                         )
                     NowPlayingMenuAction.LYRIC_OVERLAY ->
@@ -974,14 +203,14 @@ private data class MusicCoverKey(
 )
 
 /**
- * 大封面（W3-T18 起仅展示——歌词页入口统一为底部辅助行「歌词」）。
+ * 大封面（歌曲页仅展示，歌词入口由顶部页签与可点击预览承接）。
  *
  * W5-T3（MUSIC-41）：封面交叉淡化 `Crossfade(250)` + 新封面从切歌反侧滑入 14dp（下一首从右、上一首从左，`SpringControlIn`）；
  * W5-T3（MUSIC-46）：下拉收起时按拖幅 1 → 0.96 缩放、圆角 Card(20) → 32 线性插值——两者都在 `graphicsLayer`
  * 的绘制块里读进度，拖动逐帧只触发绘制，不整页重组。
  */
 @Composable
-private fun TrackCover(item: PlayerItem, index: Int, size: Dp) {
+internal fun TrackCover(item: PlayerItem, index: Int, size: Dp, imageUri: String?) {
     val colors = LocalCinefinColors.current
     val reduceMotion = CinefinMotion.reduceMotion()
     val pullProgressProvider: () -> Float = LocalMusicPullProgress.current
@@ -989,8 +218,8 @@ private fun TrackCover(item: PlayerItem, index: Int, size: Dp) {
     val slidePx = with(density) { MusicCoverSlideDp.dp.roundToPx() }
     val borderWidthPx = with(density) { 1.dp.toPx() }
     val key =
-        remember(item.itemId, index, item.thumbnailUri, item.name) {
-            MusicCoverKey(item.itemId, index, item.thumbnailUri, item.name)
+        remember(item.itemId, index, imageUri, item.name) {
+            MusicCoverKey(item.itemId, index, imageUri, item.name)
         }
     Box(
         modifier =
@@ -1069,7 +298,7 @@ private data class MusicTitleKey(
  * W5-T3（MUSIC-41）：切歌时曲名 `fadeIn(150)` + 下滑 8dp 淡入，艺术家行再延迟 `Stagger`(40ms) 淡入。
  */
 @Composable
-private fun TrackTitles(
+internal fun TrackTitles(
     item: PlayerItem,
     meta: MusicSong?,
     compact: Boolean,
@@ -1220,40 +449,6 @@ private fun TrackTitleText(
     }
 }
 
-@Composable
-private fun TransportControls(
-    isPlaying: Boolean,
-    onPrevious: () -> Unit,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PlayerIconButton(onClick = onPrevious) { tint ->
-            Icon(
-                painter = painterResource(CoreR.drawable.ic_skip_back),
-                contentDescription = "上一曲",
-                tint = tint,
-                modifier = Modifier.size(30.dp),
-            )
-        }
-        Spacer(modifier = Modifier.width(CinefinSpacing.Space6))
-        PrimaryPlayButton(isPlaying = isPlaying, onClick = onPlayPause)
-        Spacer(modifier = Modifier.width(CinefinSpacing.Space6))
-        PlayerIconButton(onClick = onNext) { tint ->
-            Icon(
-                painter = painterResource(CoreR.drawable.ic_skip_forward),
-                contentDescription = "下一首",
-                tint = tint,
-                modifier = Modifier.size(30.dp),
-            )
-        }
-    }
-}
-
 /**
  * MUSIC-22 · 48dp 最小触控目标（可视仍 44dp 图标钮口径）。
  *
@@ -1262,7 +457,7 @@ private fun TransportControls(
  * 侧把 clickable 提到 48dp 后可删除本层。
  */
 @Composable
-private fun PlayerIconButton(
+internal fun PlayerIconButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
@@ -1302,65 +497,10 @@ private fun PlayerIconButton(
     }
 }
 
-/**
- * 全屏底部辅助行：播放模式 / 音效 / 歌词 / 队列常驻底部。
- *
- * 收藏 / 桌面歌词 / 睡眠定时仍收在顶栏 ⋮ 菜单（[PlayerContextMenu]）。
- */
-@Composable
-private fun PlayerActionRow(
-    playMode: MusicPlayMode,
-    onCyclePlayMode: () -> Unit,
-    onOpenEffects: () -> Unit,
-    onOpenLyrics: () -> Unit,
-    onOpenQueue: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        nowPlayingBottomActions().forEach { action ->
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                when (action) {
-                    NowPlayingBottomAction.PLAY_MODE ->
-                        NowPlayingAction(
-                            icon = painterResource(playMode.iconRes()),
-                            label = playMode.compactLabel,
-                            accessibilityLabel = "播放模式：${playMode.label}，单击切换",
-                            onClick = onCyclePlayMode,
-                        )
-                    NowPlayingBottomAction.EFFECTS ->
-                        NowPlayingAction(
-                            icon = painterResource(R.drawable.ic_music_equalizer),
-                            label = "音效",
-                            onClick = onOpenEffects,
-                        )
-                    NowPlayingBottomAction.LYRICS ->
-                        NowPlayingAction(
-                            icon = painterResource(R.drawable.ic_music_lyrics),
-                            label = "歌词",
-                            onClick = onOpenLyrics,
-                        )
-                    NowPlayingBottomAction.QUEUE ->
-                        NowPlayingAction(
-                            icon = painterResource(CoreR.drawable.ic_playlist),
-                            label = "队列",
-                            onClick = onOpenQueue,
-                        )
-                }
-            }
-        }
-    }
-}
-
 private val COMPACT_PLAYER_HEIGHT = 620.dp
 
 /** 宽屏分栏阈值（W5 T1 · 设计定稿一 §1：`maxWidth ≥ 840dp`）。 */
 private val WIDE_PLAYER_WIDTH = 840.dp
-
-/** 宽屏左栏（封面 + 信息 + 进度 + 传输）最大列宽。 */
-private val WIDE_PLAYER_COLUMN_MAX = 480.dp
 
 /** 封面边长 = `min(可用宽 × 0.80, 360dp)`（MUSIC-20：占手机宽 78–82%）。 */
 internal fun nowPlayingCoverSize(availableWidth: Dp): Dp = minOf(availableWidth * 0.80f, 360.dp)
@@ -1385,7 +525,7 @@ internal fun playerLayoutMode(width: Dp, height: Dp): PlayerLayoutMode =
     }
 
 /** 播放模式图标（C 组）：顺序 / 列表循环 / 单曲循环 / 随机 / 随机（当前居首）。 */
-private fun MusicPlayMode.iconRes(): Int =
+internal fun MusicPlayMode.iconRes(): Int =
     when (this) {
         MusicPlayMode.SEQUENTIAL -> R.drawable.ic_music_sequence
         MusicPlayMode.LIST_LOOP -> CoreR.drawable.ic_repeat
@@ -1395,16 +535,31 @@ private fun MusicPlayMode.iconRes(): Int =
         MusicPlayMode.SHUFFLE_CURRENT_FIRST -> R.drawable.ic_music_shuffle
     }
 
-/** 全屏播放页的歌词预览：当前行 ±1（W3-T18 起仅展示，歌词页唯一入口 = 底部辅助行「歌词」）。 */
+/** 歌曲页歌词预览：当前行 ±1；点击整块预览切换到歌词栏。 */
 @Composable
-private fun LyricsPreview(window: LyricsWindow, message: String?) {
+internal fun LyricsPreview(
+    window: LyricsWindow,
+    message: String?,
+    modifier: Modifier = Modifier,
+    onOpenLyrics: (() -> Unit)? = null,
+) {
     val colors = LocalCinefinColors.current
     Column(
         modifier =
-            Modifier.padding(
-                horizontal = CinefinSpacing.Space4,
-                vertical = CinefinSpacing.Space1,
-            ),
+            modifier
+                .then(
+                    if (onOpenLyrics != null) {
+                        Modifier.clip(CinefinShapes.Button)
+                            .clickable(onClick = onOpenLyrics)
+                            .semantics { contentDescription = "歌词预览，打开歌词" }
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(
+                    horizontal = CinefinSpacing.Space4,
+                    vertical = CinefinSpacing.Space1,
+                ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val current = window.current
@@ -1456,7 +611,7 @@ private fun LyricsPreview(window: LyricsWindow, message: String?) {
  * 缓冲中在当前位置前叠加 10dp 轻量指示；播放键保持「暂停」语义（缓冲不算暂停）。
  */
 @Composable
-private fun PlaybackTimeRow(
+internal fun PlaybackTimeRow(
     currentText: String,
     totalText: String,
     isBuffering: Boolean,
@@ -1500,7 +655,7 @@ private fun PlaybackTimeRow(
  * 整条 [CinefinProgressVisuals.TouchHeight] 触控带自消费手势（且先于父层下拉收起拿到事件），因此拖进度不会误触发收起 / 翻歌词。
  */
 @Composable
-private fun MusicWaveProgressBar(
+internal fun MusicWaveProgressBar(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     enabled: Boolean,
@@ -1609,9 +764,22 @@ private fun MusicWaveProgressBar(
 
     Box(
         modifier =
-            modifier.fillMaxWidth().height(CinefinProgressVisuals.TouchHeight).onSizeChanged {
-                barWidthPx = it.width
-            }
+            modifier
+                .fillMaxWidth()
+                .height(CinefinProgressVisuals.TouchHeight)
+                .semantics {
+                    contentDescription = "播放进度"
+                    progressBarRangeInfo =
+                        ProgressBarRangeInfo(value.coerceIn(valueRange), valueRange)
+                    if (enabled) {
+                        setProgress { position ->
+                            onValueChange(position.coerceIn(valueRange))
+                            onValueChangeFinished()
+                            true
+                        }
+                    }
+                }
+                .onSizeChanged { barWidthPx = it.width }
     ) {
         Canvas(
             modifier =
@@ -1755,146 +923,6 @@ private fun MusicWaveProgressBar(
         }
     }
 }
-
-/** 全屏底部功能键（48dp 图标钮 + 最多两行标签），四个入口等宽分配。 */
-@Composable
-private fun NowPlayingAction(
-    icon: Painter,
-    label: String,
-    accessibilityLabel: String = label,
-    onClick: () -> Unit,
-) {
-    val colors = LocalCinefinColors.current
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        PlayerIconButton(onClick = onClick) { tint ->
-            Icon(
-                painter = icon,
-                contentDescription = accessibilityLabel,
-                tint = tint,
-                modifier = Modifier.size(22.dp),
-            )
-        }
-        Text(
-            text = label,
-            style = CinefinType.LabelSmall,
-            color = colors.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = CinefinSpacing.Space1),
-        )
-    }
-}
-
-/** 主播放键（§8.7）：70dp 方圆形，`OnSurface` 填充 + `InverseOnSurface` 图标。 */
-@Composable
-private fun PrimaryPlayButton(isPlaying: Boolean, onClick: () -> Unit) {
-    val colors = LocalCinefinColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    // W5-T3（MUSIC-40）：播 / 停脉冲 1 → 0.92 → 1（SpringOvershoot，一次往返）
-    val pulse = rememberPlayPulseScale(isPlaying)
-    Box(
-        modifier =
-            Modifier.size(70.dp)
-                .graphicsLayer {
-                    scaleX = pulse.value
-                    scaleY = pulse.value
-                }
-                .clip(CinefinShapes.Xl)
-                .background(
-                    if (pressed) {
-                        colors.onSurface.copy(alpha = 0.88f)
-                    } else {
-                        colors.onSurface
-                    }
-                )
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick,
-                ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter =
-                painterResource(if (isPlaying) CoreR.drawable.ic_pause else CoreR.drawable.ic_play),
-            contentDescription = if (isPlaying) "暂停" else "播放",
-            tint = colors.inverseOnSurface,
-            modifier = Modifier.size(32.dp),
-        )
-    }
-}
-
-/**
- * 全屏播放页与歌词页的滑动手势（W44 用户确认；W3-T18 起歌词入口统一为底部辅助行「歌词」）：
- * - 全屏播放页：**下滑退出**（左右滑留空——歌词 / 队列只由底部辅助行对应键打开）；
- * - 歌词页：**右滑返回全屏播放页** / 下滑返回。
- *
- * 判定逻辑抽成纯函数 [swipeGestureDirection]；子组件（进度条、歌词滚动）先消费自己的拖动，父层检测拿不到已消费的手势， 因此拖动进度条与滚动歌词不会误触发翻页。
- */
-internal fun Modifier.swipeGestures(
-    onSwipeRight: (() -> Unit)? = null,
-    onSwipeLeft: (() -> Unit)? = null,
-    onSwipeDown: (() -> Unit)? = null,
-    horizontalThresholdDp: Float = 96f,
-    verticalThresholdDp: Float = 120f,
-): Modifier =
-    this.then(
-        Modifier.pointerInput(onSwipeRight, onSwipeLeft, onSwipeDown) {
-            val horizontalPx = horizontalThresholdDp.dp.toPx()
-            val verticalPx = verticalThresholdDp.dp.toPx()
-            var total = Offset.Zero
-            detectDragGestures(
-                onDragStart = { total = Offset.Zero },
-                onDrag = { change, amount ->
-                    change.consume()
-                    total += amount
-                },
-                onDragEnd = {
-                    when (swipeGestureDirection(total.x, total.y, horizontalPx, verticalPx)) {
-                        SwipeDirection.Right -> onSwipeRight?.invoke()
-                        SwipeDirection.Left -> onSwipeLeft?.invoke()
-                        SwipeDirection.Down -> onSwipeDown?.invoke()
-                        null -> Unit
-                    }
-                },
-            )
-        }
-    )
-
-/** 全屏播放页 / 歌词页的滑动方向。 */
-internal enum class SwipeDirection {
-    Right,
-    Left,
-    Down,
-}
-
-/**
- * 拖动位移 → 手势方向（纯函数）：
- *
- * 横向位移绝对值占优时按横向阈值判定左 / 右滑（未达阈值返回 `null`，不触发任何动作）； 否则只有向下位移达到纵向阈值才算下滑。
- */
-internal fun swipeGestureDirection(
-    totalX: Float,
-    totalY: Float,
-    horizontalThresholdPx: Float,
-    verticalThresholdPx: Float,
-): SwipeDirection? =
-    if (abs(totalX) >= abs(totalY)) {
-        when {
-            totalX >= horizontalThresholdPx -> SwipeDirection.Right
-            totalX <= -horizontalThresholdPx -> SwipeDirection.Left
-            else -> null
-        }
-    } else if (totalY >= verticalThresholdPx) {
-        SwipeDirection.Down
-    } else {
-        null
-    }
 
 /** Jellyfin runtimeTicks → 毫秒（1 tick = 100 ns）。 */
 internal const val TICKS_PER_MS = 10_000L

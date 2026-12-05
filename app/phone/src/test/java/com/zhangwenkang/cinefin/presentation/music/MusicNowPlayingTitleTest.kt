@@ -7,6 +7,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -15,11 +17,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinTheme
 import com.zhangwenkang.cinefin.music.data.MusicPlayMode
 import com.zhangwenkang.cinefin.music.data.MusicSong
+import com.zhangwenkang.cinefin.music.data.lyrics.LyricsRow
 import com.zhangwenkang.cinefin.music.presentation.MusicModeViewModel
 import com.zhangwenkang.cinefin.music.presentation.MusicNowPlayingScreen
 import com.zhangwenkang.cinefin.player.core.domain.models.MusicQueue
@@ -58,6 +64,42 @@ class MusicNowPlayingTitleTest {
                 node.fetchSemanticsNode().boundsInRoot.top >= titleBounds.bottom,
             )
         }
+    }
+
+    @Test
+    fun `song lyric preview opens lyrics while controls stay shared`() {
+        setNowPlaying(
+            title = "Preview",
+            lyricsState =
+                MusicModeViewModel.LyricsUiState(
+                    rows = listOf(LyricsRow(startMs = 0L, mainText = "第一句")),
+                    activeIndex = 0,
+                ),
+        )
+
+        compose.onNodeWithContentDescription("歌词预览，打开歌词").performClick()
+
+        compose.onNodeWithContentDescription("歌词显示设置").assertIsDisplayed()
+        compose.onNodeWithContentDescription("播放队列").assertIsDisplayed()
+        compose.onNodeWithContentDescription("上一曲").assertIsDisplayed()
+    }
+
+    @Test
+    fun `horizontal swipe reaches matching lyrics tab`() {
+        setNowPlaying(title = "Swipe")
+
+        compose
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+            .performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription("歌词显示设置").assertIsDisplayed()
+        compose.onNodeWithContentDescription("播放队列").assertIsDisplayed()
+        compose
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+            .performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Swipe").assertIsDisplayed()
     }
 
     @Test
@@ -105,7 +147,7 @@ class MusicNowPlayingTitleTest {
         compose.onNodeWithText("$ARTIST · $ALBUM").assertDisplayedAllowingScroll("artist / album")
 
         compose
-            .onNodeWithContentDescription("退出全屏")
+            .onNodeWithContentDescription("收起播放器")
             .assertDisplayedAllowingScroll("close")
             .performClick()
         compose
@@ -117,7 +159,7 @@ class MusicNowPlayingTitleTest {
             .assertDisplayedAllowingScroll("play")
             .performClick()
         compose
-            .onNodeWithContentDescription("下一首")
+            .onNodeWithContentDescription("下一曲")
             .assertDisplayedAllowingScroll("next")
             .performClick()
         compose
@@ -125,23 +167,18 @@ class MusicNowPlayingTitleTest {
             .assertDisplayedAllowingScroll("play mode")
             .performClick()
         compose
-            .onNodeWithContentDescription("音效")
-            .assertDisplayedAllowingScroll("effects")
+            .onNodeWithContentDescription("上下文菜单")
+            .assertDisplayedAllowingScroll("context menu")
             .performClick()
+        compose.onNodeWithText("音效").assertDisplayedAllowingScroll("effects").performClick()
         compose
-            .onNodeWithContentDescription("队列")
+            .onNodeWithContentDescription("播放队列")
             .assertDisplayedAllowingScroll("queue")
             .performClick()
+        compose.onNodeWithText("歌词").assertDisplayedAllowingScroll("lyrics").performClick()
+        compose.onNodeWithText("歌曲").assertDisplayedAllowingScroll("lyrics page").performClick()
         compose
-            .onNodeWithContentDescription("歌词")
-            .assertDisplayedAllowingScroll("lyrics")
-            .performClick()
-        compose
-            .onNodeWithContentDescription("返回全屏播放")
-            .assertDisplayedAllowingScroll("lyrics page")
-            .performClick()
-        compose
-            .onNodeWithContentDescription("队列")
+            .onNodeWithContentDescription("播放队列")
             .assertDisplayedAllowingScroll("queue after lyrics")
 
         assertEquals(1, closeCalls)
@@ -162,8 +199,8 @@ class MusicNowPlayingTitleTest {
         onNext: () -> Unit = {},
         onCyclePlayMode: () -> Unit = {},
         onOpenEffects: () -> Unit = {},
-        onOpenLyrics: () -> Unit = {},
         onOpenQueue: () -> Unit = {},
+        lyricsState: MusicModeViewModel.LyricsUiState = MusicModeViewModel.LyricsUiState(),
     ) {
         val itemId = UUID(0L, 1L)
         val track = PlayerItem(title, itemId, "track", 0L)
@@ -182,7 +219,7 @@ class MusicNowPlayingTitleTest {
                         }
                         MusicNowPlayingScreen(
                             queue = MusicQueue(items = listOf(track), source = QueueSource.MANUAL),
-                            lyricsState = MusicModeViewModel.LyricsUiState(),
+                            lyricsState = lyricsState,
                             isPlaying = false,
                             isRestored = false,
                             positionMs = 0L,
@@ -196,20 +233,18 @@ class MusicNowPlayingTitleTest {
                             onNext = onNext,
                             onSeek = {},
                             onCyclePlayMode = onCyclePlayMode,
-                            onToggleLyricsOverlay = onOpenLyrics,
+                            onToggleLyricsOverlay = {},
                             onOpenEffects = onOpenEffects,
                             onOpenQueue = onOpenQueue,
                             onOpenSleepTimer = {},
                             onOpenArtist = {},
-                            onJumpQueueItem = {},
-                            onMoveQueueItem = { _, _ -> },
-                            onRemoveQueueItem = {},
                             onToggleFavorite = {},
                             onSelectLyricsLanguage = {},
                             onToggleLyricsBilingual = {},
                             onToggleLyricsFollow = {},
                             onSelectLyricsFontScale = {},
                             onSelectLyricsLineSpacing = {},
+                            onSelectLyricsAlignment = {},
                             onSeekLyricLine = {},
                         )
                     }

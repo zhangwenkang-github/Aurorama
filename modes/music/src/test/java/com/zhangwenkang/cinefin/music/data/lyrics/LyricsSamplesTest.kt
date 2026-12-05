@@ -35,7 +35,15 @@ class LyricsSamplesTest {
 
     @Test
     fun `aLIEz sample - 83 lines pair into 40 bilingual blocks`() {
-        val raw = bilingualSample(pairCount = 40)
+        // 保留测试服 83 行样本的时间结构，歌词正文使用合成文本。
+        val delayed = mapOf(0 to 270L, 1 to 270L, 4 to 260L, 5 to 260L, 6 to 260L, 7 to 270L)
+        val raw =
+            bilingualSample(pairCount = 40).mapIndexed { index, line ->
+                val lyricIndex = index - credits.size
+                val lag =
+                    if (lyricIndex >= 0 && lyricIndex % 2 == 1) delayed[lyricIndex / 2] else null
+                if (lag == null) line else line.copy(startMs = requireNotNull(line.startMs) + lag)
+            }
         assertEquals(83, raw.size)
 
         val document = LyricsDocumentBuilder.build(raw, LyricsSource.SERVER)

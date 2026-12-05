@@ -102,7 +102,9 @@ object LyricsPresenter {
     /** 按 [display] 把歌词块渲染成行列表。 */
     fun rows(document: LyricsDocument, display: LyricsDisplayState): List<LyricsRow> =
         document.blocks.map { block ->
-            val main = pick(block, display.language) ?: block.primary
+            val main =
+                if (display.bilingual) block.primary
+                else pick(block, display.language) ?: block.primary
             val other = block.lines.firstOrNull { it !== main && it.text != main.text }
             LyricsRow(
                 startMs = block.startMs,

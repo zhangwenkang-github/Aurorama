@@ -15,13 +15,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -48,13 +48,14 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Velocity
@@ -68,6 +69,7 @@ import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinType
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalCinefinColors
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalMediaColors
+import com.zhangwenkang.cinefin.music.data.lyrics.LyricsAlignment
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsDisplayLanguage
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsFontScale
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsLineSpacing
@@ -102,22 +104,21 @@ internal fun lyricsLineClickFollowOutcome(
 /**
  * 全屏歌词页（W23-MUSIC · B 组）。
  *
- * 顶栏只保留返回 / 歌名 / 显示设置；语言、双语、跟随与字号行距收进底部抽屉。 跟随播放进度高亮当前行并居中滚动；点某一行跳到该行时间戳。返回靠左上箭头、左滑手势或系统返回键。
+ * 顶栏与收起动作由全屏播放器统一承载；本组件只显示歌词正文和显示设置入口。语言、双语、跟随、字号、行距与对齐收进底部抽屉。 跟随播放进度高亮当前行并居中滚动；点某一行跳到该行时间戳。
  *
- * W79：正文 **水平居中**（#26，与面板 / 悬浮窗统一）；新增字号 / 行距档位条（#37，与面板共用同一偏好键）。
+ * 默认正文靠左，用户可持久切换居中；原文 18sp、译文 15sp，高亮只改字重与颜色，不改变字号。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MusicLyricsPage(
-    title: String,
     state: MusicModeViewModel.LyricsUiState,
     entryToken: Long,
-    onBack: () -> Unit,
     onSelectLanguage: (LyricsDisplayLanguage) -> Unit,
     onToggleBilingual: () -> Unit,
     onToggleFollow: () -> Unit,
     onSelectFontScale: (LyricsFontScale) -> Unit,
     onSelectLineSpacing: (LyricsLineSpacing) -> Unit,
+    onSelectAlignment: (LyricsAlignment) -> Unit,
     onLineClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -132,66 +133,38 @@ fun MusicLyricsPage(
         if (!state.display.follow) onToggleFollow()
     }
     Box(modifier = modifier.fillMaxSize().background(colors.surface)) {
-        Column(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
-            Row(
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .padding(
-                            start = CinefinSpacing.Space3,
-                            end = CinefinSpacing.Space5,
-                            top = CinefinSpacing.Space3,
-                        ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CinefinIconButton(onClick = onBack) { tint ->
-                    Icon(
-                        painter = painterResource(CoreR.drawable.ic_arrow_left),
-                        contentDescription = "返回全屏播放",
-                        tint = tint,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.width(CinefinSpacing.Space2))
+        when {
+            state.loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            state.rows.isEmpty() ->
                 Text(
-                    text = title,
-                    style = CinefinType.TitleMedium,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    text = state.message ?: "该曲目暂无歌词",
+                    style = CinefinType.BodyMedium,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier =
+                        Modifier.align(Alignment.Center)
+                            .padding(horizontal = CinefinSpacing.Space8),
                 )
-                CinefinIconButton(onClick = { settingsOpen = true }) { tint ->
-                    Icon(
-                        painter = painterResource(CoreR.drawable.ic_settings),
-                        contentDescription = "显示设置",
-                        tint = tint,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    state.loading ->
-                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                    state.rows.isEmpty() ->
-                        Text(
-                            text = state.message ?: "该曲目暂无歌词",
-                            style = CinefinType.BodyMedium,
-                            color = colors.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier =
-                                Modifier.align(Alignment.Center)
-                                    .padding(horizontal = CinefinSpacing.Space8),
-                        )
-                    else ->
-                        LyricsLines(
-                            state = state,
-                            followState = followState,
-                            onFollowStateChange = { followState = it },
-                            onLineClick = onLineClick,
-                        )
-                }
-            }
+            else ->
+                LyricsLines(
+                    state = state,
+                    followState = followState,
+                    onFollowStateChange = { followState = it },
+                    onLineClick = onLineClick,
+                )
+        }
+        CinefinIconButton(
+            onClick = { settingsOpen = true },
+            modifier =
+                Modifier.align(Alignment.TopEnd)
+                    .padding(top = CinefinSpacing.Space2, end = CinefinSpacing.Space3),
+        ) { tint ->
+            Icon(
+                painter = painterResource(CoreR.drawable.ic_settings),
+                contentDescription = "歌词显示设置",
+                tint = tint,
+                modifier = Modifier.size(22.dp),
+            )
         }
         if (settingsOpen) {
             LyricsDisplaySettingsSheet(
@@ -204,6 +177,7 @@ fun MusicLyricsPage(
                 onContinueFollow = continueFollow,
                 onSelectFontScale = onSelectFontScale,
                 onSelectLineSpacing = onSelectLineSpacing,
+                onSelectAlignment = onSelectAlignment,
             )
         }
     }
@@ -221,13 +195,19 @@ private fun LyricsDisplaySettingsSheet(
     onContinueFollow: () -> Unit,
     onSelectFontScale: (LyricsFontScale) -> Unit,
     onSelectLineSpacing: (LyricsLineSpacing) -> Unit,
+    onSelectAlignment: (LyricsAlignment) -> Unit,
 ) {
     val colors = LocalCinefinColors.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = CinefinSpacing.Space5)) {
+        Column(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = CinefinSpacing.Space5)
+        ) {
             Text(
                 text = "显示设置",
                 style = CinefinType.TitleMedium,
@@ -297,6 +277,7 @@ private fun LyricsDisplaySettingsSheet(
                 settings = state.text,
                 onSelectFontScale = onSelectFontScale,
                 onSelectLineSpacing = onSelectLineSpacing,
+                onSelectAlignment = onSelectAlignment,
             )
         }
     }
@@ -371,9 +352,9 @@ internal fun LyricsLines(
                 (maxWidth - CinefinSpacing.Space6 * 2f).coerceAtLeast(1.dp).roundToPx()
             }
         val itemSpacingPx =
-            with(density) { state.text.gapDp(CinefinSpacing.Space4.value).dp.roundToPx() }
+            with(density) { state.text.gapDp(LYRICS_ROW_GAP_BASE_DP).dp.roundToPx() }
         // 已布局行直接复用真实高度；未布局行用 TextMeasurer 按同一宽度 / 字号 / 行距测量。
-        // activeIndex 参与 key：当前行会从 32sp 切回 21sp，旧高度不能跨高亮态复用。
+        // activeIndex 参与 key：当前行只切字重与颜色，但粗体可能带来轻微行高变化。
         val rowHeights =
             remember(state.rows, state.text, rowWidthPx, density, state.activeIndex) {
                 mutableMapOf<Int, Int>()
@@ -468,18 +449,18 @@ internal fun LyricsLines(
                     top = verticalPadding,
                     bottom = verticalPadding,
                 ),
-            // W79 · #37：行块间距随「行距」档位加减（基准 = Space4）
-            verticalArrangement =
-                Arrangement.spacedBy(state.text.gapDp(CinefinSpacing.Space4.value).dp),
+            // 行块间距随「行距」档位加减（基准 12dp）
+            verticalArrangement = Arrangement.spacedBy(state.text.gapDp(LYRICS_ROW_GAP_BASE_DP).dp),
         ) {
             itemsIndexed(state.rows) { index, row ->
                 val active = index == state.activeIndex
                 val startMs = row.startMs
-                // W24 · B7：去掉当前行前的「杠」，只用颜色 + 字号区分
+                // 去掉当前行前的「杠」，只用字重与颜色区分，字号保持一致
                 Column(
                     modifier =
                         Modifier.fillMaxWidth()
                             .clip(CinefinShapes.Xs)
+                            .semantics { selected = active }
                             .clickable(enabled = startMs != null) {
                                 startMs?.let { positionMs ->
                                     val outcome =
@@ -499,7 +480,7 @@ internal fun LyricsLines(
                                 }
                             }
                             .onSizeChanged { size -> rowHeights[index] = size.height }
-                            .padding(vertical = CinefinSpacing.Space1)
+                            .padding(vertical = LYRICS_ROW_VERTICAL_PADDING)
                 ) {
                     // W28-MUSIC：有逐字数据时当前行按词递进高亮；无数据回落整行高亮（原行为）。
                     // MUSIC-25/43：高亮色 = media.base（调色板覆盖后随封面色），已唱 100% / 未唱 55% alpha。
@@ -518,24 +499,27 @@ internal fun LyricsLines(
                         Text(
                             text = activeWordText,
                             style =
-                                CinefinType.TitleLarge.copy(fontSize = 32.sp)
+                                CinefinType.TitleMedium.copy(
+                                        fontSize = lyricsMainTextSizeSp(active = true).sp
+                                    )
                                     .lyricsScaled(state.text),
                             fontWeight = FontWeight.SemiBold,
-                            textAlign = lyricsTextAlign,
+                            textAlign = lyricsTextAlign(state.text),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else {
                         Text(
                             text = row.mainText,
                             style =
-                                (if (active) CinefinType.TitleLarge.copy(fontSize = 32.sp)
-                                    else CinefinType.TitleSmall.copy(fontSize = 21.sp))
+                                CinefinType.TitleMedium.copy(
+                                        fontSize = lyricsMainTextSizeSp(active).sp
+                                    )
                                     .lyricsScaled(state.text),
                             color =
                                 if (active) media.bright
                                 else colors.onSurfaceVariant.copy(alpha = 0.4f),
                             fontWeight = if (active) FontWeight.SemiBold else null,
-                            textAlign = lyricsTextAlign,
+                            textAlign = lyricsTextAlign(state.text),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -544,12 +528,15 @@ internal fun LyricsLines(
                         Text(
                             text = sub,
                             style =
-                                (if (active) CinefinType.TitleMedium else CinefinType.BodyMedium)
+                                CinefinType.BodyMedium.copy(
+                                        fontSize = lyricsTranslationTextSizeSp(active).sp
+                                    )
                                     .lyricsScaled(state.text),
                             color = if (active) media.bright else colors.onSurfaceVariant,
-                            textAlign = lyricsTextAlign,
+                            textAlign = lyricsTextAlign(state.text),
                             modifier =
-                                Modifier.fillMaxWidth().padding(top = state.text.gapDp(0f).dp),
+                                Modifier.fillMaxWidth()
+                                    .padding(top = state.text.gapDp(LYRICS_SUB_GAP_BASE_DP).dp),
                         )
                     }
                 }
@@ -577,8 +564,7 @@ private fun measureLyricsRowHeight(
     val mainStyle =
         baseStyle
             .merge(
-                (if (active) CinefinType.TitleLarge.copy(fontSize = 32.sp)
-                    else CinefinType.TitleSmall.copy(fontSize = 21.sp))
+                CinefinType.TitleMedium.copy(fontSize = lyricsMainTextSizeSp(active).sp)
                     .lyricsScaled(text)
             )
             .let { style -> if (active) style.copy(fontWeight = FontWeight.SemiBold) else style }
@@ -598,9 +584,8 @@ private fun measureLyricsRowHeight(
         } else {
             val subStyle =
                 baseStyle.merge(
-                    (if (active) CinefinType.TitleMedium else CinefinType.BodyMedium).lyricsScaled(
-                        text
-                    )
+                    CinefinType.BodyMedium.copy(fontSize = lyricsTranslationTextSizeSp(active).sp)
+                        .lyricsScaled(text)
                 )
             textMeasurer
                 .measure(
@@ -609,8 +594,20 @@ private fun measureLyricsRowHeight(
                     constraints = constraints,
                 )
                 .size
-                .height + with(density) { text.gapDp(0f).dp.roundToPx() }
+                .height + with(density) { text.gapDp(LYRICS_SUB_GAP_BASE_DP).dp.roundToPx() }
         }
-    val rowPadding = with(density) { CinefinSpacing.Space1.roundToPx() * 2 }
+    val rowPadding = with(density) { LYRICS_ROW_VERTICAL_PADDING.roundToPx() * 2 }
     return mainHeight + subHeight + rowPadding
 }
+
+internal const val LYRICS_MAIN_BASE_SP = 18f
+internal const val LYRICS_TRANSLATION_BASE_SP = 15f
+internal const val LYRICS_ROW_GAP_BASE_DP = 12f
+internal const val LYRICS_SUB_GAP_BASE_DP = 2f
+private val LYRICS_ROW_VERTICAL_PADDING = 2.dp
+
+internal fun lyricsMainTextSizeSp(@Suppress("UNUSED_PARAMETER") active: Boolean): Float =
+    LYRICS_MAIN_BASE_SP
+
+internal fun lyricsTranslationTextSizeSp(@Suppress("UNUSED_PARAMETER") active: Boolean): Float =
+    LYRICS_TRANSLATION_BASE_SP

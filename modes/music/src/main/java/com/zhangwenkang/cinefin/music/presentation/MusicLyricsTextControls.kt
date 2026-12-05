@@ -19,6 +19,7 @@ import com.zhangwenkang.cinefin.core.presentation.components.CinefinFilterChip
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinType
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalCinefinColors
+import com.zhangwenkang.cinefin.music.data.lyrics.LyricsAlignment
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsFontScale
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsLineSpacing
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsTextSettings
@@ -26,14 +27,15 @@ import com.zhangwenkang.cinefin.music.data.lyrics.LyricsTextSettings
 /**
  * 歌词页 / 歌词面板共用的显示档位条（W79 · #37）。
  *
- * 两排 chip：上排「字号」（小 / 标准 / 大 / 特大），下排「行距」（紧凑 / 标准 / 宽松）。两排共用一个
- * [LyricsTextSettings]（落偏好键，冷启保持），所以歌词页与面板里的选择永远一致。窄屏上 chip 行可横向滚动， 保证 4 档字号不会被裁切。
+ * 三排 chip：字号、行距与对齐。各排共用一个 [LyricsTextSettings]（落偏好键，冷启保持），所以歌词页与面板里的选择永远一致。窄屏上 chip 行可横向滚动， 保证 4
+ * 档字号不会被裁切。
  */
 @Composable
 fun LyricsTextSettingsBar(
     settings: LyricsTextSettings,
     onSelectFontScale: (LyricsFontScale) -> Unit,
     onSelectLineSpacing: (LyricsLineSpacing) -> Unit,
+    onSelectAlignment: (LyricsAlignment) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -52,6 +54,15 @@ fun LyricsTextSettingsBar(
                     label = spacing.label,
                     selected = spacing == settings.lineSpacing,
                     onClick = { onSelectLineSpacing(spacing) },
+                )
+            }
+        }
+        LyricsSettingsRow(label = "对齐") {
+            LyricsAlignment.entries.forEach { alignment ->
+                LyricsSettingsChip(
+                    label = alignment.label,
+                    selected = alignment == settings.alignment,
+                    onClick = { onSelectAlignment(alignment) },
                 )
             }
         }
@@ -108,5 +119,9 @@ internal fun TextStyle.lyricsScaled(settings: LyricsTextSettings): TextStyle {
     )
 }
 
-/** 歌词正文的水平对齐（W79 · #26）：三处歌词界面统一居中。 */
-internal val lyricsTextAlign: TextAlign = TextAlign.Center
+/** 歌词正文水平对齐：默认靠左，用户可持久切换为居中。 */
+internal fun lyricsTextAlign(settings: LyricsTextSettings): TextAlign =
+    when (settings.alignment) {
+        LyricsAlignment.START -> TextAlign.Start
+        LyricsAlignment.CENTER -> TextAlign.Center
+    }

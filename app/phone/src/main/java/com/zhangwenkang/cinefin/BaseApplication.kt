@@ -31,9 +31,13 @@ import com.zhangwenkang.cinefin.identity.IdentityReadPort
 import com.zhangwenkang.cinefin.identity.IdentitySelection
 import com.zhangwenkang.cinefin.identity.IdentitySnapshot
 import com.zhangwenkang.cinefin.identity.IdentityStateStatus
+import com.zhangwenkang.cinefin.image.EmbeddedAudioArtworkFetcherFactory
+import com.zhangwenkang.cinefin.image.EmbeddedAudioArtworkKeyer
+import com.zhangwenkang.cinefin.music.data.EmbeddedAudioArtworkLoader
 import com.zhangwenkang.cinefin.network.SharedPreferencesCertificateTrustStore
 import com.zhangwenkang.cinefin.network.buildCertificateAwareOkHttpClient
 import com.zhangwenkang.cinefin.presentation.update.launchAutomaticUpdateCheck
+import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.repository.UserPolicyStore
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.settings.domain.ImageCacheSize
@@ -68,6 +72,10 @@ import timber.log.Timber
 @HiltAndroidApp
 class BaseApplication : Application(), Configuration.Provider, SingletonImageLoader.Factory {
     @Inject lateinit var appPreferences: AppPreferences
+
+    @Inject lateinit var jellyfinApi: JellyfinApi
+
+    @Inject lateinit var jellyfinRepository: JellyfinRepository
 
     @Inject lateinit var identityStartupProjector: IdentityStartupProjector
 
@@ -154,8 +162,24 @@ class BaseApplication : Application(), Configuration.Provider, SingletonImageLoa
                     .build(),
                 SharedPreferencesCertificateTrustStore(context),
             )
+        val embeddedArtworkLoader =
+            EmbeddedAudioArtworkLoader(
+                currentServerId = { appPreferences.getValue(appPreferences.currentServer) },
+                currentUserId = { jellyfinApi.userId?.toString() },
+                currentBaseUrl = { jellyfinRepository.getBaseUrl() },
+                currentAccessToken = { jellyfinRepository.getAccessToken() },
+                httpClient =
+                    imageHttpClient
+                        .newBuilder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .callTimeout(20, TimeUnit.SECONDS)
+                        .build(),
+            )
         return ImageLoader.Builder(context)
             .components {
+                add(EmbeddedAudioArtworkKeyer(embeddedArtworkLoader))
+                add(EmbeddedAudioArtworkFetcherFactory(embeddedArtworkLoader))
                 add(
                     OkHttpNetworkFetcherFactory(
                         callFactory = { imageHttpClient },

@@ -44,6 +44,7 @@ import com.zhangwenkang.cinefin.music.data.groupArtists
 import com.zhangwenkang.cinefin.music.data.isLocalPlaybackUri
 import com.zhangwenkang.cinefin.music.data.isShuffle
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricEditLine
+import com.zhangwenkang.cinefin.music.data.lyrics.LyricsAlignment
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsBilingualPreference
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsDisplayLanguage
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsDisplayState
@@ -350,8 +351,8 @@ constructor(
      * 歌词面板状态（MU-5）。
      *
      * [languages] 由逐行识别结果聚合（原文恒在末位）；[display] 默认简体中文（[LyricsPresenter.defaultDisplay]）；
-     * [activeIndex] 由 [LyricsPresenter.activeIndex] 根据播放位置算出，供高亮与跟随滚动使用。 [text] 是字号 / 行距档位（W79
-     * · #37，落偏好键，冷启保持）。
+     * [activeIndex] 由 [LyricsPresenter.activeIndex] 根据播放位置算出，供高亮与跟随滚动使用。 [text] 是字号 / 行距 / 对齐档位
+     * （落偏好键，冷启保持）。
      */
     data class LyricsUiState(
         val open: Boolean = false,
@@ -1008,6 +1009,12 @@ constructor(
         _lyricsState.update { it.copy(text = it.text.withLineSpacing(spacing)) }
     }
 
+    /** 歌词正文对齐（默认靠左）：即时生效并持久化，歌词页与面板共用。 */
+    fun selectLyricsAlignment(alignment: LyricsAlignment) {
+        appPreferences.setValue(appPreferences.musicLyricsAlignment, alignment.key)
+        _lyricsState.update { it.copy(text = it.text.withAlignment(alignment)) }
+    }
+
     /** 点击歌词行：跳到该行时间戳（不改变播放 / 暂停状态）。 */
     fun seekToLyricLine(startMs: Long) {
         autoDjController.onUserTransportAction()
@@ -1216,11 +1223,12 @@ constructor(
         onCurrentItemChanged(item)
     }
 
-    /** 已落盘的歌词字号 / 行距档位（W79 · #37；未设置 / 未知值回落"标准"）。 */
+    /** 已落盘的歌词字号 / 行距 / 对齐档位；未设置或未知值回落到各自默认值。 */
     private fun storedLyricsText(): LyricsTextSettings =
         LyricsTextSettings.fromKeys(
             appPreferences.getValue(appPreferences.musicLyricsFontScale),
             appPreferences.getValue(appPreferences.musicLyricsLineSpacing),
+            appPreferences.getValue(appPreferences.musicLyricsAlignment),
         )
 
     /** 双语对照生效值（W79 · #35）：显式偏好优先，从未设置 → 默认开。 */

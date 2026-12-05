@@ -1,21 +1,24 @@
 package com.zhangwenkang.cinefin.music.presentation
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 全屏播放页底部常驻入口与 ⋮ 菜单的单入口划分（纯函数）。 */
+/** 全屏播放器共享五键与 ⋮ 菜单的单入口划分（纯函数）。 */
 class MusicNowPlayingActionsRulesTest {
 
     @Test
-    fun `bottom row keeps play mode effects lyrics queue in design order`() {
+    fun `shared row keeps five controls in design order`() {
         assertEquals(
             listOf(
-                NowPlayingBottomAction.PLAY_MODE,
-                NowPlayingBottomAction.EFFECTS,
-                NowPlayingBottomAction.LYRICS,
-                NowPlayingBottomAction.QUEUE,
+                NowPlayingControlAction.PLAY_MODE,
+                NowPlayingControlAction.PREVIOUS,
+                NowPlayingControlAction.PLAY_PAUSE,
+                NowPlayingControlAction.NEXT,
+                NowPlayingControlAction.QUEUE,
             ),
-            nowPlayingBottomActions(),
+            nowPlayingControlActions(),
         )
     }
 
@@ -26,6 +29,7 @@ class MusicNowPlayingActionsRulesTest {
         assertEquals(
             listOf(
                 NowPlayingMenuAction.FAVORITE,
+                NowPlayingMenuAction.EFFECTS,
                 NowPlayingMenuAction.LYRIC_OVERLAY,
                 NowPlayingMenuAction.SLEEP_TIMER,
             ),
@@ -39,6 +43,7 @@ class MusicNowPlayingActionsRulesTest {
 
         assertEquals(
             listOf(
+                NowPlayingMenuAction.EFFECTS,
                 NowPlayingMenuAction.LYRIC_OVERLAY,
                 NowPlayingMenuAction.SLEEP_TIMER,
             ),
@@ -47,12 +52,11 @@ class MusicNowPlayingActionsRulesTest {
     }
 
     @Test
-    fun `menu never repeats queue or effects entries`() {
+    fun `effects lives in menu and lyrics has no control-row entry`() {
         val actions = nowPlayingMenuActions(hasSongMeta = true)
 
-        assertEquals(
-            false,
-            actions.any { it.name == "PLAY_MODE" || it.name == "QUEUE" || it.name == "EFFECTS" },
-        )
+        assertTrue(NowPlayingMenuAction.EFFECTS in actions)
+        assertEquals(5, NowPlayingControlAction.entries.size)
+        assertFalse(NowPlayingControlAction.entries.any { it.name.contains("LYRICS") })
     }
 }

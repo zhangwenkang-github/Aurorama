@@ -68,11 +68,14 @@ class ElrcFixtureTest {
 
         val row = LyricsPresenter.rows(document, display).first()
 
-        // 默认显示简体中文 → 取中文译文侧；原文件里的逐字标签必须跟着选中侧一起走
-        assertEquals("当夜幕降临", row.mainText)
-        assertEquals("When the night falls", row.subText)
-        assertEquals(listOf("当", "夜", "幕", "降临"), row.words.map { it.text })
+        assertEquals("When the night falls", row.mainText)
+        assertEquals("当夜幕降临", row.subText)
+        assertEquals(document.blocks.first().primary.words, row.words)
         assertTrue(lyricWordsMatchText(row.words, row.mainText))
+
+        val single = LyricsPresenter.rows(document, display.copy(bilingual = false)).first()
+        assertEquals("当夜幕降临", single.mainText)
+        assertEquals(listOf("当", "夜", "幕", "降临"), single.words.map { it.text })
     }
 
     @Test

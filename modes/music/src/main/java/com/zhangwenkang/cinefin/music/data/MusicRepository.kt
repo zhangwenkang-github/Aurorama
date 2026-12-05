@@ -294,6 +294,34 @@ internal fun instantMixRequest(
     )
 
 /**
+ * Server artwork priority: item Primary, then a valid album image, then the audio's declared
+ * EmbeddedImage. The embedded branch only creates a lazy token-free key; no audio is scanned here.
+ */
+internal fun BaseItemDto.musicArtworkUri(
+    baseUrl: String,
+    namespace: MetadataNamespace?,
+    sourceContainer: String?,
+): String? {
+    val itemImage =
+        imageTags
+        ?.get(ImageType.PRIMARY)
+        ?.let { tag -> ImageCacheRules.primaryImageUrl(baseUrl, id, tag) }
+    if (itemImage != null) return itemImage
+    val albumImage =
+        albumId?.let { imageId ->
+            ImageCacheRules.primaryImageUrl(baseUrl, imageId, albumPrimaryImageTag)
+        }
+    if (albumImage != null) return albumImage
+    if (mediaStreams?.any { it.type == MediaStreamType.EMBEDDED_IMAGE } != true) return null
+    return EmbeddedAudioArtworkUri.build(
+        serverId = namespace?.serverId,
+        userId = namespace?.userId,
+        itemId = id,
+        container = sourceContainer,
+    )
+}
+
+/**
  * W8-T4：解析服务端返回的歌单 id。
  *
  * Jellyfin 实测（10.11）返回 32 位无连字符十六进制（如 `8f3d487b0e86f69c0a841aa9aaa157ac`），标准 UUID 文本（8-4-4-4-12）
@@ -785,7 +813,7 @@ constructor(
             artist = albumArtists?.firstOrNull()?.name ?: artists?.firstOrNull(),
             indexNumber = indexNumber,
             runtimeTicks = runtimeTicks,
-            imageUri = imageUri(baseUrl),
+            imageUri = musicArtworkUri(baseUrl, namespace, sourceContainer),
             resumePositionMs = resumePositionMs(userData?.playbackPositionTicks, runtimeTicks),
             isFavorite = userData?.isFavorite == true,
             serverId = namespace?.serverId,
@@ -808,11 +836,6 @@ constructor(
     /** Jellyfin 的 `DateCreated` 是 UTC 墙钟时间（无时区），按 UTC 换算 epoch 毫秒。 */
     private fun java.time.LocalDateTime.toEpochMilliUtc(): Long =
         toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
-
-    private fun BaseItemDto.imageUri(baseUrl: String): String? =
-        imageTags?.get(ImageType.PRIMARY)?.let { tag ->
-            ImageCacheRules.primaryImageUrl(baseUrl, id, tag)
-        }
 
     private fun currentNamespace(): MetadataNamespace? {
         val serverId = appPreferences.getValue(appPreferences.currentServer)

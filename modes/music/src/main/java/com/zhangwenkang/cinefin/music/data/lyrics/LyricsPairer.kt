@@ -3,8 +3,7 @@ package com.zhangwenkang.cinefin.music.data.lyrics
 /**
  * 双语配对（MU-5，纯函数）。
  *
- * 服务端实测（10.11.8，三样例）：原文与译文**共享同一 `Start` 时间戳**成对返回；外挂 LRC 则常见"相邻两行、时间戳差几十毫秒"。 因此配对判据 = 相同时间戳，或时间戳差
- * ≤ [DEFAULT_TOLERANCE_MS]（250 ms）。
+ * 配对相同时间戳的行，或相隔不超过 [DEFAULT_TOLERANCE_MS] 且字形家族不同的行。 同一首 aLIEz 的服务端译文既有同时间戳，也有比原文晚 260–270 ms 的行。
  *
  * 原文 / 译文顺序：
  * - 一行中文、一行非中文 → 非中文侧为原文（primary），中文侧为译文（secondary）——对应"默认简体中文展示译文"；
@@ -13,7 +12,7 @@ package com.zhangwenkang.cinefin.music.data.lyrics
  */
 object LyricsPairer {
 
-    const val DEFAULT_TOLERANCE_MS = 250L
+    const val DEFAULT_TOLERANCE_MS = 300L
 
     /**
      * 把清洗后的 [lines] 配对成 [LyricBlock]。

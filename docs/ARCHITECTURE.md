@@ -571,7 +571,7 @@ data class MusicQueue(
 | 组件 | 职责 |
 |------|------|
 | `LrcParser` | 解析 LRC 文本：`[mm:ss]`、`[mm:ss.xx]`、`[mm:ss.xxx]`、一行多时间戳 `[00:01.00][00:05.00]歌词`、`[offset:+/-ms]`、ID 标签（`[ti:]` / `[ar:]` / `[al:]` / `[by:]`）、空行与注释；输出 `List<LyricLine>(startMs, rawText, isMetadata)` |
-| `LyricsPairer` | 双语配对：**相同 `Start` 成对**；时间戳差 ≤ **250 ms** 视为极近，也成对；产出 `LyricBlock(startMs, primary, secondary)` 与未配对的单语块 |
+| `LyricsPairer` | 双语配对：**相同 `Start` 成对**；时间戳差 ≤ **300 ms** 视为极近，也成对；产出 `LyricBlock(startMs, primary, secondary)` 与未配对的单语块 |
 | `LineLanguageDetector` | **逐行**语言检测：① 含平假名 / 片假名 → 日文；② 仅汉字 → 中文（按字形特征分简 / 繁，并保留"混合行"标记）；③ 仅拉丁字母 → 英文 / 其他；④ 中日英混合行打 `MIXED` 标并保留原文 |
 | `LyricsNormalizer` | 去元数据行、去空白、去重复行、时间戳对齐（不足毫秒补齐） |
 

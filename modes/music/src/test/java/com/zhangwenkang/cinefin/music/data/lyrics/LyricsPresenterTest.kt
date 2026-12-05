@@ -113,12 +113,12 @@ class LyricsPresenterTest {
     }
 
     @Test
-    fun `renders bilingual rows with original as subtitle`() {
+    fun `renders bilingual rows with original above translation`() {
         val display = LyricsPresenter.defaultDisplay(bilingual, bilingual = true)
         val rows = LyricsPresenter.rows(bilingual, display)
 
-        assertEquals("奔向黑夜", rows.first().mainText)
-        assertEquals("夜に駆ける", rows.first().subText)
+        assertEquals("夜に駆ける", rows.first().mainText)
+        assertEquals("奔向黑夜", rows.first().subText)
     }
 
     @Test

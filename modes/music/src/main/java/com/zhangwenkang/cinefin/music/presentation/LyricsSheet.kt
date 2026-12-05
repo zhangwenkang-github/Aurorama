@@ -36,9 +36,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinFilterChip
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinShapes
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalMediaColors
+import com.zhangwenkang.cinefin.music.data.lyrics.LyricsAlignment
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsDisplayLanguage
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsFontScale
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsLineSpacing
@@ -49,7 +51,7 @@ import com.zhangwenkang.cinefin.music.data.lyrics.LyricsLineSpacing
  * 能力：默认简体中文（[MusicModeViewModel.LyricsUiState.display] 决定）、原文 / 简中 / 繁中 / 日文 / 英文切换、 双语对照、当前行高亮 +
  * 跟随滚动、点击行跳转播放位置。
  *
- * W79：正文 **水平居中**（#26，与歌词页 / 悬浮窗统一）；新增字号 / 行距档位条（#37，与歌词页共用同一偏好键）。
+ * 正文默认靠左，可持久切换居中；原文 18sp、译文 15sp，高亮不改变字号。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +64,7 @@ fun LyricsSheet(
     onToggleFollow: () -> Unit,
     onSelectFontScale: (LyricsFontScale) -> Unit,
     onSelectLineSpacing: (LyricsLineSpacing) -> Unit,
+    onSelectAlignment: (LyricsAlignment) -> Unit,
     onLineClick: (Long) -> Unit,
 ) {
     // W25 真机拦下：K60 竖屏下列表区（0.82 屏高）高于 sheet 半展开锚点，打开时歌词行被挤出可视区；
@@ -82,6 +85,7 @@ fun LyricsSheet(
                 settings = state.text,
                 onSelectFontScale = onSelectFontScale,
                 onSelectLineSpacing = onSelectLineSpacing,
+                onSelectAlignment = onSelectAlignment,
             )
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
@@ -235,23 +239,26 @@ private fun LyricsLines(
                     if (activeWordText != null) {
                         Text(
                             text = activeWordText,
-                            style = MaterialTheme.typography.titleMedium.lyricsScaled(state.text),
+                            style =
+                                MaterialTheme.typography.bodyLarge
+                                    .copy(fontSize = LYRICS_MAIN_BASE_SP.sp)
+                                    .lyricsScaled(state.text),
                             fontWeight = FontWeight.SemiBold,
-                            textAlign = lyricsTextAlign,
+                            textAlign = lyricsTextAlign(state.text),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else {
                         Text(
                             text = row.mainText,
                             style =
-                                (if (active) MaterialTheme.typography.titleMedium
-                                    else MaterialTheme.typography.bodyLarge)
+                                MaterialTheme.typography.bodyLarge
+                                    .copy(fontSize = LYRICS_MAIN_BASE_SP.sp)
                                     .lyricsScaled(state.text),
                             color =
                                 if (active) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface,
                             fontWeight = if (active) FontWeight.SemiBold else null,
-                            textAlign = lyricsTextAlign,
+                            textAlign = lyricsTextAlign(state.text),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -259,13 +266,17 @@ private fun LyricsLines(
                     if (sub != null) {
                         Text(
                             text = sub,
-                            style = MaterialTheme.typography.bodyMedium.lyricsScaled(state.text),
+                            style =
+                                MaterialTheme.typography.bodyMedium
+                                    .copy(fontSize = LYRICS_TRANSLATION_BASE_SP.sp)
+                                    .lyricsScaled(state.text),
                             color =
                                 if (active) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = lyricsTextAlign,
+                            textAlign = lyricsTextAlign(state.text),
                             modifier =
-                                Modifier.fillMaxWidth().padding(top = state.text.gapDp(0f).dp),
+                                Modifier.fillMaxWidth()
+                                    .padding(top = state.text.gapDp(LYRICS_SUB_GAP_BASE_DP).dp),
                         )
                     }
                 }
