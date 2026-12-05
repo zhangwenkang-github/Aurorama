@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -188,6 +189,42 @@ class MusicNowPlayingTitleTest {
         assertEquals(1, playModeCalls)
         assertEquals(1, effectsCalls)
         assertEquals(1, queueCalls)
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
+    fun `landscape bilingual lyrics wrap and scroll above the shared controls with large text`() {
+        val original =
+            "A long line of lyrics that continues across the width of the screen. ".repeat(3).trim()
+        val translation = "横屏换行之后，译文仍在原文下面。"
+        val rows =
+            listOf(LyricsRow(0L, original, translation)) +
+                (1..10).map { LyricsRow(it * 1000L, "原文 $it", "译文 $it") }
+        setNowPlaying(
+            title = "双语横屏",
+            lyricsState = MusicModeViewModel.LyricsUiState(rows = rows, activeIndex = 0),
+        )
+        compose.onNodeWithText("歌词").performClick()
+        val main = compose.onNodeWithText(original, useUnmergedTree = true).assertIsDisplayed()
+        val translated = compose.onNodeWithText(translation, useUnmergedTree = true)
+        val layouts = mutableListOf<TextLayoutResult>()
+        main.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertTrue(layout.lineCount > 1)
+        assertEquals(original.length, layout.getLineEnd(layout.lineCount - 1))
+        val mainBottom = main.fetchSemanticsNode().boundsInRoot.bottom
+        translated.assertIsDisplayed()
+        val sub = translated.fetchSemanticsNode().boundsInRoot
+        assertTrue(sub.top >= mainBottom)
+        val progress = compose.onNodeWithContentDescription("播放进度").assertIsDisplayed()
+        assertTrue(sub.bottom <= progress.fetchSemanticsNode().boundsInRoot.top)
+        compose
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            .performScrollToIndex(rows.lastIndex)
+        compose.onNodeWithText("译文 10", useUnmergedTree = true).assertIsDisplayed()
+        for (control in listOf("播放模式：顺序播放，单击切换", "上一曲", "播放", "下一曲", "播放队列")) {
+            compose.onNodeWithContentDescription(control).assertIsDisplayed().performClick()
+        }
     }
 
     private fun setNowPlaying(
