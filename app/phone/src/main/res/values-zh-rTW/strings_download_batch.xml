@@ -9,6 +9,6 @@
     <string name="batch_download_quality_original_resolution">原始畫質 · %1$s</string>
     <string name="batch_download_connection_label">連線</string>
     <string name="batch_download_connection_wifi_only">僅 Wi-Fi / 乙太網路</string>
-    <string name="batch_download_connection_mobile_allowed">允許行動數據</string>
+    <string name="batch_download_connection_mobile_allowed">允許行動數據 · 漫遊時等待</string>
     <string name="batch_download_connection_mobile_and_roaming_allowed">允許行動數據與漫遊</string>
 </resources>

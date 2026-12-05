@@ -41,7 +41,7 @@ class BatchDownloadDialogJvmTest {
                     episodes = listOf(pending, downloaded, queued, pending),
                     downloadedIds = setOf(downloaded.id),
                     queuedIds = setOf(queued.id),
-                    explicitItemIds = setOf(pending.id),
+                    explicitItemIds = setOf(pending.id, downloaded.id, queued.id),
                     isLoading = false,
                     loadFailed = false,
                     connectionCondition = DetailDownloadConnectionCondition.WIFI_ONLY,

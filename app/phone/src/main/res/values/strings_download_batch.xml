@@ -9,6 +9,6 @@
     <string name="batch_download_quality_original_resolution">Original quality · %1$s</string>
     <string name="batch_download_connection_label">Connection</string>
     <string name="batch_download_connection_wifi_only">Wi-Fi / Ethernet only</string>
-    <string name="batch_download_connection_mobile_allowed">Mobile data allowed</string>
+    <string name="batch_download_connection_mobile_allowed">Mobile data allowed · wait while roaming</string>
     <string name="batch_download_connection_mobile_and_roaming_allowed">Mobile data and roaming allowed</string>
 </resources>

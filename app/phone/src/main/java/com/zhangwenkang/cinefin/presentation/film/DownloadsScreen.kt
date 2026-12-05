@@ -108,6 +108,7 @@ import com.zhangwenkang.cinefin.presentation.film.downloads.DownloadListSkeleton
 import com.zhangwenkang.cinefin.presentation.film.downloads.DownloadSeasonCard
 import com.zhangwenkang.cinefin.presentation.film.downloads.DownloadSelectionActionId
 import com.zhangwenkang.cinefin.presentation.film.downloads.DownloadSelectionActionSpec
+import com.zhangwenkang.cinefin.presentation.film.downloads.DownloadSidebarVideoRow
 import com.zhangwenkang.cinefin.presentation.film.downloads.DownloadSortMenu
 import com.zhangwenkang.cinefin.presentation.film.downloads.DownloadTopLevelCard
 import com.zhangwenkang.cinefin.presentation.film.downloads.DownloadTopLevelRow
@@ -339,6 +340,7 @@ private fun DownloadsScreenLayout(
                     pendingActions = state.pendingActions,
                     pageGutter = if (split) pageGutter else horizontalPadding,
                     compact = compact || split,
+                    sidebar = split,
                     focusedKey = containerKey.takeIf { split },
                     onAction = onAction,
                     onOpenDetail = { key ->
@@ -839,6 +841,7 @@ private fun DownloadDetailPane(
                             else onAction(DownloadAction.OpenEntry(entry.key))
                         },
                         openTask = drillDown,
+                        showTaskStatus = task != null,
                         onPlay = { onPlayMusicEntry(entry.key) },
                         onAction = onAction,
                         onRequestDelete = onRequestDeleteEntry,
@@ -906,6 +909,7 @@ private fun OverviewList(
     pendingActions: Map<String, DownloadPendingAction>,
     pageGutter: Dp,
     compact: Boolean,
+    sidebar: Boolean,
     focusedKey: String?,
     onAction: (DownloadAction) -> Unit,
     onOpenDetail: (String) -> Unit,
@@ -982,6 +986,7 @@ private fun OverviewList(
                     deletionState = deletionState,
                     container = row.container,
                     compact = true,
+                    sidebar = sidebar,
                     focused = row.key == focusedKey,
                     selectionMode = selectionMode,
                     selection = selection,
@@ -1130,6 +1135,7 @@ private fun OverviewItem(
     onRequestDeleteContainer: (key: String, title: String, entryKeys: Set<String>) -> Unit,
     modifier: Modifier = Modifier,
     focused: Boolean = false,
+    sidebar: Boolean = false,
 ) {
     val drillable = DownloadDrilldownRules.isDrilldown(container)
     val entries = container.allEntries()
@@ -1151,6 +1157,18 @@ private fun OverviewItem(
                 if (first != null) onAction(DownloadAction.OpenEntry(first.key))
             }
         }
+    }
+    if (sidebar && container.mediaKind == DownloadMediaKind.VIDEO) {
+        DownloadSidebarVideoRow(
+            container = container,
+            selectionMode = selectionMode,
+            selected = selected,
+            focused = focused,
+            deletionProjection = containerDeletion,
+            onClick = onClick,
+            onLongPress = toggleSelection,
+        )
+        return
     }
     if (drillable) {
         DownloadTopLevelCard(

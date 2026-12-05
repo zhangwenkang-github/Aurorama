@@ -415,10 +415,73 @@ internal object DownloadListMetrics {
 }
 
 /**
- * 顶层卡片（Show / 音乐专辑）：聚合进度 + 速度，点击进入钻取详情。
+ * Pad 左栏的视频导航行。
  *
- * 书籍 / 电影不进入这里——它们是平铺单条目行（[DownloadTopLevelRow]）。
+ * 任务操作放在右栏详情，左栏保留标题、海报和汇总。
  */
+@Composable
+internal fun DownloadSidebarVideoRow(
+    container: DownloadHierarchyContainer,
+    selectionMode: Boolean,
+    selected: Boolean,
+    focused: Boolean,
+    deletionProjection: DownloadDeletionProjection,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val colors = LocalCinefinColors.current
+    val contentEnabled = !deletionProjection.pending && !deletionProjection.deleting
+    CinefinCard(
+        onClick = onClick.takeIf { contentEnabled },
+        onLongClick = onLongPress.takeIf { contentEnabled },
+        selected = selected || focused,
+        contentPadding = PaddingValues(CinefinSpacing.Space3),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space3),
+        ) {
+            if (selectionMode) CinefinSelectIndicator(selected = selected)
+            DownloadArtwork(
+                model = container.imageUri,
+                kind = DownloadMediaKind.VIDEO,
+                modifier = Modifier.size(width = 44.dp, height = 66.dp),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = container.title,
+                    style = CinefinType.TitleSmall,
+                    color = colors.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val status =
+                    deletionStatusText(deletionProjection, null)
+                        ?: hierarchyStatusLabel(container.status)
+                val summary =
+                    if (container.children.any { it is DownloadHierarchySubContainer }) {
+                        "$status · ${containerCountText(container)}"
+                    } else status
+                Text(
+                    text = summary,
+                    style = CinefinType.BodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!selectionMode) {
+                Icon(
+                    painter = painterResource(CoreR.drawable.ic_arrow_right),
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun DownloadTopLevelCard(
     container: DownloadHierarchyContainer,
@@ -1304,6 +1367,7 @@ internal fun DownloadLeafCard(
     onLongPress: () -> Unit = onToggleSelection,
     onOpen: () -> Unit,
     openTask: Boolean = false,
+    showTaskStatus: Boolean = false,
     onPlay: () -> Unit,
     onAction: (DownloadAction) -> Unit,
     onRequestDelete: (key: String, title: String) -> Unit,
@@ -1410,7 +1474,11 @@ internal fun DownloadLeafCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (deletionProjection.deleting || deletionProjection.failedCount > 0) {
+                    if (
+                        showTaskStatus ||
+                            deletionProjection.deleting ||
+                            deletionProjection.failedCount > 0
+                    ) {
                         Spacer(Modifier.height(CinefinSpacing.Space1))
                         DownloadStatusBadge(
                             status = entry.status,

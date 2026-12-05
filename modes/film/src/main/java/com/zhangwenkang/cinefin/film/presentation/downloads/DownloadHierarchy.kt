@@ -507,10 +507,10 @@ object DownloadHierarchyBuilder {
         entries: List<DownloadHierarchyEntry>,
     ): DownloadHierarchyContainer {
         val showKey = listOf(group.seriesId, group.serverId, group.userId).joinToString("|")
-        val otherEntries = entries.filter {
-            it.seasonId == null || DownloadSeasonGrouping.isOther(it.seasonName)
-        }
-        val regularEntries = entries - otherEntries.toSet()
+        val (otherEntries, regularEntries) =
+            entries.partition {
+                it.seasonId == null || DownloadSeasonGrouping.isOther(it.seasonName)
+            }
         val seasons = buildList {
             addAll(buildSeasonContainers(showKey, regularEntries))
             // W7-T4：特别篇 / SP / 无季归属合并为一个显式「其他」组，始终排在季卡之后。
