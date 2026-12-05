@@ -1153,7 +1153,7 @@ fun NavigationRoot(
             }
             composable<UsersRoute> {
                 UsersScreen(
-                    navigateToHome = { navigateHome(navController) },
+                    navigateToHome = { navigateHomeAfterAuthentication(navController) },
                     onChangeServerClick = {
                         navController.safeNavigate(ServersRoute) {
                             popUpTo(ServersRoute) { inclusive = false }
@@ -1175,10 +1175,7 @@ fun NavigationRoot(
                     onSuccess = {
                         // W36：登录成功自动退出离线模式，回到在线首页。
                         offlineModeViewModel.exitOfflineMode()
-                        navController.safeNavigate(HomeRoute) {
-                            popUpTo(0)
-                            launchSingleTop = true
-                        }
+                        navigateHomeAfterAuthentication(navController)
                     },
                     onChangeServerClick = {
                         navController.safeNavigate(ServersRoute) {
@@ -2220,6 +2217,14 @@ private fun CinefinSideNavigation(
             }
         }
     }
+}
+
+// 切换身份后，活跃首页和曾离开的标签页都必须使用新账号的 ViewModel。
+private fun navigateHomeAfterAuthentication(navController: NavHostController) {
+    if (navController.currentBackStackEntry?.lifecycle?.currentState != Lifecycle.State.RESUMED)
+        return
+    navController.graph.forEach { destination -> navController.clearBackStack(destination.id) }
+    navController.navigate(HomeRoute) { popUpTo(navController.graph.id) { inclusive = true } }
 }
 
 private fun navigateHome(navController: NavHostController) {
