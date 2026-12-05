@@ -215,7 +215,7 @@ class SeekStateReducerTest {
     }
 
     @Test
-    fun `fake clock timeout fails as retryable and retry keeps original target`() {
+    fun `fake clock deadline extends quietly then expires without a failure state`() {
         val reducer = SeekStateReducer()
         begin(reducer, targetMs = 42_000L, issuedAtMs = 1_000L)
 
@@ -223,14 +223,17 @@ class SeekStateReducerTest {
         assertTrue(reducer.state is SeekState.Seeking)
 
         reducer.onTick(nowElapsedMs = 5_000L)
-        val failed = reducer.state as SeekState.Failed
-        assertEquals(SeekFailureReason.TIMEOUT, failed.reason)
-        assertTrue(failed.retryable)
+        val firstExtension = reducer.state as SeekState.Seeking
+        assertEquals(42_000L, firstExtension.targetMs)
+        assertEquals(1, firstExtension.quietDeadlineExtensionCount)
+        assertEquals(5_000L, firstExtension.requestedAtMs)
 
-        assertEquals(2L, reducer.retryRequest(nowElapsedMs = 5_500L))
-        val retrying = reducer.state as SeekState.Seeking
-        assertEquals(42_000L, retrying.targetMs)
-        assertEquals(2L, retrying.requestGeneration)
+        reducer.onTick(nowElapsedMs = 9_000L)
+        assertEquals(2, (reducer.state as SeekState.Seeking).quietDeadlineExtensionCount)
+
+        reducer.onTick(nowElapsedMs = 13_000L)
+        assertTrue(reducer.state is SeekState.Idle)
+        assertEquals(null, reducer.retryRequest(nowElapsedMs = 13_100L))
     }
 
     @Test
@@ -300,13 +303,13 @@ class SeekStateReducerTest {
         assertTrue(reducer.state is SeekState.Seeking)
 
         reducer.onTick(nowElapsedMs = 9_000L)
-        val failed = reducer.state as SeekState.Failed
-        assertEquals(45_000L, failed.targetMs)
-        assertEquals(SeekFailureReason.TIMEOUT, failed.reason)
+        val waiting = reducer.state as SeekState.Seeking
+        assertEquals(45_000L, waiting.targetMs)
+        assertEquals(1, waiting.quietDeadlineExtensionCount)
     }
 
     @Test
-    fun `late ready cannot confirm an already timed out request`() {
+    fun `late ready confirms a request during its quiet extension`() {
         val reducer = SeekStateReducer()
         begin(reducer, targetMs = 60_000L, issuedAtMs = 1_000L)
         reducer.onAccepted(
@@ -319,8 +322,9 @@ class SeekStateReducerTest {
             nowElapsedMs = 5_000L,
         )
 
-        val failed = reducer.state as SeekState.Failed
-        assertEquals(SeekFailureReason.TIMEOUT, failed.reason)
+        val confirmed = reducer.state as SeekState.Confirmed
+        assertEquals(60_000L, confirmed.targetMs)
+        assertEquals(60_100L, confirmed.positionMs)
     }
 
     @Test
@@ -404,7 +408,7 @@ class SeekStateReducerTest {
     }
 
     @Test
-    fun `queued timeout ignores stale resolution and retry keeps original target`() {
+    fun `queued quiet deadline still accepts the current target resolution`() {
         val reducer = SeekStateReducer()
         val generation =
             begin(
@@ -415,30 +419,24 @@ class SeekStateReducerTest {
             )
 
         reducer.onTick(nowElapsedMs = 5_000L)
-        val failed = reducer.state as SeekState.Failed
-        assertEquals(SeekFailureReason.TIMEOUT, failed.reason)
-        assertTrue(failed.retryable)
+        assertTrue(reducer.state is SeekState.Seeking)
 
         reducer.onTargetResolved(
             requestGeneration = generation,
             targetMs = 99_000L,
             durationMs = 120_000L,
         )
-        val stillFailed = reducer.state as SeekState.Failed
-        assertEquals(42_000L, stillFailed.targetMs)
+        val resolved = reducer.state as SeekState.Seeking
+        assertEquals(99_000L, resolved.targetMs)
         assertEquals(
-            null,
+            99_000L,
             seekDispatchTargetMs(
                 state = reducer.state,
                 requestGeneration = generation,
                 durationMs = 120_000L,
             ),
         )
-
-        val retryGeneration = reducer.retryRequest(nowElapsedMs = 6_000L)!!
-        val retrying = reducer.state as SeekState.Seeking
-        assertEquals(2L, retryGeneration)
-        assertEquals(42_000L, retrying.targetMs)
+        assertEquals(generation, resolved.requestGeneration)
     }
 
     @Test

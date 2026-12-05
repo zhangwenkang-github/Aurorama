@@ -493,7 +493,7 @@ class SeekRequestCoordinatorTest {
     }
 
     @Test
-    fun `deadline job fails as timeout and late ready self-heals to confirmed`() {
+    fun `quiet deadline keeps late ready eligible without publishing timeout failure`() {
         val coordinator = SeekRequestCoordinator()
         coordinator.observeSource(identity)
         val generation =
@@ -516,11 +516,10 @@ class SeekRequestCoordinatorTest {
         )
 
         coordinator.onTick(nowElapsedMs = 5_003L)
-        val failed = coordinator.state as SeekState.Failed
-        assertEquals(SeekFailureReason.TIMEOUT, failed.reason)
-        assertTrue(failed.retryable)
-        // The engine was only slow: the same media reaching READY at the failed target clears
-        // the false failure instead of leaving a persistent "定位超时" over real playback.
+
+        val waiting = coordinator.state as SeekState.Seeking
+        assertEquals(generation, waiting.requestGeneration)
+        assertEquals(30_000L, waiting.targetMs)
         assertTrue(
             coordinator.onPlaybackReady(
                 engine = SeekEngine.EXOPLAYER,
@@ -530,13 +529,162 @@ class SeekRequestCoordinatorTest {
             )
         )
         val confirmed = coordinator.state as SeekState.Confirmed
-        assertEquals(30_000L, confirmed.targetMs)
-        assertEquals(30_100L, confirmed.positionMs)
         assertEquals(generation, confirmed.requestGeneration)
+        assertEquals(30_100L, confirmed.positionMs)
     }
 
     @Test
-    fun `late ready does not confirm a different media identity after timeout`() {
+    fun `quiet deadline eventually becomes idle without confirming the target`() {
+        val coordinator = SeekRequestCoordinator()
+        coordinator.observeSource(identity)
+        val generation =
+            coordinator.beginRequest(
+                targetMs = 30_000L,
+                durationMs = 120_000L,
+                issuedAtMs = 1_000L,
+                policy = policy,
+            )
+        coordinator.onDispatched(
+            requestGeneration = generation,
+            engine = SeekEngine.MPV,
+            expectedMediaIdentity = identity,
+            nowElapsedMs = 1_003L,
+        )
+        coordinator.onSeekAccepted(
+            engine = SeekEngine.MPV,
+            mediaIdentity = identity,
+            positionMs = null,
+        )
+
+        var nowElapsedMs = 5_003L
+        repeat(SEEK_QUIET_DEADLINE_EXTENSIONS) {
+            coordinator.onTick(nowElapsedMs = nowElapsedMs)
+            assertTrue(coordinator.state is SeekState.Seeking)
+            nowElapsedMs += policy.completionTimeoutMs
+        }
+        coordinator.onTick(nowElapsedMs = nowElapsedMs)
+
+        assertTrue(
+            "expected silent bounded expiry, was ${coordinator.state}",
+            coordinator.state is SeekState.Idle,
+        )
+        assertFalse(
+            coordinator.onPlaybackReady(
+                engine = SeekEngine.MPV,
+                mediaIdentity = identity,
+                positionMs = 30_100L,
+                nowElapsedMs = nowElapsedMs,
+            )
+        )
+        assertTrue(coordinator.state is SeekState.Idle)
+    }
+
+    @Test
+    fun `new seek cancels evidence from the old quiet deadline`() {
+        val coordinator = SeekRequestCoordinator()
+        coordinator.observeSource(identity)
+        val first =
+            coordinator.beginRequest(
+                targetMs = 30_000L,
+                durationMs = 120_000L,
+                issuedAtMs = 1_000L,
+                policy = policy,
+            )
+        coordinator.onDispatched(
+            requestGeneration = first,
+            engine = SeekEngine.EXOPLAYER,
+            expectedMediaIdentity = identity,
+            nowElapsedMs = 1_003L,
+        )
+        coordinator.onSeekAccepted(
+            engine = SeekEngine.EXOPLAYER,
+            mediaIdentity = identity,
+            positionMs = 30_000L,
+        )
+        coordinator.onTick(nowElapsedMs = 5_003L)
+        assertTrue(coordinator.state is SeekState.Seeking)
+
+        val second =
+            coordinator.beginRequest(
+                targetMs = 80_000L,
+                durationMs = 120_000L,
+                issuedAtMs = 5_100L,
+                policy = policy,
+            )
+        coordinator.onDispatched(
+            requestGeneration = second,
+            engine = SeekEngine.EXOPLAYER,
+            expectedMediaIdentity = identity,
+            nowElapsedMs = 5_103L,
+        )
+
+        assertFalse(
+            coordinator.onPlaybackReady(
+                engine = SeekEngine.EXOPLAYER,
+                mediaIdentity = identity,
+                positionMs = 30_100L,
+                nowElapsedMs = 5_200L,
+            )
+        )
+        assertEquals(second, (coordinator.state as SeekState.Seeking).requestGeneration)
+
+        coordinator.onSeekAccepted(
+            engine = SeekEngine.EXOPLAYER,
+            mediaIdentity = identity,
+            positionMs = 80_000L,
+        )
+        assertTrue(
+            coordinator.onPlaybackReady(
+                engine = SeekEngine.EXOPLAYER,
+                mediaIdentity = identity,
+                positionMs = 80_100L,
+                nowElapsedMs = 5_300L,
+            )
+        )
+        assertEquals(second, (coordinator.state as SeekState.Confirmed).requestGeneration)
+    }
+
+    @Test
+    fun `item transition cancels a quiet deadline and its late evidence`() {
+        val coordinator = SeekRequestCoordinator()
+        coordinator.observeSource(identity)
+        val generation =
+            coordinator.beginRequest(
+                targetMs = 30_000L,
+                durationMs = 120_000L,
+                issuedAtMs = 1_000L,
+                policy = policy,
+            )
+        coordinator.onDispatched(
+            requestGeneration = generation,
+            engine = SeekEngine.EXOPLAYER,
+            expectedMediaIdentity = identity,
+            nowElapsedMs = 1_003L,
+        )
+        coordinator.onSeekAccepted(
+            engine = SeekEngine.EXOPLAYER,
+            mediaIdentity = identity,
+            positionMs = 30_000L,
+        )
+        coordinator.onTick(nowElapsedMs = 5_003L)
+        assertTrue(coordinator.state is SeekState.Seeking)
+
+        coordinator.onSourceTransition(otherIdentity, nowElapsedMs = 5_100L)
+
+        assertTrue(coordinator.state is SeekState.Idle)
+        assertFalse(
+            coordinator.onPlaybackReady(
+                engine = SeekEngine.EXOPLAYER,
+                mediaIdentity = identity,
+                positionMs = 30_100L,
+                nowElapsedMs = 5_200L,
+            )
+        )
+        assertTrue(coordinator.state is SeekState.Idle)
+    }
+
+    @Test
+    fun `late ready does not confirm a different media identity while waiting`() {
         val coordinator = SeekRequestCoordinator()
         coordinator.observeSource(identity)
         val generation =
@@ -553,7 +701,7 @@ class SeekRequestCoordinatorTest {
             nowElapsedMs = 1_003L,
         )
         coordinator.onTick(nowElapsedMs = 5_003L)
-        assertEquals(SeekFailureReason.TIMEOUT, (coordinator.state as SeekState.Failed).reason)
+        assertTrue(coordinator.state is SeekState.Seeking)
         assertFalse(
             coordinator.onPlaybackReady(
                 engine = SeekEngine.EXOPLAYER,
@@ -562,11 +710,11 @@ class SeekRequestCoordinatorTest {
                 nowElapsedMs = 5_100L,
             )
         )
-        assertEquals(SeekFailureReason.TIMEOUT, (coordinator.state as SeekState.Failed).reason)
+        assertTrue(coordinator.state is SeekState.Seeking)
     }
 
     @Test
-    fun `late ready outside position tolerance does not confirm after timeout`() {
+    fun `late ready outside position tolerance does not confirm while waiting`() {
         val coordinator = SeekRequestCoordinator()
         coordinator.observeSource(identity)
         val generation =
@@ -583,7 +731,7 @@ class SeekRequestCoordinatorTest {
             nowElapsedMs = 1_003L,
         )
         coordinator.onTick(nowElapsedMs = 5_003L)
-        assertEquals(SeekFailureReason.TIMEOUT, (coordinator.state as SeekState.Failed).reason)
+        assertTrue(coordinator.state is SeekState.Seeking)
         assertFalse(
             coordinator.onPlaybackReady(
                 engine = SeekEngine.EXOPLAYER,
@@ -592,7 +740,7 @@ class SeekRequestCoordinatorTest {
                 nowElapsedMs = 5_100L,
             )
         )
-        assertEquals(SeekFailureReason.TIMEOUT, (coordinator.state as SeekState.Failed).reason)
+        assertTrue(coordinator.state is SeekState.Seeking)
     }
 
     @Test
@@ -727,7 +875,7 @@ class SeekRequestCoordinatorTest {
     }
 
     @Test
-    fun `timeout retires old dispatch before same target retry`() {
+    fun `engine failure retires old dispatch before same target retry`() {
         val coordinator = SeekRequestCoordinator()
         coordinator.observeSource(identity)
         val first =
@@ -744,8 +892,13 @@ class SeekRequestCoordinatorTest {
             nowElapsedMs = 1_000L,
         )
 
-        coordinator.onTick(nowElapsedMs = 5_000L)
-        assertEquals(SeekFailureReason.TIMEOUT, (coordinator.state as SeekState.Failed).reason)
+        assertTrue(
+            coordinator.failCurrent(
+                reason = SeekFailureReason.ENGINE_ERROR,
+                retryable = true,
+                nowElapsedMs = 5_000L,
+            )
+        )
 
         val retry = requireNotNull(coordinator.retryRequest(nowElapsedMs = 5_100L))
         coordinator.onDispatched(

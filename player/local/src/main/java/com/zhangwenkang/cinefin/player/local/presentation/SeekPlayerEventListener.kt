@@ -136,6 +136,7 @@ internal constructor(
     private val scope: CoroutineScope,
     private val engineProvider: () -> SeekEngine,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
+    private val deadlineDelay: suspend (Long) -> Unit = { delay(it) },
     private val transcodeDebounceMs: Long = 150L,
     private val pendingRetryMs: Long = 200L,
     private val transcodeWatchdogDelayMs: Long = 2_500L,
@@ -182,7 +183,7 @@ internal constructor(
     val state: SeekState
         get() = coordinator.state
 
-    /** Keep the original seek deadline until the target is confirmed or fails on either engine. */
+    /** A slow seek owns buffering through its bounded quiet deadlines until confirmation/expiry. */
     internal val seekOwnsBuffering: Boolean
         get() = coordinator.state is SeekState.Seeking
 
@@ -257,6 +258,7 @@ internal constructor(
             return
         }
         detachPlayer()
+        cancelRequestState()
         attachedPlayer = player
         player.addListener(playerListener)
         (player as? MPVPlayer)?.addSeekEventListener(mpvListener)
@@ -267,10 +269,7 @@ internal constructor(
 
     fun onPlayerReleased() {
         detachPlayer()
-        cancelPendingFlush()
-        deadlineJob?.cancel()
-        deadlineJob = null
-        cancelTranscodeWork()
+        cancelRequestState()
     }
 
     fun submit(intent: PlayerViewModel.SeekIntent, source: String = "media-session") {
@@ -731,18 +730,25 @@ internal constructor(
         deadlineJob?.cancel()
         val seeking = coordinator.state as? SeekState.Seeking ?: return
         val generation = seeking.requestGeneration
-        val remaining =
-            (seeking.requestedAtMs + seeking.policy.completionTimeoutMs - clock()).coerceAtLeast(1L)
         deadlineJob = scope.launch {
-            delay(remaining)
-            coordinator.onTick(clock())
-            publish()
-            val failed = coordinator.state as? SeekState.Failed
-            if (
-                failed?.requestGeneration == generation &&
-                    failed.reason == SeekFailureReason.TIMEOUT
-            ) {
-                clearPendingSeek()
+            while (isActive) {
+                val waiting = coordinator.state as? SeekState.Seeking ?: return@launch
+                if (waiting.requestGeneration != generation) return@launch
+                val remaining =
+                    (waiting.requestedAtMs + waiting.policy.completionTimeoutMs - clock())
+                        .coerceAtLeast(1L)
+                deadlineDelay(remaining)
+                val live = coordinator.state as? SeekState.Seeking ?: return@launch
+                if (live.requestGeneration != generation) return@launch
+                coordinator.onTick(clock())
+                publish()
+                val after = coordinator.state as? SeekState.Seeking
+                if (after?.requestGeneration == generation) {
+                    continue
+                }
+                if (pendingGeneration == generation) clearPendingSeek()
+                cancelTranscodeWork()
+                return@launch
             }
         }
     }
@@ -972,6 +978,16 @@ internal constructor(
         cancelTranscodeWork()
     }
 
+    private fun cancelRequestState() {
+        cancelPendingFlush()
+        deadlineJob?.cancel()
+        deadlineJob = null
+        clearPendingSeek(cancelFlush = false)
+        cancelTranscodeWork()
+        coordinator.cancelCurrent()
+        publish()
+    }
+
     private fun clearPendingSeek(cancelFlush: Boolean = true) {
         if (cancelFlush) cancelPendingFlush()
         pendingSeek = null
@@ -1010,7 +1026,13 @@ internal constructor(
     }
 
     private fun publish() {
-        _state.value = coordinator.state
+        val state = coordinator.state
+        _state.value =
+            if (state is SeekState.Failed && state.reason == SeekFailureReason.TIMEOUT) {
+                SeekState.Idle
+            } else {
+                state
+            }
     }
 
     private fun mediaSourceUri(item: MediaItem): String = mediaSourceUriProvider(item)

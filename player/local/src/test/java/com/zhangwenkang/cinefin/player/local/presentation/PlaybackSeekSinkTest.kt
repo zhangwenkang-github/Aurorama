@@ -13,12 +13,149 @@ import java.lang.reflect.Proxy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackSeekSinkTest {
+    @Test
+    fun `slow seek crosses its deadline quietly and accepts a late ready callback`() {
+        var now = 0L
+        val wakeDeadline = Channel<Unit>(Channel.UNLIMITED)
+        val player = FakePlayer(mediaItem = directItem("item-slow", "source-slow"))
+        val sink =
+            PlaybackSeekSink(
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                engineProvider = { SeekEngine.EXOPLAYER },
+                clock = { now },
+                deadlineDelay = { wakeDeadline.receive() },
+                mediaIdentityProvider = ::testIdentity,
+                mediaSourceUriProvider = ::testSourceUri,
+            )
+        sink.attach(player.player)
+
+        sink.requestSeek(60_000L, "progress-bar")
+        player.playbackState = Player.STATE_BUFFERING
+        player.emitSeekAccepted(positionMs = 60_000L)
+        now = 30_001L
+        wakeDeadline.trySend(Unit).getOrThrow()
+
+        val waiting = sink.state as SeekState.Seeking
+        assertEquals(60_000L, waiting.targetMs)
+        assertTrue(sink.seekOwnsBuffering)
+
+        player.emitPlaybackReady(positionMs = 60_100L)
+
+        val confirmed = sink.state as SeekState.Confirmed
+        assertEquals(60_000L, confirmed.targetMs)
+        assertEquals(60_100L, confirmed.positionMs)
+        assertFalse(sink.seekOwnsBuffering)
+        sink.onPlayerReleased()
+    }
+
+    @Test
+    fun `user seek after quiet deadline isolates old late ready evidence`() {
+        var now = 0L
+        val wakeDeadline = Channel<Unit>(Channel.UNLIMITED)
+        val player = FakePlayer(mediaItem = directItem("item-redrag", "source-redrag"))
+        val sink =
+            PlaybackSeekSink(
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                engineProvider = { SeekEngine.EXOPLAYER },
+                clock = { now },
+                deadlineDelay = { wakeDeadline.receive() },
+                mediaIdentityProvider = ::testIdentity,
+                mediaSourceUriProvider = ::testSourceUri,
+            )
+        sink.attach(player.player)
+
+        sink.submit(PlayerViewModel.SeekIntent.Absolute(30_000L))
+        player.playbackState = Player.STATE_BUFFERING
+        player.emitSeekAccepted(positionMs = 30_000L)
+        now = 30_001L
+        wakeDeadline.trySend(Unit).getOrThrow()
+        assertTrue(sink.state is SeekState.Seeking)
+
+        player.playbackState = Player.STATE_READY
+        sink.submit(PlayerViewModel.SeekIntent.Absolute(80_000L))
+        val current = sink.state as SeekState.Seeking
+        player.playbackState = Player.STATE_BUFFERING
+
+        player.emitPlaybackReady(positionMs = 30_100L)
+        assertEquals(current.requestGeneration, (sink.state as SeekState.Seeking).requestGeneration)
+
+        player.emitSeekAccepted(positionMs = 80_000L)
+        player.emitPlaybackReady(positionMs = 80_100L)
+        val confirmed = sink.state as SeekState.Confirmed
+        assertEquals(current.requestGeneration, confirmed.requestGeneration)
+        assertEquals(80_100L, confirmed.positionMs)
+        sink.onPlayerReleased()
+    }
+
+    @Test
+    fun `player release cancels quiet deadline and stale ready cannot revive it`() {
+        var now = 0L
+        val wakeDeadline = Channel<Unit>(Channel.UNLIMITED)
+        val player = FakePlayer(mediaItem = directItem("item-release", "source-release"))
+        val sink =
+            PlaybackSeekSink(
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                engineProvider = { SeekEngine.EXOPLAYER },
+                clock = { now },
+                deadlineDelay = { wakeDeadline.receive() },
+                mediaIdentityProvider = ::testIdentity,
+                mediaSourceUriProvider = ::testSourceUri,
+            )
+        sink.attach(player.player)
+
+        sink.requestSeek(60_000L, "progress-bar")
+        player.playbackState = Player.STATE_BUFFERING
+        player.emitSeekAccepted(positionMs = 60_000L)
+        now = 30_001L
+        wakeDeadline.trySend(Unit).getOrThrow()
+        assertTrue(sink.state is SeekState.Seeking)
+
+        sink.onPlayerReleased()
+        assertTrue(sink.state is SeekState.Idle)
+
+        player.emitPlaybackReady(positionMs = 60_100L)
+        assertTrue(sink.state is SeekState.Idle)
+    }
+
+    @Test
+    fun `attaching a replacement player cancels the old quiet deadline`() {
+        var now = 0L
+        val wakeDeadline = Channel<Unit>(Channel.UNLIMITED)
+        val oldPlayer = FakePlayer(mediaItem = directItem("item-old", "source-old"))
+        val newPlayer = FakePlayer(mediaItem = directItem("item-new", "source-new"))
+        val sink =
+            PlaybackSeekSink(
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                engineProvider = { SeekEngine.EXOPLAYER },
+                clock = { now },
+                deadlineDelay = { wakeDeadline.receive() },
+                mediaIdentityProvider = ::testIdentity,
+                mediaSourceUriProvider = ::testSourceUri,
+            )
+        sink.attach(oldPlayer.player)
+
+        sink.requestSeek(60_000L, "progress-bar")
+        oldPlayer.playbackState = Player.STATE_BUFFERING
+        oldPlayer.emitSeekAccepted(positionMs = 60_000L)
+        now = 30_001L
+        wakeDeadline.trySend(Unit).getOrThrow()
+        assertTrue(sink.state is SeekState.Seeking)
+
+        sink.attach(newPlayer.player)
+        assertTrue(sink.state is SeekState.Idle)
+
+        oldPlayer.emitPlaybackReady(positionMs = 60_100L)
+        assertTrue(sink.state is SeekState.Idle)
+        sink.onPlayerReleased()
+    }
+
     @Test
     fun `idle seek retry keeps pause and rejects a different episode before transition callback`() {
         val episode = directItem("E2", "E2")
@@ -33,7 +170,11 @@ class PlaybackSeekSinkTest {
             )
         sink.attach(player.player)
         sink.requestSeek(45_000L, "progress-bar")
-        sink.coordinator.onTick(40_000L)
+        sink.coordinator.failCurrent(
+            reason = SeekFailureReason.ENGINE_ERROR,
+            retryable = true,
+            nowElapsedMs = 40_000L,
+        )
         player.playbackState = Player.STATE_IDLE
         player.mediaItem = directItem("E3", "E3")
         val before = player.calls.toList()
@@ -72,7 +213,11 @@ class PlaybackSeekSinkTest {
             )
         sink.attach(player.player)
         sink.requestSeek(45_000L, "progress-bar")
-        sink.coordinator.onTick(40_000L)
+        sink.coordinator.failCurrent(
+            reason = SeekFailureReason.ENGINE_ERROR,
+            retryable = true,
+            nowElapsedMs = 40_000L,
+        )
         player.emitMediaItemTransition(otherSource)
         assertEquals(null, sink.ownedSeekTargetMs(player.player))
         assertFalse(sink.retryOwnedFailedSeek(player.player))
@@ -766,7 +911,11 @@ class PlaybackSeekSinkTest {
         player.currentPositionMs = 60_000L
         player.bufferedPositionMs = 60_000L
         now = 43_000L
-        sink.coordinator.onTick(now)
+        sink.coordinator.failCurrent(
+            reason = SeekFailureReason.TIMEOUT,
+            retryable = true,
+            nowElapsedMs = now,
+        )
         assertEquals(SeekFailureReason.TIMEOUT, (sink.coordinator.state as SeekState.Failed).reason)
 
         val callsBeforeRetry = player.calls.size

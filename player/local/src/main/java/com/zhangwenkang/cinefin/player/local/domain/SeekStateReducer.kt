@@ -21,6 +21,12 @@ data class SeekConfirmationPolicy(
     val minimumTargetDisplayMs: Long,
 )
 
+/**
+ * Unconfirmed seeks get two extra full confirmation windows before silently expiring. Together with
+ * the initial window this bounds a direct seek at 90 s and a transcode seek at 105 s.
+ */
+internal const val SEEK_QUIET_DEADLINE_EXTENSIONS = 2
+
 enum class SeekEngineEvidenceKind {
     SEEK_ACCEPTED,
     PLAYBACK_READY,
@@ -62,6 +68,7 @@ sealed interface SeekState {
         val requestedAtMs: Long,
         val policy: SeekConfirmationPolicy,
         val acceptedPositionMs: Long? = null,
+        val quietDeadlineExtensionCount: Int = 0,
     ) : SeekState
 
     data class Confirmed(
@@ -258,16 +265,30 @@ class SeekStateReducer {
         if (nowElapsedMs < seeking.requestedAtMs + seeking.policy.completionTimeoutMs) {
             return
         }
-        state =
-            SeekState.Failed(
-                targetMs = seeking.targetMs,
-                requestGeneration = seeking.requestGeneration,
-                sourceEpoch = seeking.sourceEpoch,
-                mediaIdentity = seeking.mediaIdentity,
-                reason = SeekFailureReason.TIMEOUT,
-                retryable = true,
-                policy = seeking.policy,
+        if (seeking.quietDeadlineExtensionCount >= SEEK_QUIET_DEADLINE_EXTENSIONS) {
+            PlaybackDiag.log(
+                "deadline QUIET-EXPIRE g${seeking.requestGeneration} " +
+                    "extensions=${seeking.quietDeadlineExtensionCount} target=${seeking.targetMs}"
             )
+            state = SeekState.Idle
+            return
+        }
+        val extensionCount = seeking.quietDeadlineExtensionCount + 1
+        PlaybackDiag.log(
+            "deadline QUIET-EXTEND g${seeking.requestGeneration} " +
+                "extension=$extensionCount/$SEEK_QUIET_DEADLINE_EXTENSIONS target=${seeking.targetMs}"
+        )
+        state =
+            seeking.copy(
+                requestedAtMs = nowElapsedMs,
+                quietDeadlineExtensionCount = extensionCount,
+            )
+    }
+
+    fun cancelCurrent(): Boolean {
+        val changed = state != SeekState.Idle || currentSourceMediaIdentity != null
+        state = SeekState.Idle
+        return changed
     }
 
     fun onSourceReplaced(

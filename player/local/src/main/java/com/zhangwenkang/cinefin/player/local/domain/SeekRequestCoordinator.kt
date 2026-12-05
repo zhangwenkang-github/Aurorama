@@ -485,22 +485,34 @@ class SeekRequestCoordinator {
 
     fun onTick(nowElapsedMs: Long) {
         val dispatching = reducer.state as? SeekState.Seeking
-        val dispatchingGeneration = dispatching?.requestGeneration
         reducer.onTick(nowElapsedMs)
-        val timedOut =
-            reducer.state.let { state ->
-                state is SeekState.Failed &&
-                    state.requestGeneration == dispatchingGeneration &&
-                    state.reason == SeekFailureReason.TIMEOUT
-            }
-        if (timedOut && dispatchingGeneration != null) {
+        val after = reducer.state
+        if (
+            dispatching != null &&
+                after is SeekState.Seeking &&
+                after.requestGeneration == dispatching.requestGeneration &&
+                after.quietDeadlineExtensionCount > dispatching.quietDeadlineExtensionCount
+        ) {
             PlaybackDiag.log(
-                "TIMEOUT g$dispatchingGeneration state=${reducer.state} " +
+                "deadline QUIET g${dispatching.requestGeneration} state=$after " +
                     "dispatches=${dispatches.map { "g${it.requestGeneration}:${it.expectedMediaIdentity.itemId}:acc${it.accepted}:pos${it.acceptedPositionMs}:cmp${it.completed}" }}"
             )
-            // Retire timed-out and older dispatches before a same-target retry.
-            dispatches.removeAll { it.requestGeneration <= dispatchingGeneration }
+            return
         }
+        if (dispatching != null && after is SeekState.Idle) {
+            PlaybackDiag.log(
+                "deadline EXPIRE g${dispatching.requestGeneration} target=${dispatching.targetMs} " +
+                    "dispatches=${dispatches.map { "g${it.requestGeneration}:${it.expectedMediaIdentity.itemId}:acc${it.accepted}:pos${it.acceptedPositionMs}:cmp${it.completed}" }}"
+            )
+            dispatches.removeAll { it.requestGeneration <= dispatching.requestGeneration }
+        }
+    }
+
+    fun cancelCurrent(): Boolean {
+        val hadWork = dispatches.isNotEmpty() || reducer.state != SeekState.Idle
+        dispatches.clear()
+        reducer.cancelCurrent()
+        return hadWork
     }
 
     fun failCurrent(

@@ -810,7 +810,7 @@ class PlayerSourceFailureRecoveryTest {
     }
 
     @Test
-    fun stalledExoHlsSeekOffersRetryForTheOriginalTarget() {
+    fun stalledExoHlsSeekStaysNonBlockingThroughQuietWindows() {
         val target = 469_347L
         var buffering = false
         val harness =
@@ -842,21 +842,22 @@ class PlayerSourceFailureRecoveryTest {
         val original = vm.uiState.value.seekState as SeekState.Seeking
         scheduler.advanceTimeBy(102_650L)
         val ui = vm.uiState.value
-        assertTrue(
-            "No retry for the original seek after 102650 ms: ${ui.seekState}, prepares=${harness.prepareCalls.get()}",
+        val quiet = ui.seekState as SeekState.Seeking
+        assertEquals(original.requestGeneration, quiet.requestGeneration)
+        assertEquals(target, quiet.targetMs)
+        assertFalse(
+            "A quiet seek deadline must not publish a blocking failure",
             ui.playbackSession.showSeekFailure,
         )
-        val failure = ui.seekState as SeekState.Failed
-        assertTrue(failure.retryable)
-        assertEquals(original.requestGeneration, failure.requestGeneration)
-        assertEquals(target, failure.targetMs)
-        vm.retrySeek()
-        assertEquals(target, (harness.playerHolder.seekSink.state as SeekState.Seeking).targetMs)
+
+        scheduler.advanceTimeBy(3_000L)
+        assertTrue(vm.uiState.value.seekState is SeekState.Idle)
+        assertFalse(vm.uiState.value.playbackSession.showSeekFailure)
         harness.playerHolder.seekSink.onPlayerReleased()
     }
 
     @Test
-    fun timedOutSeekKeepsItsTargetAcrossNetworkErrors() {
+    fun quietSeekKeepsItsTargetAcrossNetworkErrors() {
         val target = 469_347L
         var playbackState = Player.STATE_READY
         val harness =
@@ -880,7 +881,7 @@ class PlayerSourceFailureRecoveryTest {
         vm.requestSeek(target, "progress-bar")
         playbackState = Player.STATE_IDLE
         scheduler.advanceTimeBy(36_000L)
-        assertEquals(target, (sink.state as SeekState.Failed).targetMs)
+        assertEquals(target, (sink.state as SeekState.Seeking).targetMs)
         vm.onPlayerError(startupSourceTimeout())
         scheduler.runCurrent()
         assertEquals(target, (sink.state as SeekState.Seeking).targetMs)

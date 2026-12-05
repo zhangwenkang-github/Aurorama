@@ -901,7 +901,10 @@ fun PlayerControlOverlay(
                 SystemClock.elapsedRealtime(),
             )
     val seekFailed =
-        (uiState.seekState as? SeekState.Failed)?.takeIf { playbackSession.showSeekFailure }
+        seekFailureForPresentation(
+            state = uiState.seekState,
+            showSeekFailure = playbackSession.showSeekFailure,
+        )
     val showPlayerError = uiState.playerError != null && playbackSession.showPlayerError
     val progressRecovery = playbackSession.progressRecovery
     val progressStatusText = progressRecovery?.let {
@@ -1451,8 +1454,9 @@ fun PlayerControlOverlay(
                  * 时才用独立的玻璃圈兜底——任何时刻整个播放页只有 1 个加载图标，也不会与播放键叠在一起。
                  */
                 if (seekFailed != null && chromeVisible) {
-                    SeekFailureCard(
-                        failure = seekFailed,
+                    PlayerSeekFailureOverlay(
+                        state = uiState.seekState,
+                        showSeekFailure = playbackSession.showSeekFailure,
                         onRetry = onRetrySeek,
                         modifier =
                             Modifier.align(Alignment.BottomCenter)
@@ -2303,6 +2307,33 @@ private fun PlaybackRecoveryBar(
     }
 }
 
+internal fun seekFailureForPresentation(
+    state: SeekState,
+    showSeekFailure: Boolean,
+): SeekState.Failed? =
+    (state as? SeekState.Failed)?.takeIf {
+        showSeekFailure && it.reason != SeekFailureReason.TIMEOUT
+    }
+
+@Composable
+internal fun PlayerSeekFailureOverlay(
+    state: SeekState,
+    showSeekFailure: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val failure =
+        seekFailureForPresentation(
+            state = state,
+            showSeekFailure = showSeekFailure,
+        ) ?: return
+    SeekFailureCard(
+        failure = failure,
+        onRetry = onRetry,
+        modifier = modifier,
+    )
+}
+
 @Composable
 private fun SeekFailureCard(
     failure: SeekState.Failed,
@@ -2310,14 +2341,7 @@ private fun SeekFailureCard(
     modifier: Modifier = Modifier,
 ) {
     PlaybackRecoveryBar(
-        title =
-            stringResource(
-                if (failure.reason == SeekFailureReason.TIMEOUT) {
-                    PlayerR.string.player_seek_timeout_title
-                } else {
-                    PlayerR.string.player_seek_failed_title
-                }
-            ),
+        title = stringResource(PlayerR.string.player_seek_failed_title),
         detail = stringResource(PlayerR.string.player_seek_failure_message),
         onRetry = onRetry.takeIf { failure.retryable },
         modifier = modifier,
