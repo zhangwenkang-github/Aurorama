@@ -49,6 +49,7 @@ import com.zhangwenkang.cinefin.work.MpvCleanupWorker
 import com.zhangwenkang.cinefin.work.ReaderProgressSyncWorker
 import com.zhangwenkang.cinefin.work.SyncWorker
 import com.zhangwenkang.cinefin.work.WorkManagerUserDataSyncScheduler
+import dagger.Lazy
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -75,7 +76,8 @@ class BaseApplication : Application(), Configuration.Provider, SingletonImageLoa
 
     @Inject lateinit var jellyfinApi: JellyfinApi
 
-    @Inject lateinit var jellyfinRepository: JellyfinRepository
+    // Resolving the repository can initialize WorkManager, which needs the injected worker factory.
+    @Inject lateinit var jellyfinRepository: Lazy<JellyfinRepository>
 
     @Inject lateinit var identityStartupProjector: IdentityStartupProjector
 
@@ -166,8 +168,8 @@ class BaseApplication : Application(), Configuration.Provider, SingletonImageLoa
             EmbeddedAudioArtworkLoader(
                 currentServerId = { appPreferences.getValue(appPreferences.currentServer) },
                 currentUserId = { jellyfinApi.userId?.toString() },
-                currentBaseUrl = { jellyfinRepository.getBaseUrl() },
-                currentAccessToken = { jellyfinRepository.getAccessToken() },
+                currentBaseUrl = { jellyfinRepository.get().getBaseUrl() },
+                currentAccessToken = { jellyfinRepository.get().getAccessToken() },
                 httpClient =
                     imageHttpClient
                         .newBuilder()
