@@ -384,9 +384,10 @@ constructor(
                 migratedAliasBatches[requestKey] = owners
             }
         }
+        val awaitingSelection = selectionMode && selection.isEmpty()
         return copy(
                 selection = result.selection,
-                selectionMode = result.selection.isNotEmpty(),
+                selectionMode = awaitingSelection || result.selection.isNotEmpty(),
                 pendingActions = pendingActions.mapKeys { (key, _) -> migrated[key]?.key ?: key },
                 deletionPendingBatches = migratedOwners.mapValues { (_, owners) -> owners.toSet() },
                 deletionAliases = activeAliases + migratedAliases,

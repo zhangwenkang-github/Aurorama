@@ -84,6 +84,12 @@ class DownloadsViewModelPauseSelectedTest {
         viewModel.actionScopeOverride = CoroutineScope(Dispatchers.Unconfined)
         viewModel.pollIntervalMsOverrideForTest = 60_000L
         viewModel.start()
+        withTimeout(5_000L) {
+            while (viewModel.state.value.activeTasks.size != initialRefresh.snapshot.activeCount) {
+                delay(10L)
+            }
+        }
+        viewModel.onAction(DownloadAction.ToggleSelectionMode)
 
         publications.value = publishedRefresh
         withTimeout(5_000L) {
@@ -93,6 +99,11 @@ class DownloadsViewModelPauseSelectedTest {
                 delay(10L)
             }
         }
+
+        assertEquals(true, viewModel.state.value.selectionMode)
+        assertEquals(emptyList<String>(), viewModel.state.value.selection)
+        viewModel.onAction(DownloadAction.ClearSelection)
+        assertEquals(false, viewModel.state.value.selectionMode)
 
         val container = viewModel.state.value.activeContainers.single()
         assertEquals(1, canonicalRefreshReads)
