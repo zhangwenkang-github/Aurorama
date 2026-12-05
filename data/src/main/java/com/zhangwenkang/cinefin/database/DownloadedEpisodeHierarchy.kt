@@ -13,4 +13,6 @@ data class DownloadedEpisodeHierarchy(
     val seriesName: String,
     val seasonName: String,
     val seasonIndex: Int,
+    val seriesOverview: String? = null,
+    val seasonOverview: String? = null,
 )

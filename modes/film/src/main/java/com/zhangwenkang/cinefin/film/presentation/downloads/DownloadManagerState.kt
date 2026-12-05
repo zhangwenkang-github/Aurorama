@@ -402,7 +402,7 @@ sealed interface DownloadAction {
     data class OpenEntry(val key: String) : DownloadAction
 
     /** W34：删除整个层级容器（含下载中 / 已完成子项）。 */
-    data class DeleteContainer(val key: String) : DownloadAction
+    data class DeleteContainer(val key: String, val entryKeys: Set<String>? = null) : DownloadAction
 
     /** W36：切换单个已完成条目的「允许离线模式观看」。 */
     data class ToggleOffline(val key: String) : DownloadAction

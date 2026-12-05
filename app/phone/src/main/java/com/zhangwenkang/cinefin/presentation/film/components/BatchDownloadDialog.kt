@@ -47,6 +47,7 @@ import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinTheme
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinType
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalCinefinColors
+import com.zhangwenkang.cinefin.film.presentation.detail.DetailDownloadConnectionCondition
 import com.zhangwenkang.cinefin.film.presentation.detail.DetailDownloadRules
 import com.zhangwenkang.cinefin.models.FindroidEpisode
 import com.zhangwenkang.cinefin.models.FindroidItem
@@ -59,11 +60,14 @@ import java.util.UUID
  * 口径（用户 2026-10-03）：
  * - **仅补齐缺失集**：已下载 / 已在队列的集自动跳过，不重复下载（本波不提供覆盖式重下）；
  * - **默认单次上限 100 集**：可关闭上限一次加入全部缺失集；
- * - 取消 / 确认右对齐；没有可加入条目时确认键禁用。
+ * - 2026-12-05 二稿：确认前汇总范围、实际待入队数、原始画质与当前下载设置连接条件；
+ * - 取消 / 确认右对齐；取消不改变来源页层级或其批量选择。
  */
 @Composable
 fun BatchDownloadDialog(
     title: String,
+    scopeName: String,
+    connectionCondition: DetailDownloadConnectionCondition,
     episodes: List<FindroidEpisode>?,
     downloadedIds: Set<UUID>,
     queuedIds: Set<UUID>,
@@ -73,6 +77,10 @@ fun BatchDownloadDialog(
     onConfirm: (List<FindroidItem>) -> Unit,
     onDismiss: () -> Unit,
     defaultLimit: Int = DetailDownloadRules.DEFAULT_BATCH_LIMIT,
+    explicitItemIds: Set<UUID>? = null,
+    showLimitControl: Boolean = true,
+    limitEnabled: Boolean = true,
+    onLimitEnabledChange: (Boolean) -> Unit = {},
     /** W7-T1：空间预检与移动数据提示并入本确认框（需求 50；null = 不预检）。 */
     availableBytes: Long? = null,
     networkPrompt: DownloadNetworkPrompt = DownloadNetworkPrompt.NONE,
@@ -80,23 +88,29 @@ fun BatchDownloadDialog(
     seasonlessShow: Boolean = false,
 ) {
     val colors = LocalCinefinColors.current
-    var limitEnabled by remember { mutableStateOf(true) }
+
+    val candidates =
+        remember(episodes, explicitItemIds) {
+            episodes
+                ?.filter { episode -> explicitItemIds == null || episode.id in explicitItemIds }
+                ?.distinctBy { episode -> episode.id }
+        }
 
     val selection =
-        remember(episodes, downloadedIds, queuedIds, limitEnabled) {
-            episodes?.let { targets ->
+        remember(candidates, downloadedIds, queuedIds, limitEnabled, showLimitControl) {
+            candidates?.let { targets ->
                 DetailDownloadRules.selectBatch(
                     itemIds = targets.map { episode -> episode.id },
                     downloaded = downloadedIds,
                     queued = queuedIds,
-                    limit = if (limitEnabled) defaultLimit else null,
+                    limit = if (showLimitControl && limitEnabled) defaultLimit else null,
                 )
             }
         }
 
     val sizeSummary =
-        remember(episodes, selection) {
-            episodes?.let { targets ->
+        remember(candidates, selection) {
+            candidates?.let { targets ->
                 DetailDownloadRules.summarizeBatchBytes(
                     episodes = targets,
                     selectedIds = selection?.selected.orEmpty().toSet(),
@@ -106,8 +120,8 @@ fun BatchDownloadDialog(
 
     /** 需求 50：批次总大小超过可用空间时只入队前 N 集（未知大小不参与截断）。 */
     val spacePlan =
-        remember(episodes, selection, availableBytes) {
-            val targets = episodes
+        remember(candidates, selection, availableBytes) {
+            val targets = candidates
             val selected = selection?.selected
             if (targets == null || selected == null || availableBytes == null) {
                 null
@@ -127,6 +141,15 @@ fun BatchDownloadDialog(
         }
 
     val finalSelectedIds = spacePlan?.selected ?: selection?.selected.orEmpty()
+    val finalSelectedItems =
+        remember(candidates, finalSelectedIds) {
+            val selected = finalSelectedIds.toSet()
+            candidates.orEmpty().filter { episode -> episode.id in selected }
+        }
+    val resolution =
+        remember(finalSelectedItems) {
+            DetailDownloadRules.reliableBatchResolution(finalSelectedItems)
+        }
     val finalSizeBytes =
         if (spacePlan != null) {
             // 已知大小全为 0（全部未知）时不把「0 B」当合计。
@@ -137,7 +160,7 @@ fun BatchDownloadDialog(
     val unknownInFinal =
         if (spacePlan != null) {
             val ids = finalSelectedIds.toSet()
-            episodes.orEmpty().count { episode ->
+            candidates.orEmpty().count { episode ->
                 episode.id in ids && DetailDownloadRules.episodeSizeBytes(episode) == null
             }
         } else {
@@ -188,23 +211,60 @@ fun BatchDownloadDialog(
                         )
                     }
                     selection != null -> {
-                        Text(
-                            text =
-                                if (seasonlessShow) {
+                        LumenInfoTable(
+                            rows =
+                                listOf(
+                                    stringResource(AppR.string.batch_download_range_label) to
+                                        scopeName,
+                                    stringResource(AppR.string.batch_download_pending_label) to
+                                        stringResource(
+                                            AppR.string.batch_download_pending_value,
+                                            finalSelectedIds.size,
+                                        ),
+                                    stringResource(AppR.string.batch_download_quality_label) to
+                                        if (resolution == null) {
+                                            stringResource(
+                                                AppR.string.batch_download_quality_original
+                                            )
+                                        } else {
+                                            stringResource(
+                                                AppR.string
+                                                    .batch_download_quality_original_resolution,
+                                                resolution.label,
+                                            )
+                                        },
+                                    stringResource(AppR.string.batch_download_connection_label) to
+                                        when (connectionCondition) {
+                                            DetailDownloadConnectionCondition.WIFI_ONLY ->
+                                                stringResource(
+                                                    AppR.string.batch_download_connection_wifi_only
+                                                )
+                                            DetailDownloadConnectionCondition.MOBILE_DATA_ALLOWED ->
+                                                stringResource(
+                                                    AppR.string
+                                                        .batch_download_connection_mobile_allowed
+                                                )
+                                            DetailDownloadConnectionCondition
+                                                .MOBILE_DATA_AND_ROAMING_ALLOWED ->
+                                                stringResource(
+                                                    AppR.string
+                                                        .batch_download_connection_mobile_and_roaming_allowed
+                                                )
+                                        },
+                                )
+                        )
+                        if (seasonlessShow) {
+                            Text(
+                                text =
                                     stringResource(
                                         CoreR.string.download_precheck_show_without_seasons,
                                         finalSelectedIds.size,
-                                    )
-                                } else {
-                                    stringResource(
-                                        CoreR.string.detail_download_batch_count,
-                                        finalSelectedIds.size,
-                                    )
-                                },
-                            style = CinefinType.TitleSmall,
-                            color = colors.onSurface,
-                        )
-                        Spacer(Modifier.height(CinefinSpacing.Space2))
+                                    ),
+                                style = CinefinType.BodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(CinefinSpacing.Space1))
+                        }
                         Text(
                             text =
                                 if (finalSizeBytes != null) {
@@ -307,26 +367,28 @@ fun BatchDownloadDialog(
                                 color = colors.onSurfaceVariant,
                             )
                         }
-                        Spacer(Modifier.height(CinefinSpacing.Space4))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CinefinSwitch(
-                                checked = limitEnabled,
-                                onCheckedChange = { limitEnabled = it },
-                            )
-                            Spacer(Modifier.width(CinefinSpacing.Space3))
-                            Text(
-                                text =
-                                    stringResource(
-                                        CoreR.string.detail_download_batch_limit,
-                                        defaultLimit,
-                                    ),
-                                style = CinefinType.BodyMedium,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
+                        if (showLimitControl) {
+                            Spacer(Modifier.height(CinefinSpacing.Space4))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CinefinSwitch(
+                                    checked = limitEnabled,
+                                    onCheckedChange = onLimitEnabledChange,
+                                )
+                                Spacer(Modifier.width(CinefinSpacing.Space3))
+                                Text(
+                                    text =
+                                        stringResource(
+                                            CoreR.string.detail_download_batch_limit,
+                                            defaultLimit,
+                                        ),
+                                    style = CinefinType.BodyMedium,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
@@ -346,9 +408,9 @@ fun BatchDownloadDialog(
                     CinefinButton(
                         text = stringResource(CoreR.string.detail_download_batch_confirm),
                         onClick = {
-                            val targets = episodes ?: return@CinefinButton
-                            val selectedIds = finalSelectedIds.toSet()
-                            onConfirm(targets.filter { it.id in selectedIds })
+                            if (finalSelectedItems.isNotEmpty()) {
+                                onConfirm(finalSelectedItems)
+                            }
                         },
                         variant = CinefinButtonVariant.Filled,
                         tone = CinefinButtonTone.Media,
@@ -615,6 +677,8 @@ private fun BatchDownloadDialogPreview() {
     CinefinTheme {
         BatchDownloadDialog(
             title = "下载整剧",
+            scopeName = "雾港来信",
+            connectionCondition = DetailDownloadConnectionCondition.WIFI_ONLY,
             episodes = emptyList(),
             downloadedIds = emptySet(),
             queuedIds = emptySet(),

@@ -18,13 +18,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -32,8 +36,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -47,11 +51,14 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zhangwenkang.cinefin.R
 import com.zhangwenkang.cinefin.core.R as CoreR
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinButton
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinButtonSize
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinButtonVariant
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinCard
+import com.zhangwenkang.cinefin.core.presentation.components.CinefinCategoryMenu
+import com.zhangwenkang.cinefin.core.presentation.components.CinefinCategoryMenuOption
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinEmptyState
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinFilterChip
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinIconButton
@@ -70,14 +77,19 @@ import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadDeletionFail
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadDetailRow
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadDrilldownRules
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadFormatRules
+import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadHierarchyBuilder
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadHierarchyContainer
+import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadHierarchyEntry
+import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadHierarchyLeaf
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadHierarchyRow
+import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadHierarchySubContainer
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadManagerState
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadMediaFilter
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadPendingAction
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadPlaybackRequest
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadSelectionRules
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadSortMode
+import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadSortRules
 import com.zhangwenkang.cinefin.film.presentation.downloads.DownloadsViewModel
 import com.zhangwenkang.cinefin.film.presentation.downloads.allEntries
 import com.zhangwenkang.cinefin.film.presentation.downloads.deletionProjection
@@ -110,6 +122,7 @@ import com.zhangwenkang.cinefin.utils.DownloadDeleteTraceRuntime
 import com.zhangwenkang.cinefin.utils.DownloadMediaKind
 import com.zhangwenkang.cinefin.utils.DownloadStorageUsage
 import com.zhangwenkang.cinefin.utils.DownloadTaskGroup
+import com.zhangwenkang.cinefin.utils.DownloadTaskStatus
 import com.zhangwenkang.cinefin.utils.safeAttached
 import com.zhangwenkang.cinefin.utils.safeDisposed
 import java.util.UUID
@@ -189,7 +202,8 @@ enum class DownloadTab {
 private sealed interface PendingDelete {
     data class Entry(val key: String, val title: String) : PendingDelete
 
-    data class Container(val key: String, val title: String) : PendingDelete
+    data class Container(val key: String, val title: String, val entryKeys: Set<String>) :
+        PendingDelete
 
     data object Selection : PendingDelete
 }
@@ -209,128 +223,199 @@ private fun DownloadsScreenLayout(
     val pageGutter = rememberPageGutter()
     val horizontalPadding = safePadding.start + pageGutter
     val compact = LocalConfiguration.current.screenWidthDp < 600
-    var tab by rememberSaveable { mutableStateOf(DownloadTab.ACTIVE) }
+    val split =
+        !compact && state.mediaFilter in listOf(DownloadMediaFilter.ALL, DownloadMediaFilter.VIDEO)
+    val scrollStates = rememberSaveableStateHolder()
+    var tab by rememberSaveable(requestId, initialTab) { mutableStateOf(initialTab) }
     var pendingDelete by remember { mutableStateOf<PendingDelete?>(null) }
-    /** W9：下载索引对账对话框；当前页面没有设置入口，按任务卡落在下载页。 */
     var showIndexReconcile by remember { mutableStateOf(false) }
-    /** W59：钻取详情页的容器 key；null = 顶层列表。 */
-    var drilldownKey by rememberSaveable { mutableStateOf<String?>(null) }
-    val drilldown = drilldownKey?.let { key -> state.containerFor(key) }
-    val selectableKeys = DownloadSelectionRules.keysFor(state, tab.group)
+    var containerKey by rememberSaveable(requestId, initialTab) { mutableStateOf<String?>(null) }
+    var seasonKey by rememberSaveable(requestId, initialTab) { mutableStateOf<String?>(null) }
+    var entryKey by rememberSaveable(requestId, initialTab) { mutableStateOf<String?>(null) }
+    val videoContainers =
+        remember(state.activeContainers, state.completedContainers, state.failedContainers) {
+            downloadVideoDetails(state.allContainers).associateBy { it.key }
+        }
+    val visibleContainers = state.containersFor(tab.group)
+    val container =
+        videoContainers[containerKey]
+            ?: visibleContainers.firstOrNull { it.key == containerKey }
+            ?: containerKey?.let(state::containerFor)
+    val season =
+        container?.children?.filterIsInstance<DownloadHierarchySubContainer>()?.firstOrNull {
+            it.key == seasonKey
+        }
+    val entry =
+        container?.allEntries()?.firstOrNull { it.key == entryKey }
+            ?: container
+                ?.takeIf { it.mediaKind == DownloadMediaKind.VIDEO }
+                ?.children
+                ?.singleOrNull()
+                ?.let { (it as? DownloadHierarchyLeaf)?.entry }
+    val detailTitle = entry?.name ?: season?.title ?: container?.title
+    val selectableKeys =
+        when {
+            entry != null -> listOf(entry.key)
+            season != null -> season.children.map { it.key }
+            container != null -> container.allEntries().map { it.key }
+            else -> DownloadSelectionRules.keysFor(state, tab.group)
+        }
     val allVisibleSelected =
         selectableKeys.isNotEmpty() && state.selection.containsAll(selectableKeys)
 
-    LaunchedEffect(requestId, initialTab) {
-        tab = initialTab
-        drilldownKey = null
-        pendingDelete = null
-        showIndexReconcile = false
-        onAction(DownloadAction.ClearSelection)
+    val closeDetail = {
+        entryKey = null
+        seasonKey = null
+        containerKey = null
     }
-
-    // 容器被删除 / 刷新后消失：自动回顶层列表，避免停在空详情。
-    LaunchedEffect(drilldownKey, drilldown) {
-        if (drilldownKey != null && drilldown == null) drilldownKey = null
-    }
-    BackHandler(enabled = state.selectionMode || drilldownKey != null) {
+    val goBack = {
         when {
             state.selectionMode -> onAction(DownloadAction.ClearSelection)
-            else -> drilldownKey = null
+            entryKey != null -> entryKey = null
+            seasonKey != null -> seasonKey = null
+            else -> closeDetail()
         }
     }
+    LaunchedEffect(requestId, initialTab) { onAction(DownloadAction.ClearSelection) }
+    LaunchedEffect(
+        state.isLoading,
+        containerKey,
+        container != null,
+        seasonKey,
+        season != null,
+        entryKey,
+        entry != null,
+    ) {
+        if (!state.isLoading) {
+            when {
+                containerKey != null && container == null -> closeDetail()
+                seasonKey != null && season == null -> {
+                    entryKey = null
+                    seasonKey = null
+                }
+                entryKey != null && entry == null -> entryKey = null
+            }
+        }
+    }
+    BackHandler(enabled = state.selectionMode || containerKey != null, onBack = goBack)
 
+    val requestDeleteEntry: (String, String) -> Unit = { key, title ->
+        pendingDelete = PendingDelete.Entry(key, title)
+    }
+    val requestDeleteContainer: (String, String, Set<String>) -> Unit = { key, title, keys ->
+        pendingDelete = PendingDelete.Container(key, title, keys)
+    }
+    val overview: @Composable () -> Unit = {
+        scrollStates.SaveableStateProvider(
+            "overview:${tab.name}:${state.mediaFilter.name}:$split"
+        ) {
+            if (state.isLoading) {
+                DownloadListSkeleton(
+                    compact = compact || split,
+                    modifier = Modifier.padding(horizontal = horizontalPadding),
+                )
+            } else {
+                OverviewList(
+                    deletionState = state,
+                    containers = visibleContainers,
+                    mediaFilter = state.mediaFilter,
+                    sortMode = state.sortMode,
+                    emptyTitle =
+                        stringResource(
+                            when (tab) {
+                                DownloadTab.ACTIVE -> CoreR.string.download_empty_active
+                                DownloadTab.FAILED -> CoreR.string.download_empty_failed
+                                DownloadTab.COMPLETED -> CoreR.string.no_downloads
+                            }
+                        ),
+                    emptyIconRes =
+                        when (tab) {
+                            DownloadTab.ACTIVE -> CoreR.drawable.ic_download
+                            DownloadTab.FAILED -> CoreR.drawable.ic_alert_circle
+                            DownloadTab.COMPLETED -> CoreR.drawable.ic_check
+                        },
+                    selectionMode = state.selectionMode,
+                    selection = state.selection,
+                    pendingActions = state.pendingActions,
+                    pageGutter = if (split) pageGutter else horizontalPadding,
+                    compact = compact || split,
+                    focusedKey = containerKey.takeIf { split },
+                    onAction = onAction,
+                    onOpenDetail = { key ->
+                        if (containerKey != key) {
+                            entryKey = null
+                            seasonKey = null
+                            containerKey = key
+                        }
+                    },
+                    onRequestDeleteEntry = requestDeleteEntry,
+                    onRequestDeleteContainer = requestDeleteContainer,
+                )
+            }
+        }
+    }
     Column(modifier = Modifier.fillMaxSize().background(colors.surface)) {
         CinefinPageTopBar(
-            title = drilldown?.title ?: stringResource(CoreR.string.title_download),
-            subtitle =
-                drilldown?.let { container ->
-                    stringResource(
-                        if (container.mediaKind == DownloadMediaKind.MUSIC) {
-                            CoreR.string.download_count_tracks
-                        } else {
-                            CoreR.string.download_count_episodes
-                        },
-                        container.completedCount,
-                        container.totalCount,
-                    )
-                }
-                    ?: stringResource(
-                        CoreR.string.download_section_summary,
-                        state.activeCount,
-                        state.completedCount,
-                        state.failedCount,
-                    ),
-            onOpenDrawer = if (drilldown == null) onOpenDrawer else null,
-            onBack = if (drilldown != null) ({ drilldownKey = null }) else null,
+            title =
+                detailTitle?.takeUnless { split } ?: stringResource(CoreR.string.title_download),
+            onOpenDrawer = onOpenDrawer.takeIf { detailTitle == null || split },
+            onBack = goBack.takeIf { detailTitle != null && !split },
             modifier = Modifier.padding(start = safePadding.start),
             actions = {
-                when {
-                    state.selectionMode -> {
-                        CinefinIconButton(
-                            onClick = {
-                                onAction(
-                                    DownloadAction.SelectKeys(
-                                        if (allVisibleSelected) emptyList() else selectableKeys
-                                    )
+                if (state.selectionMode) {
+                    CinefinIconButton(
+                        onClick = {
+                            onAction(
+                                DownloadAction.SelectKeys(
+                                    if (allVisibleSelected) emptyList() else selectableKeys
                                 )
-                            }
-                        ) { tint ->
-                            Icon(
-                                painter = painterResource(CoreR.drawable.ic_check),
-                                contentDescription =
-                                    stringResource(
-                                        if (tab == DownloadTab.FAILED) {
-                                            CoreR.string.download_select_all_failed
-                                        } else {
-                                            CoreR.string.download_select_all
-                                        }
-                                    ),
-                                tint = tint,
-                                modifier = Modifier.size(20.dp),
                             )
                         }
-                        CinefinIconButton(onClick = { onAction(DownloadAction.ClearSelection) }) {
-                            tint ->
-                            Icon(
-                                painter = painterResource(CoreR.drawable.ic_close),
-                                contentDescription = stringResource(CoreR.string.cancel),
-                                tint = tint,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                    ) { tint ->
+                        Icon(
+                            painter = painterResource(CoreR.drawable.ic_check),
+                            contentDescription = stringResource(CoreR.string.download_select_all),
+                            tint = tint,
+                        )
                     }
-                    state.activeCount + state.completedCount + state.failedCount > 0 -> {
-                        if (tab == DownloadTab.FAILED && state.failedCount > 0) {
-                            CinefinIconButton(
-                                onClick = { onAction(DownloadAction.RetryAllFailures) }
-                            ) { tint ->
-                                Icon(
-                                    painter = painterResource(CoreR.drawable.ic_rotate_ccw),
-                                    contentDescription =
-                                        stringResource(CoreR.string.download_retry_all_failed),
-                                    tint = tint,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                        CinefinIconButton(
-                            onClick = { onAction(DownloadAction.ToggleSelectionMode) }
-                        ) { tint ->
-                            Icon(
-                                painter = painterResource(CoreR.drawable.ic_check),
-                                contentDescription =
-                                    stringResource(CoreR.string.download_action_select),
-                                tint = tint,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                    CinefinIconButton(onClick = { onAction(DownloadAction.ClearSelection) }) { tint
+                        ->
+                        Icon(
+                            painter = painterResource(CoreR.drawable.ic_close),
+                            contentDescription = stringResource(CoreR.string.cancel),
+                            tint = tint,
+                        )
                     }
+                } else {
+                    DownloadSortMenu(
+                        selected = state.sortMode,
+                        onSelect = { onAction(DownloadAction.SetSortMode(it)) },
+                    )
+                    CinefinIconButton(
+                        onClick = { onAction(DownloadAction.ToggleSelectionMode) },
+                        enabled = selectableKeys.isNotEmpty(),
+                    ) { tint ->
+                        Icon(
+                            painter = painterResource(CoreR.drawable.ic_check),
+                            contentDescription =
+                                stringResource(CoreR.string.download_action_select),
+                            tint = tint,
+                        )
+                    }
+                    DownloadMoreMenu(
+                        state = state,
+                        showRetry = tab == DownloadTab.FAILED && state.failedCount > 0,
+                        onRetry = { onAction(DownloadAction.RetryAllFailures) },
+                        onReconcile = {
+                            onAction(DownloadAction.ReconcileIndex)
+                            showIndexReconcile = true
+                        },
+                    )
                 }
             },
         )
 
-        if (drilldown == null) {
-            // W7-T5（需求 09）：无通知权限且有进行中任务 → 顶部非阻断引导，每会话一次。
+        if (container == null || split) {
             if (
                 shouldShowNotificationPermissionNudge(
                     activeCount = state.activeCount,
@@ -340,116 +425,26 @@ private fun DownloadsScreenLayout(
             ) {
                 NotificationPermissionNudge(
                     onOpenSettings = onOpenNotificationSettings,
-                    modifier =
-                        Modifier.padding(
-                            start = horizontalPadding,
-                            end = horizontalPadding,
-                            top = CinefinSpacing.Space3,
-                        ),
+                    modifier = Modifier.padding(horizontal = horizontalPadding),
                 )
             }
-            Spacer(Modifier.height(CinefinSpacing.Space3))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                StorageSummary(
-                    storage = state.storage,
-                    bookStorageBytes = state.bookStorageBytes,
-                    modifier = Modifier.weight(1f),
-                )
-                CinefinButton(
-                    text = stringResource(CoreR.string.download_index_reconcile),
-                    onClick = {
-                        onAction(DownloadAction.ReconcileIndex)
-                        showIndexReconcile = true
-                    },
-                    variant = CinefinButtonVariant.Text,
-                    size = CinefinButtonSize.Small,
-                )
-            }
-            Spacer(Modifier.height(CinefinSpacing.Space3))
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
-                ) {
-                    CinefinFilterChip(
-                        text =
-                            stringResource(CoreR.string.download_tasks_active) +
-                                " ${state.activeCount}",
-                        selected = tab == DownloadTab.ACTIVE,
-                        onClick = { tab = DownloadTab.ACTIVE },
-                        compact = true,
-                    )
-                    CinefinFilterChip(
-                        text =
-                            stringResource(CoreR.string.download_tasks_failed) +
-                                " ${state.failedCount}",
-                        selected = tab == DownloadTab.FAILED,
-                        onClick = { tab = DownloadTab.FAILED },
-                        compact = true,
-                    )
-                    CinefinFilterChip(
-                        text =
-                            stringResource(CoreR.string.download_tasks_completed) +
-                                " ${state.completedCount}",
-                        selected = tab == DownloadTab.COMPLETED,
-                        onClick = { tab = DownloadTab.COMPLETED },
-                        compact = true,
-                    )
-                }
-                // W7-T4（需求 51）：排序入口固定在页签行右侧，作用范围 = 当前页签 + 当前筛选的同级节点。
-                Spacer(Modifier.size(CinefinSpacing.Space2))
-                DownloadSortMenu(
-                    selected = state.sortMode,
-                    onSelect = { mode -> onAction(DownloadAction.SetSortMode(mode)) },
-                )
-            }
-
-            Spacer(Modifier.height(CinefinSpacing.Space2))
-            Row(
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = horizontalPadding),
-                horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
-            ) {
-                CinefinFilterChip(
-                    text = stringResource(CoreR.string.download_filter_all),
-                    selected = state.mediaFilter == DownloadMediaFilter.ALL,
-                    onClick = { onAction(DownloadAction.SetMediaFilter(DownloadMediaFilter.ALL)) },
-                    compact = true,
-                )
-                CinefinFilterChip(
-                    text = stringResource(CoreR.string.video),
-                    selected = state.mediaFilter == DownloadMediaFilter.VIDEO,
-                    onClick = {
-                        onAction(DownloadAction.SetMediaFilter(DownloadMediaFilter.VIDEO))
-                    },
-                    compact = true,
-                )
-                CinefinFilterChip(
-                    text = stringResource(CoreR.string.title_music),
-                    selected = state.mediaFilter == DownloadMediaFilter.MUSIC,
-                    onClick = {
-                        onAction(DownloadAction.SetMediaFilter(DownloadMediaFilter.MUSIC))
-                    },
-                    compact = true,
-                )
-                CinefinFilterChip(
-                    text = stringResource(CoreR.string.download_filter_book),
-                    selected = state.mediaFilter == DownloadMediaFilter.BOOK,
-                    onClick = { onAction(DownloadAction.SetMediaFilter(DownloadMediaFilter.BOOK)) },
-                    compact = true,
-                )
-            }
-
-            Spacer(Modifier.height(CinefinSpacing.Space2))
+            DownloadFilters(
+                tab = tab,
+                state = state,
+                onTab = { next ->
+                    if (next != tab) {
+                        tab = next
+                        closeDetail()
+                    }
+                },
+                onCategory = { filter ->
+                    if (filter != state.mediaFilter) {
+                        onAction(DownloadAction.SetMediaFilter(filter))
+                        closeDetail()
+                    }
+                },
+                modifier = Modifier.padding(horizontal = horizontalPadding),
+            )
             if (state.refreshFailure != null) {
                 Text(
                     text = stringResource(CoreR.string.download_failed),
@@ -457,74 +452,70 @@ private fun DownloadsScreenLayout(
                     color = colors.error,
                     modifier = Modifier.padding(horizontal = horizontalPadding),
                 )
-                Spacer(Modifier.height(CinefinSpacing.Space2))
             }
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    state.isLoading ->
-                        DownloadListSkeleton(
-                            compact = compact,
-                            modifier =
-                                Modifier.padding(
-                                    start = horizontalPadding,
-                                    end = horizontalPadding,
-                                    top = CinefinSpacing.Space3,
-                                ),
-                        )
-                    else ->
-                        OverviewList(
-                            deletionState = state,
-                            containers = state.containersFor(tab.group),
-                            mediaFilter = state.mediaFilter,
-                            sortMode = state.sortMode,
-                            emptyTitle =
-                                stringResource(
-                                    when (tab) {
-                                        DownloadTab.ACTIVE -> CoreR.string.download_empty_active
-                                        DownloadTab.FAILED -> CoreR.string.download_empty_failed
-                                        DownloadTab.COMPLETED -> CoreR.string.no_downloads
-                                    }
-                                ),
-                            emptyIconRes =
-                                when (tab) {
-                                    DownloadTab.ACTIVE -> CoreR.drawable.ic_download
-                                    DownloadTab.FAILED -> CoreR.drawable.ic_alert_circle
-                                    DownloadTab.COMPLETED -> CoreR.drawable.ic_check
-                                },
-                            selectionMode = state.selectionMode,
-                            selection = state.selection,
-                            pendingActions = state.pendingActions,
-                            pageGutter = horizontalPadding,
-                            compact = compact,
-                            onAction = onAction,
-                            onOpenDetail = { key -> drilldownKey = key },
-                            onRequestDeleteEntry = { key, title ->
-                                pendingDelete = PendingDelete.Entry(key, title)
-                            },
-                            onRequestDeleteContainer = { key, title ->
-                                pendingDelete = PendingDelete.Container(key, title)
-                            },
-                        )
+        }
+
+        Row(Modifier.weight(1f).fillMaxWidth()) {
+            if (split || container == null) {
+                Box(if (split) Modifier.weight(0.62f).fillMaxHeight() else Modifier.fillMaxSize()) {
+                    overview()
                 }
             }
-        } else {
-            DownloadDetailPane(
-                deletionState = state,
-                container = drilldown,
-                sortMode = state.sortMode,
-                pageGutter = horizontalPadding,
-                selectionMode = state.selectionMode,
-                selection = state.selection,
-                pendingActions = state.pendingActions,
-                onAction = onAction,
-                onPlayMusicEntry = onPlayMusicEntry,
-                onRequestDeleteEntry = { key, title ->
-                    pendingDelete = PendingDelete.Entry(key, title)
-                },
-                onRequestDeleteContainer = { key, title ->
-                    pendingDelete = PendingDelete.Container(key, title)
-                },
-            )
+            if (split) {
+                VerticalDivider(color = colors.outlineVariant)
+            }
+            if (container != null) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    if (split) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = pageGutter),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CinefinIconButton(onClick = goBack) { tint ->
+                                Icon(
+                                    painter = painterResource(CoreR.drawable.ic_arrow_left),
+                                    contentDescription = stringResource(CoreR.string.nav_back),
+                                    tint = tint,
+                                )
+                            }
+                            Text(
+                                text = detailTitle.orEmpty(),
+                                style = CinefinType.TitleMedium,
+                                color = colors.onSurface,
+                            )
+                        }
+                    }
+                    scrollStates.SaveableStateProvider(
+                        (entry?.key ?: season?.key ?: container.key) + ":detail:$split"
+                    ) {
+                        DownloadDetailPane(
+                            deletionState = state,
+                            container = container,
+                            season = season,
+                            task = entry,
+                            sortMode = state.sortMode,
+                            pageGutter = if (split) pageGutter else horizontalPadding,
+                            onAction = onAction,
+                            onPlayMusicEntry = onPlayMusicEntry,
+                            onOpenSeason = { seasonKey = it },
+                            onOpenTask = { entryKey = it },
+                            onRequestDeleteEntry = requestDeleteEntry,
+                            onRequestDeleteContainer = requestDeleteContainer,
+                        )
+                    }
+                }
+            } else if (split) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.download_choose_task),
+                        style = CinefinType.BodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
         if (state.selectionMode) {
@@ -556,7 +547,7 @@ private fun DownloadsScreenLayout(
                 message = stringResource(CoreR.string.download_delete_container_message),
                 confirmText = stringResource(CoreR.string.download_action_delete),
                 onConfirm = {
-                    onAction(DownloadAction.DeleteContainer(pending.key))
+                    onAction(DownloadAction.DeleteContainer(pending.key, pending.entryKeys))
                     pendingDelete = null
                 },
                 onDismiss = { pendingDelete = null },
@@ -600,84 +591,228 @@ private val DownloadTab.group: DownloadTaskGroup
         }
 
 @Composable
+private fun DownloadFilters(
+    tab: DownloadTab,
+    state: DownloadManagerState,
+    onTab: (DownloadTab) -> Unit,
+    onCategory: (DownloadMediaFilter) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val completedCount =
+        remember(state.completedContainers) {
+            state.completedContainers.flatMap { it.allEntries() }.distinctBy { it.key }.size
+        }
+    val categories =
+        listOf(
+            CinefinCategoryMenuOption(
+                DownloadMediaFilter.ALL.name,
+                stringResource(CoreR.string.download_filter_all),
+                CoreR.drawable.ic_view_list,
+            ),
+            CinefinCategoryMenuOption(
+                DownloadMediaFilter.VIDEO.name,
+                stringResource(CoreR.string.video),
+                CoreR.drawable.ic_film,
+            ),
+            CinefinCategoryMenuOption(
+                DownloadMediaFilter.MUSIC.name,
+                stringResource(CoreR.string.title_music),
+                CoreR.drawable.ic_music,
+            ),
+            CinefinCategoryMenuOption(
+                DownloadMediaFilter.BOOK.name,
+                stringResource(CoreR.string.download_filter_book),
+                CoreR.drawable.ic_book,
+            ),
+        )
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
+    ) {
+        CinefinCategoryMenu(
+            categoryLabel = stringResource(CoreR.string.title_download),
+            selectedId = state.mediaFilter.name,
+            options = categories,
+            onSelect = { onCategory(DownloadMediaFilter.valueOf(it)) },
+        )
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
+        ) {
+            for ((status, label, count) in
+                listOf(
+                    Triple(
+                        DownloadTab.ACTIVE,
+                        CoreR.string.download_tasks_active,
+                        state.activeCount,
+                    ),
+                    Triple(
+                        DownloadTab.FAILED,
+                        CoreR.string.download_tasks_failed,
+                        state.failedCount,
+                    ),
+                    Triple(
+                        DownloadTab.COMPLETED,
+                        CoreR.string.download_tasks_completed,
+                        completedCount,
+                    ),
+                )) {
+                CinefinFilterChip(
+                    text = "${stringResource(label)} $count",
+                    selected = status == tab,
+                    onClick = { onTab(status) },
+                    compact = true,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadMoreMenu(
+    state: DownloadManagerState,
+    showRetry: Boolean,
+    onRetry: () -> Unit,
+    onReconcile: () -> Unit,
+) {
+    val colors = LocalCinefinColors.current
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        CinefinIconButton(onClick = { expanded = true }) { tint ->
+            Icon(
+                painter = painterResource(CoreR.drawable.ic_more_vert),
+                contentDescription = stringResource(CoreR.string.title_more),
+                tint = tint,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = CinefinShapes.Card,
+            containerColor = colors.surfaceContainerHighest,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(CoreR.string.download_index_reconcile)) },
+                onClick = {
+                    expanded = false
+                    onReconcile()
+                },
+            )
+            if (showRetry) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(CoreR.string.download_retry_all_failed)) },
+                    onClick = {
+                        expanded = false
+                        onRetry()
+                    },
+                )
+            }
+            StorageSummary(
+                storage = state.storage,
+                bookStorageBytes = state.bookStorageBytes,
+                modifier = Modifier.width(240.dp).padding(CinefinSpacing.Space3),
+            )
+        }
+    }
+}
+
+@Composable
 private fun DownloadDetailPane(
     deletionState: DownloadManagerState,
     container: DownloadHierarchyContainer,
+    season: DownloadHierarchySubContainer?,
+    task: DownloadHierarchyEntry?,
     sortMode: DownloadSortMode,
     pageGutter: Dp,
-    selectionMode: Boolean,
-    selection: List<String>,
-    pendingActions: Map<String, DownloadPendingAction>,
     onAction: (DownloadAction) -> Unit,
     onPlayMusicEntry: (String) -> Unit,
+    onOpenSeason: (String) -> Unit,
+    onOpenTask: (String) -> Unit,
     onRequestDeleteEntry: (key: String, title: String) -> Unit,
-    onRequestDeleteContainer: (key: String, title: String) -> Unit,
+    onRequestDeleteContainer: (key: String, title: String, entryKeys: Set<String>) -> Unit,
 ) {
-    val containerDeletion = deletionState.deletionProjection(container)
-    val containerSummary =
-        deletionState.deletionSummary?.takeIf { summary -> summary.containerKey == container.key }
-    var expandedSeasons by remember(container.key) { mutableStateOf<Set<String>>(emptySet()) }
-    val listState = rememberLazyListState()
+    val header =
+        remember(container, season) {
+            if (season == null) container
+            else
+                container.copy(
+                    key = season.key,
+                    title = season.title,
+                    detail = season.detail,
+                    status = season.status,
+                    completedCount = season.completedCount,
+                    totalCount = season.totalCount,
+                    sizeBytes = season.sizeBytes,
+                    imageUri = season.imageUri,
+                    children = season.children,
+                    downloadedBytes = season.downloadedBytes,
+                    totalBytes = season.totalBytes,
+                    speedBytesPerSecond = season.speedBytesPerSecond,
+                    etaSeconds = season.etaSeconds,
+                    overview = season.overview,
+                )
+        }
     val rows =
-        remember(container.key, container, expandedSeasons, sortMode) {
-            detailRows(container, expandedSeasons, sortMode)
+        remember(container, season, task, sortMode) {
+            when {
+                task != null -> listOf(DownloadDetailRow.Item(task.key, task))
+                season != null ->
+                    DownloadSortRules.sortLeaves(season.children, sortMode).map {
+                        DownloadDetailRow.Item(it.key, it.entry)
+                    }
+                else -> downloadProgramRows(container, sortMode)
+            }
         }
-
-    // W59：进入详情自动展开第一个进行中的季（没有进行中 → 第一个未完成），并滚到该季可见。
-    LaunchedEffect(container.key) {
-        val auto = DownloadDrilldownRules.autoExpandSeasonKey(container) ?: return@LaunchedEffect
-        if (auto in expandedSeasons) return@LaunchedEffect
-        val updated = expandedSeasons + auto
-        expandedSeasons = updated
-        val index = detailRows(container, updated, sortMode).indexOfFirst { it.key == auto }
-        if (index >= 0) {
-            withFrameNanos {}
-            listState.animateScrollToItem(index + 1)
-        }
-    }
-
-    val contentPadding = PaddingValues(top = CinefinSpacing.Space3, bottom = CinefinSpacing.Space8)
+    val summary = deletionState.deletionSummary?.takeIf { it.containerKey == header.key }
     LazyColumn(
-        state = listState,
+        state = rememberLazyListState(),
         modifier = Modifier.fillMaxSize().padding(horizontal = pageGutter),
-        contentPadding = contentPadding,
+        contentPadding = PaddingValues(top = CinefinSpacing.Space3, bottom = CinefinSpacing.Space8),
         verticalArrangement = Arrangement.spacedBy(CinefinSpacing.Space3),
     ) {
-        item(key = "detail-header") {
-            DownloadDrilldownHeader(
-                container = container,
-                deletionProjection = containerDeletion,
-                deletionSummary = containerSummary,
-                onPauseAll = { eligibleTaskKeys ->
-                    onAction(DownloadAction.PauseContainer(container.key, eligibleTaskKeys))
-                },
-                onResumeAll = { eligibleTaskKeys ->
-                    onAction(DownloadAction.ResumeContainer(container.key, eligibleTaskKeys))
-                },
-                onRequestDelete = { onRequestDeleteContainer(container.key, container.title) },
-            )
+        if (task == null) {
+            item(key = "detail-header") {
+                DownloadDrilldownHeader(
+                    container = header,
+                    deletionProjection = deletionState.deletionProjection(header),
+                    deletionSummary = summary,
+                    onPauseAll = { onAction(DownloadAction.PauseContainer(container.key, it)) },
+                    onResumeAll = { onAction(DownloadAction.ResumeContainer(container.key, it)) },
+                    onRequestDelete = {
+                        onRequestDeleteContainer(
+                            container.key,
+                            header.title,
+                            header.allEntries().mapTo(mutableSetOf()) { it.key },
+                        )
+                    },
+                )
+            }
         }
         items(items = rows, key = { row -> row.key }) { row ->
             when (row) {
                 is DownloadDetailRow.Season -> {
-                    val seasonKeys = row.season.children.map { it.key }.toSet()
                     val seasonDeletion = deletionState.deletionProjection(row.season)
-                    val seasonSummary = containerSummary?.takeIf { seasonDeletion.failedCount > 0 }
+                    val seasonKeys = row.season.children.map { it.key }
+                    val toggleSelection = {
+                        onAction(
+                            DownloadAction.SelectKeys(
+                                toggleDownloadKeys(deletionState.selection, seasonKeys)
+                            )
+                        )
+                    }
                     DownloadSeasonCard(
                         season = row.season,
                         deletionProjection = seasonDeletion,
-                        deletionSummary = seasonSummary,
-                        expanded = row.expanded,
-                        selectionMode = selectionMode,
-                        selected = seasonKeys.any { it in selection },
-                        onLongPress = { onAction(DownloadAction.ToggleSelection(row.season.key)) },
+                        deletionSummary = summary?.takeIf { seasonDeletion.failedCount > 0 },
+                        selectionMode = deletionState.selectionMode,
+                        selected = row.season.children.any { it.key in deletionState.selection },
+                        onLongPress = toggleSelection,
                         onClick = {
-                            when {
-                                selectionMode ->
-                                    onAction(DownloadAction.ToggleSelection(row.season.key))
-                                row.expanded -> expandedSeasons = expandedSeasons - row.season.key
-                                else -> expandedSeasons = expandedSeasons + row.season.key
-                            }
+                            if (deletionState.selectionMode) toggleSelection()
+                            else onOpenSeason(row.season.key)
                         },
                     )
                 }
@@ -692,23 +827,68 @@ private fun DownloadDetailPane(
                             onDispose { traceRow.safeDisposed() }
                         }
                     }
+                    val drillDown = task == null && entry.mediaKind == DownloadMediaKind.VIDEO
                     DownloadLeafCard(
                         entry = entry,
                         deletionProjection = entryDeletion,
-                        depth = if (entry.seriesId != null) 1 else 0,
-                        selectionMode = selectionMode,
-                        selected = entry.key in selection,
+                        selectionMode = deletionState.selectionMode,
+                        selected = entry.key in deletionState.selection,
                         onToggleSelection = { onAction(DownloadAction.ToggleEntry(entry.key)) },
-                        onLongPress = { onAction(DownloadAction.ToggleEntry(entry.key)) },
-                        onOpen = { onAction(DownloadAction.OpenEntry(entry.key)) },
+                        onOpen = {
+                            if (drillDown) onOpenTask(entry.key)
+                            else onAction(DownloadAction.OpenEntry(entry.key))
+                        },
+                        openTask = drillDown,
                         onPlay = { onPlayMusicEntry(entry.key) },
                         onAction = onAction,
                         onRequestDelete = onRequestDeleteEntry,
-                        pendingAction = pendingActions[entry.key],
+                        pendingAction = deletionState.pendingActions[entry.key],
                     )
+                    if (
+                        task != null &&
+                            entry.status == DownloadTaskStatus.COMPLETED &&
+                            !deletionState.selectionMode
+                    ) {
+                        Spacer(Modifier.height(CinefinSpacing.Space3))
+                        CinefinButton(
+                            text = stringResource(R.string.download_open_task_media),
+                            onClick = { onAction(DownloadAction.OpenEntry(entry.key)) },
+                            variant = CinefinButtonVariant.Outlined,
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+/** 详情保留同节目的不同任务状态；顶层状态筛选仍独立决定显示哪些节目。 */
+internal fun downloadVideoDetails(
+    containers: List<DownloadHierarchyContainer>
+): List<DownloadHierarchyContainer> =
+    DownloadHierarchyBuilder.build(
+        containers
+            .asSequence()
+            .filter { it.mediaKind == DownloadMediaKind.VIDEO }
+            .flatMap { it.allEntries().asSequence() }
+            .distinctBy { it.key }
+            .toList()
+    )
+
+private fun toggleDownloadKeys(selection: List<String>, targets: List<String>): List<String> =
+    if (targets.all { it in selection }) selection - targets.toSet()
+    else (selection + targets).distinct()
+
+/** 只有“其他”归组的节目直接列集。混合节目保留单独的“其他”入口。 */
+internal fun downloadProgramRows(
+    container: DownloadHierarchyContainer,
+    sortMode: DownloadSortMode,
+): List<DownloadDetailRow> {
+    val seasons = container.children.filterIsInstance<DownloadHierarchySubContainer>()
+    val unassigned = seasons.singleOrNull()?.takeIf { it.otherGroup }
+    if (unassigned == null) return detailRows(container, emptySet(), sortMode)
+    return DownloadSortRules.sortLeaves(unassigned.children, sortMode).map {
+        DownloadDetailRow.Item(it.key, it.entry)
     }
 }
 
@@ -726,10 +906,11 @@ private fun OverviewList(
     pendingActions: Map<String, DownloadPendingAction>,
     pageGutter: Dp,
     compact: Boolean,
+    focusedKey: String?,
     onAction: (DownloadAction) -> Unit,
     onOpenDetail: (String) -> Unit,
     onRequestDeleteEntry: (key: String, title: String) -> Unit,
-    onRequestDeleteContainer: (key: String, title: String) -> Unit,
+    onRequestDeleteContainer: (key: String, title: String, entryKeys: Set<String>) -> Unit,
 ) {
     if (containers.isEmpty()) {
         Box(
@@ -787,9 +968,11 @@ private fun OverviewList(
     }
     val contentPadding = PaddingValues(top = CinefinSpacing.Space3, bottom = CinefinSpacing.Space8)
     val listModifier = Modifier.fillMaxSize().padding(horizontal = pageGutter)
+    val listState = rememberLazyListState()
 
     if (compact) {
         LazyColumn(
+            state = listState,
             modifier = listModifier,
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(CinefinSpacing.Space3),
@@ -799,6 +982,7 @@ private fun OverviewList(
                     deletionState = deletionState,
                     container = row.container,
                     compact = true,
+                    focused = row.key == focusedKey,
                     selectionMode = selectionMode,
                     selection = selection,
                     pendingActions = pendingActions,
@@ -815,6 +999,7 @@ private fun OverviewList(
     // 平板（W52 口径保留）：折叠顶层项两两并排；专辑与海报同高取整行高度。
     val blocks = remember(rows) { DownloadGridGrouping.group(rows) }
     LazyColumn(
+        state = listState,
         modifier = listModifier,
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(CinefinSpacing.Space3),
@@ -887,7 +1072,7 @@ private fun BookSectionList(
     onAction: (DownloadAction) -> Unit,
     onOpenDetail: (String) -> Unit,
     onRequestDeleteEntry: (key: String, title: String) -> Unit,
-    onRequestDeleteContainer: (key: String, title: String) -> Unit,
+    onRequestDeleteContainer: (key: String, title: String, entryKeys: Set<String>) -> Unit,
 ) {
     var collapsedSections by remember { mutableStateOf(emptySet<DownloadBookSection>()) }
     LazyColumn(
@@ -942,19 +1127,25 @@ private fun OverviewItem(
     onAction: (DownloadAction) -> Unit,
     onOpenDetail: (String) -> Unit,
     onRequestDeleteEntry: (key: String, title: String) -> Unit,
-    onRequestDeleteContainer: (key: String, title: String) -> Unit,
+    onRequestDeleteContainer: (key: String, title: String, entryKeys: Set<String>) -> Unit,
     modifier: Modifier = Modifier,
+    focused: Boolean = false,
 ) {
     val drillable = DownloadDrilldownRules.isDrilldown(container)
     val entries = container.allEntries()
     val containerDeletion = deletionState.deletionProjection(container)
     val containerSummary =
         deletionState.deletionSummary?.takeIf { summary -> summary.containerKey == container.key }
-    val selected = entries.any { it.key in selection }
+    val keys = entries.map { it.key }
+    val selected = keys.any { it in selection }
+    val toggleSelection = {
+        onAction(DownloadAction.SelectKeys(toggleDownloadKeys(selection, keys)))
+    }
     val onClick = {
         when {
-            selectionMode -> onAction(DownloadAction.ToggleSelection(container.key))
-            drillable -> onOpenDetail(container.key)
+            selectionMode -> toggleSelection()
+            drillable || container.mediaKind == DownloadMediaKind.VIDEO ->
+                onOpenDetail(container.key)
             else -> {
                 val first = entries.firstOrNull()
                 if (first != null) onAction(DownloadAction.OpenEntry(first.key))
@@ -968,12 +1159,18 @@ private fun OverviewItem(
             deletionSummary = containerSummary,
             compact = compact,
             selectionMode = selectionMode,
-            selected = selected,
+            selected = selected || focused,
             modifier = modifier,
             onClick = onClick,
-            onLongPress = { onAction(DownloadAction.ToggleSelection(container.key)) },
+            onLongPress = toggleSelection,
             onAction = onAction,
-            onRequestDelete = { onRequestDeleteContainer(container.key, container.title) },
+            onRequestDelete = {
+                onRequestDeleteContainer(
+                    container.key,
+                    container.title,
+                    entries.mapTo(mutableSetOf()) { it.key },
+                )
+            },
             pendingAction = entries.firstNotNullOfOrNull { entry -> pendingActions[entry.key] },
         )
     } else {
@@ -982,10 +1179,10 @@ private fun OverviewItem(
             deletionProjection = containerDeletion,
             deletionSummary = containerSummary,
             selectionMode = selectionMode,
-            selected = selected,
+            selected = selected || focused,
             modifier = modifier,
             onClick = onClick,
-            onLongPress = { onAction(DownloadAction.ToggleSelection(container.key)) },
+            onLongPress = toggleSelection,
             onAction = onAction,
             onRequestDelete = onRequestDeleteEntry,
             pendingAction = entries.firstOrNull()?.key?.let(pendingActions::get),

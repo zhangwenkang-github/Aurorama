@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="batch_download_title_selected">下载所选剧集</string>
+    <string name="batch_download_range_label">范围</string>
+    <string name="batch_download_pending_label">待入队</string>
+    <string name="batch_download_pending_value">%1$d 集</string>
+    <string name="batch_download_quality_label">画质</string>
+    <string name="batch_download_quality_original">原始画质</string>
+    <string name="batch_download_quality_original_resolution">原始画质 · %1$s</string>
+    <string name="batch_download_connection_label">连接</string>
+    <string name="batch_download_connection_wifi_only">仅 Wi-Fi / 以太网</string>
+    <string name="batch_download_connection_mobile_allowed">允许移动数据</string>
+    <string name="batch_download_connection_mobile_and_roaming_allowed">允许移动数据与漫游</string>
+</resources>

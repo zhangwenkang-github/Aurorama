@@ -49,6 +49,8 @@ data class DownloadHierarchyEntry(
      */
     val showImageUri: String? = null,
     val seasonImageUri: String? = null,
+    val seriesOverview: String? = null,
+    val seasonOverview: String? = null,
     /** W36 元数据快照：条目时长（Jellyfin ticks，1 tick = 100 ns）；离线详情行显示用。 */
     val runtimeTicks: Long = 0L,
     /** 音乐层级：专辑名 / 艺人 / 音轨号。 */
@@ -194,6 +196,9 @@ object DownloadSeasonGrouping {
             "special",
             "sp",
             "extras",
+            "unknown season",
+            "season unknown",
+            "unseasoned",
             "特別篇",
             "特别篇",
             "特辑",
@@ -293,6 +298,7 @@ data class DownloadHierarchySubContainer(
     val etaSeconds: Long? = null,
     /** W7-T4：是否为「其他」归集组（特别篇 / SP / 无季归属）；排序时永远排在普通季之后。 */
     val otherGroup: Boolean = false,
+    val overview: String? = null,
 ) : DownloadHierarchyChild {
     val progress: Float
         get() = if (totalCount > 0) completedCount.toFloat() / totalCount else 0f
@@ -328,6 +334,7 @@ data class DownloadHierarchyContainer(
     val formatLabel: String? = null,
     /** W7-T4：书籍类型分区；非书籍为 null。 */
     val bookSection: DownloadBookSection? = null,
+    val overview: String? = null,
 ) {
     val progress: Float
         get() = if (totalCount > 0) completedCount.toFloat() / totalCount else 0f
@@ -500,8 +507,10 @@ object DownloadHierarchyBuilder {
         entries: List<DownloadHierarchyEntry>,
     ): DownloadHierarchyContainer {
         val showKey = listOf(group.seriesId, group.serverId, group.userId).joinToString("|")
-        val otherEntries = entries.filter { DownloadSeasonGrouping.isOther(it.seasonName) }
-        val regularEntries = entries.filterNot { DownloadSeasonGrouping.isOther(it.seasonName) }
+        val otherEntries = entries.filter {
+            it.seasonId == null || DownloadSeasonGrouping.isOther(it.seasonName)
+        }
+        val regularEntries = entries - otherEntries.toSet()
         val seasons = buildList {
             addAll(buildSeasonContainers(showKey, regularEntries))
             // W7-T4：特别篇 / SP / 无季归属合并为一个显式「其他」组，始终排在季卡之后。
@@ -528,6 +537,8 @@ object DownloadHierarchyBuilder {
             sizeBytes = allEntries.sumOf { it.sizeBytes },
             // W59：节目只用自己的海报（缺图 → 类型占位，不跨级回退）。
             imageUri = entries.firstNotNullOfOrNull { it.showImageUri },
+            overview =
+                entries.firstNotNullOfOrNull { it.seriesOverview?.takeIf(String::isNotBlank) },
             canDelete = allEntries.any { it.canDelete },
             canOpen = false,
             children = seasons,
@@ -600,6 +611,9 @@ object DownloadHierarchyBuilder {
             speedBytesPerSecond = aggregate.speedBytesPerSecond,
             etaSeconds = aggregate.etaSeconds,
             otherGroup = otherGroup,
+            overview =
+                if (otherGroup) null
+                else ordered.firstNotNullOfOrNull { it.seasonOverview?.takeIf(String::isNotBlank) },
         )
     }
 

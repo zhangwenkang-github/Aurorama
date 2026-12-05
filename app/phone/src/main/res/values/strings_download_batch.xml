@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="batch_download_title_selected">Download selected episodes</string>
+    <string name="batch_download_range_label">Range</string>
+    <string name="batch_download_pending_label">To add</string>
+    <string name="batch_download_pending_value">%1$d episodes</string>
+    <string name="batch_download_quality_label">Quality</string>
+    <string name="batch_download_quality_original">Original quality</string>
+    <string name="batch_download_quality_original_resolution">Original quality · %1$s</string>
+    <string name="batch_download_connection_label">Connection</string>
+    <string name="batch_download_connection_wifi_only">Wi-Fi / Ethernet only</string>
+    <string name="batch_download_connection_mobile_allowed">Mobile data allowed</string>
+    <string name="batch_download_connection_mobile_and_roaming_allowed">Mobile data and roaming allowed</string>
+</resources>

@@ -64,6 +64,19 @@ data class BatchSpacePlan(
         get() = deferred > 0
 }
 
+/** 批量确认中可可靠展示的原始视频流分辨率。 */
+data class DetailDownloadResolution(val width: Int, val height: Int) {
+    val label: String
+        get() = "$width × $height"
+}
+
+/** 当前下载设置对应的连接条件（不是设备此刻正在使用的网络）。 */
+enum class DetailDownloadConnectionCondition {
+    WIFI_ONLY,
+    MOBILE_DATA_ALLOWED,
+    MOBILE_DATA_AND_ROAMING_ALLOWED,
+}
+
 /**
  * W7-T1b：媒体库多选「下载」入口的前置检查快照（收藏 / 库内容 / 视频聚合网格共用）。
  *
@@ -149,9 +162,9 @@ object DetailDownloadRules {
      * `DownloadFailureReason.AUTHENTICATION`）。
      */
     fun downloadTargets(episodes: List<FindroidEpisode>): List<FindroidEpisode> =
-        episodes.filter { episode ->
-            !episode.missing && episode.sources.isNotEmpty()
-        }
+        episodes
+            .filter { episode -> !episode.missing && episode.sources.isNotEmpty() }
+            .distinctBy { episode -> episode.id }
 
     /**
      * 批量选择要入队的剧集：
@@ -166,10 +179,12 @@ object DetailDownloadRules {
         limit: Int? = DEFAULT_BATCH_LIMIT,
     ): BatchDownloadSelection {
         val selected = mutableListOf<UUID>()
+        val seen = mutableSetOf<UUID>()
         var skippedDownloaded = 0
         var skippedQueued = 0
         var overflow = 0
         for (itemId in itemIds) {
+            if (!seen.add(itemId)) continue
             when {
                 downloaded.contains(itemId) -> skippedDownloaded++
                 queued.contains(itemId) -> skippedQueued++
@@ -184,6 +199,42 @@ object DetailDownloadRules {
             overflow = overflow,
         )
     }
+
+    /**
+     * 只使用实际首个下载源的视频流；所有待入队条目都给出同一正整数分辨率时才展示。
+     *
+     * 缺字段或跨集混合分辨率时返回 null，面板只写「原始画质」，避免把备用源或部分已知值当成整批画质。
+     */
+    fun reliableBatchResolution(episodes: List<FindroidEpisode>): DetailDownloadResolution? {
+        if (episodes.isEmpty()) return null
+        var common: DetailDownloadResolution? = null
+        for (episode in episodes) {
+            val video =
+                episode.sources.firstOrNull()?.mediaStreams?.firstOrNull { stream ->
+                    stream.type == MediaStreamType.VIDEO
+                } ?: return null
+            val width = video.width?.takeIf { value -> value > 0 } ?: return null
+            val height = video.height?.takeIf { value -> value > 0 } ?: return null
+            val resolution = DetailDownloadResolution(width = width, height = height)
+            if (common == null) {
+                common = resolution
+            } else if (common != resolution) {
+                return null
+            }
+        }
+        return common
+    }
+
+    /** 将当前下载偏好映射为确认面板的连接条件。 */
+    fun connectionCondition(
+        allowMobileData: Boolean,
+        allowRoaming: Boolean,
+    ): DetailDownloadConnectionCondition =
+        when {
+            !allowMobileData -> DetailDownloadConnectionCondition.WIFI_ONLY
+            allowRoaming -> DetailDownloadConnectionCondition.MOBILE_DATA_AND_ROAMING_ALLOWED
+            else -> DetailDownloadConnectionCondition.MOBILE_DATA_ALLOWED
+        }
 
     // ── W7-T1：下载前置检查（空间 / 网络 / 媒体类型确认） ─────────────────────────
 

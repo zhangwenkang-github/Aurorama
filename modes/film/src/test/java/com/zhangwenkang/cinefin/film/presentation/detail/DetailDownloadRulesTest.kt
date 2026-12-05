@@ -5,6 +5,9 @@ import com.zhangwenkang.cinefin.core.presentation.downloader.DownloadPrecheckKin
 import com.zhangwenkang.cinefin.core.presentation.dummy.dummyEpisode
 import com.zhangwenkang.cinefin.core.presentation.dummy.dummyMovie
 import com.zhangwenkang.cinefin.models.FindroidEpisode
+import com.zhangwenkang.cinefin.models.FindroidMediaStream
+import com.zhangwenkang.cinefin.models.FindroidSource
+import com.zhangwenkang.cinefin.models.FindroidSourceType
 import com.zhangwenkang.cinefin.utils.DownloadNetworkDecision
 import java.util.UUID
 import org.jellyfin.sdk.model.api.ItemFields
@@ -148,6 +151,22 @@ class DetailDownloadRulesTest {
     }
 
     @Test
+    fun `批量选择_重复ID只计一次`() {
+        val result =
+            DetailDownloadRules.selectBatch(
+                itemIds = listOf(episodeA, episodeA, episodeB),
+                downloaded = emptySet(),
+                queued = emptySet(),
+                limit = null,
+            )
+
+        assertEquals(listOf(episodeA, episodeB), result.selected)
+        assertEquals(0, result.skippedDownloaded)
+        assertEquals(0, result.skippedQueued)
+        assertEquals(0, result.overflow)
+    }
+
+    @Test
     fun `批量目标_有媒体源即入选_不因CanDownload字段缺失被误杀`() {
         // W51b 真机缺陷：取集只请求 Overview 时，服务器不返回 CanDownload / MediaSources，
         // SDK 把 canDownload 映射成 false → 整剧目标被全部过滤成 0 条。
@@ -167,6 +186,64 @@ class DetailDownloadRulesTest {
         assertTrue(DetailDownloadRules.EPISODE_FETCH_FIELDS.contains(ItemFields.CAN_DOWNLOAD))
     }
 
+    @Test
+    fun `真实协议形状_同一原始下载源分辨率可靠时整批附带分辨率`() {
+        val first = realProtocolEpisode(episodeA, width = 1920, height = 1080)
+        val second = realProtocolEpisode(episodeB, width = 1920, height = 1080)
+
+        assertEquals(
+            DetailDownloadResolution(width = 1920, height = 1080),
+            DetailDownloadRules.reliableBatchResolution(listOf(first, second)),
+        )
+    }
+
+    @Test
+    fun `真实协议形状_首批下载源缺分辨率时不猜测`() {
+        val missingResolution = realProtocolEpisode(episodeA, width = null, height = null)
+        val reliable = realProtocolEpisode(episodeB, width = 1920, height = 1080)
+
+        assertEquals(
+            null,
+            DetailDownloadRules.reliableBatchResolution(listOf(missingResolution, reliable)),
+        )
+    }
+
+    @Test
+    fun `真实协议形状_混合分辨率不显示单一画质`() {
+        val fullHd = realProtocolEpisode(episodeA, width = 1920, height = 1080)
+        val ultraHd = realProtocolEpisode(episodeB, width = 3840, height = 2160)
+
+        assertEquals(
+            null,
+            DetailDownloadRules.reliableBatchResolution(listOf(fullHd, ultraHd)),
+        )
+    }
+
+    @Test
+    fun `下载设置_映射连接条件`() {
+        assertEquals(
+            DetailDownloadConnectionCondition.WIFI_ONLY,
+            DetailDownloadRules.connectionCondition(
+                allowMobileData = false,
+                allowRoaming = true,
+            ),
+        )
+        assertEquals(
+            DetailDownloadConnectionCondition.MOBILE_DATA_ALLOWED,
+            DetailDownloadRules.connectionCondition(
+                allowMobileData = true,
+                allowRoaming = false,
+            ),
+        )
+        assertEquals(
+            DetailDownloadConnectionCondition.MOBILE_DATA_AND_ROAMING_ALLOWED,
+            DetailDownloadRules.connectionCondition(
+                allowMobileData = true,
+                allowRoaming = true,
+            ),
+        )
+    }
+
     // ── W7-T1 下载前置检查 ─────────────────────────────────────────────────────
 
     private fun episodeWithSize(id: UUID, size: Long): FindroidEpisode =
@@ -174,6 +251,55 @@ class DetailDownloadRulesTest {
             id = id,
             sources = dummyEpisode.sources.map { source -> source.copy(size = size) },
         )
+
+    /**
+     * Jellyfin `BaseItemDto.MediaSources[0].MediaStreams` 映射后的真实形状：首个下载源同时含视频与音频流，
+     * 画质只能取该源的首个视频流；后面的备用源不参与实际下载。
+     */
+    private fun realProtocolEpisode(
+        id: UUID,
+        width: Int?,
+        height: Int?,
+    ): FindroidEpisode {
+        val template = dummyEpisode.sources.first()
+        val video = template.mediaStreams.first { it.type == MediaStreamType.VIDEO }
+        val audio =
+            FindroidMediaStream(
+                title = "Chinese AAC 5.1",
+                displayTitle = "Chinese - AAC - 5.1",
+                language = "zh",
+                type = MediaStreamType.AUDIO,
+                codec = "aac",
+                isExternal = false,
+                path = null,
+                channelLayout = "5.1",
+                videoRangeType = null,
+                height = null,
+                width = null,
+                videoDoViTitle = null,
+            )
+        val firstSource =
+            FindroidSource(
+                id = "primary-source",
+                name = "Original",
+                type = FindroidSourceType.REMOTE,
+                path = "https://media.example/Videos/episode/stream?static=true",
+                size = 8_000L,
+                mediaStreams = listOf(video.copy(width = width, height = height), audio),
+                container = "mkv",
+            )
+        val fallbackSource =
+            FindroidSource(
+                id = "fallback-source",
+                name = "Fallback",
+                type = FindroidSourceType.REMOTE,
+                path = "https://media.example/Videos/episode/stream?static=true&fallback=1",
+                size = 4_000L,
+                mediaStreams = listOf(video.copy(width = 1280, height = 720)),
+                container = "mp4",
+            )
+        return dummyEpisode.copy(id = id, sources = listOf(firstSource, fallbackSource))
+    }
 
     @Test
     fun `批量大小聚合_只累加已知大小并单独计数未知`() {

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="download_choose_task">選擇一項下載查看任務</string>
+    <string name="download_open_task_media">開啟媒體詳情</string>
+</resources>

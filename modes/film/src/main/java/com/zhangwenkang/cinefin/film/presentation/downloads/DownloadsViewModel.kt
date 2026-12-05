@@ -643,7 +643,7 @@ constructor(
                         sortModes = current.sortModes + (current.mediaFilter to action.mode)
                     )
                 }
-            is DownloadAction.DeleteContainer -> deleteContainer(action.key)
+            is DownloadAction.DeleteContainer -> deleteContainer(action.key, action.entryKeys)
             is DownloadAction.DeleteEntry -> deleteEntry(action.key)
             is DownloadAction.ToggleOffline -> setOfflineAllowed(action.key)
             is DownloadAction.SetContainerOffline -> setContainerOffline(action.key, action.allow)
@@ -1277,12 +1277,20 @@ constructor(
     }
 
     /** W34：删除容器 = 删除容器内所有可删条目（进行中 / 失败任务 + 单个已完成条目）。 */
-    private fun deleteContainer(containerKey: String) {
+    private fun deleteContainer(containerKey: String, entryKeys: Set<String>?) {
         val batch =
             synchronized(deletionBatchStartLock) {
                 val current = _state.value
-                val container = current.containerFor(containerKey)
-                val entries = container?.let(::descendantEntries).orEmpty()
+                val entries =
+                    if (entryKeys == null) {
+                        current.containerFor(containerKey)?.allEntries().orEmpty()
+                    } else {
+                        current.allContainers
+                            .filter { it.key == containerKey }
+                            .flatMap { it.allEntries() }
+                            .filter { it.key in entryKeys }
+                            .distinctBy { it.key }
+                    }
                 val keys = entries.mapTo(linkedSetOf()) { it.key }
                 val overlapsPending = keys.any { key -> key in current.pendingActions }
                 val hasNonDeletionPending =
@@ -1974,6 +1982,8 @@ constructor(
                         episode.seriesName,
                         episode.seasonName,
                         episode.seasonIndex,
+                        episode.seriesOverview,
+                        episode.seasonOverview,
                     )
                 }
                 .sorted()
@@ -2190,6 +2200,8 @@ constructor(
         canonicalTask: CanonicalActiveTask? = null,
     ): DownloadHierarchyEntry {
         val episode = episodeHierarchy[itemId]
+        val resolvedSeriesId = episode?.seriesId ?: seriesId
+        val resolvedSeasonId = episode?.seasonId ?: seasonId
         val song = musicById[itemId]
         val isMusic = mediaKind == DownloadMediaKind.MUSIC || song != null
         return DownloadHierarchyEntry(
@@ -2216,10 +2228,13 @@ constructor(
             downloadedBytes = canonicalTask?.downloadedBytes ?: downloadedBytes,
             totalBytes = canonicalTask?.totalBytes ?: totalBytes,
             updatedAt = updatedAt,
-            seriesId = episode?.seriesId,
-            seasonId = episode?.seasonId,
-            seriesName = episode?.seriesName,
-            seasonName = episode?.seasonName,
+            seriesId = resolvedSeriesId,
+            seasonId = resolvedSeasonId,
+            seriesName = episode?.seriesName ?: seriesName,
+            seasonName = episode?.seasonName ?: seasonName,
+            seriesOverview = episode?.seriesOverview,
+            seasonOverview = episode?.seasonOverview,
+            runtimeTicks = episode?.runtimeTicks ?: 0L,
             episodeIndex = episode?.episodeIndex ?: episodeIndex,
             seasonIndex = episode?.seasonIndex ?: seasonIndex,
             albumName = song?.albumName ?: albumName,
@@ -2234,7 +2249,7 @@ constructor(
                             ?: artworkById[itemId]?.generatedCover?.uri
                     else ->
                         videoImageUri(
-                            isEpisode = episode != null,
+                            isEpisode = resolvedSeriesId != null,
                             itemId = itemId,
                             artworkById = artworkById,
                             allowRemote = allowRemoteImages,
@@ -2243,21 +2258,21 @@ constructor(
             showImageUri =
                 DownloadArtworkRules.videoArtwork(
                     DownloadArtworkRules.Level.SHOW,
-                    artworkById.localImageUri(episode?.seriesId),
+                    artworkById.localImageUri(resolvedSeriesId),
                     remotePrimaryImageIfAllowed(
-                        localImageUri = artworkById.localImageUri(episode?.seriesId),
+                        localImageUri = artworkById.localImageUri(resolvedSeriesId),
                         allowRemote = allowRemoteImages,
-                        itemId = episode?.seriesId,
+                        itemId = resolvedSeriesId,
                     ),
                 ),
             seasonImageUri =
                 DownloadArtworkRules.videoArtwork(
                     DownloadArtworkRules.Level.SEASON,
-                    artworkById.localImageUri(episode?.seasonId),
+                    artworkById.localImageUri(resolvedSeasonId),
                     remotePrimaryImageIfAllowed(
-                        localImageUri = artworkById.localImageUri(episode?.seasonId),
+                        localImageUri = artworkById.localImageUri(resolvedSeasonId),
                         allowRemote = allowRemoteImages,
-                        itemId = episode?.seasonId,
+                        itemId = resolvedSeasonId,
                     ),
                 ),
             allowOffline = offlineAllowMap[itemId] ?: true,
@@ -2301,6 +2316,8 @@ constructor(
             seasonId = episode?.seasonId,
             seriesName = episode?.seriesName,
             seasonName = episode?.seasonName,
+            seriesOverview = episode?.seriesOverview,
+            seasonOverview = episode?.seasonOverview,
             episodeIndex = episode?.episodeIndex ?: 0,
             seasonIndex = episode?.seasonIndex ?: 0,
             imageUri =

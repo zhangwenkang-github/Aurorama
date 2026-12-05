@@ -729,7 +729,9 @@ interface ServerDatabaseDao {
                episodes.runtimeTicks AS runtimeTicks,
                shows.name AS seriesName,
                seasons.name AS seasonName,
-               seasons.indexNumber AS seasonIndex
+               seasons.indexNumber AS seasonIndex,
+               shows.overview AS seriesOverview,
+               seasons.overview AS seasonOverview
         FROM episodes
         INNER JOIN seasons ON seasons.id = episodes.seasonId
         INNER JOIN shows ON shows.id = episodes.seriesId
@@ -760,7 +762,9 @@ interface ServerDatabaseDao {
                episodes.runtimeTicks AS runtimeTicks,
                shows.name AS seriesName,
                seasons.name AS seasonName,
-               seasons.indexNumber AS seasonIndex
+               seasons.indexNumber AS seasonIndex,
+               shows.overview AS seriesOverview,
+               seasons.overview AS seasonOverview
         FROM episodes
         INNER JOIN seasons ON seasons.id = episodes.seasonId
         INNER JOIN shows ON shows.id = episodes.seriesId
@@ -790,7 +794,9 @@ interface ServerDatabaseDao {
                episodes.runtimeTicks AS runtimeTicks,
                shows.name AS seriesName,
                seasons.name AS seasonName,
-               seasons.indexNumber AS seasonIndex
+               seasons.indexNumber AS seasonIndex,
+               shows.overview AS seriesOverview,
+               seasons.overview AS seasonOverview
         FROM episodes
         INNER JOIN seasons ON seasons.id = episodes.seasonId
         INNER JOIN shows ON shows.id = episodes.seriesId

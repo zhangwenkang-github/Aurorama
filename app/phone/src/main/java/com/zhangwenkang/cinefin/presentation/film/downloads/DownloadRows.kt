@@ -812,12 +812,7 @@ internal fun DownloadSortMode.menuLabelRes(): Int =
         DownloadSortMode.SIZE -> CoreR.string.download_sort_size
     }
 
-/**
- * W7-T4（需求 51）：页签行右侧的排序文字菜单。
- *
- * 没有现成 `CinefinOverflowMenu` 组件，按设计口径用文字菜单：触发器显示当前排序（未选 = 「排序」）， 菜单四档 = 默认（现有分组排序）/ 名称 / 下载时间 /
- * 大小；作用范围由调用方限定为当前页签 + 当前筛选的同级节点。
- */
+/** 下载页同级任务排序。 */
 @Composable
 internal fun DownloadSortMenu(
     selected: DownloadSortMode,
@@ -827,19 +822,13 @@ internal fun DownloadSortMenu(
     val colors = LocalCinefinColors.current
     var expanded by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
-        CinefinButton(
-            text =
-                stringResource(
-                    if (selected == DownloadSortMode.DEFAULT) {
-                        CoreR.string.download_sort
-                    } else {
-                        selected.menuLabelRes()
-                    }
-                ),
-            onClick = { expanded = true },
-            variant = CinefinButtonVariant.Text,
-            size = CinefinButtonSize.Small,
-        )
+        CinefinIconButton(onClick = { expanded = true }) { tint ->
+            Icon(
+                painter = painterResource(CoreR.drawable.ic_arrow_down_up),
+                contentDescription = stringResource(CoreR.string.download_sort),
+                tint = tint,
+            )
+        }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
@@ -1146,6 +1135,14 @@ internal fun DownloadDrilldownHeader(
                 }
             }
         }
+        container.overview?.let { overview ->
+            Spacer(Modifier.height(CinefinSpacing.Space3))
+            Text(
+                text = overview,
+                style = CinefinType.BodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.height(CinefinSpacing.Space3))
         Row(horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2)) {
             CinefinButton(
@@ -1180,11 +1177,10 @@ internal fun DownloadDrilldownHeader(
     }
 }
 
-/** 季卡（钻取详情第二级）：72×108dp 海报 + 聚合口径；点击展开 / 折叠该季剧集。 */
+/** 季卡展示下载汇总，点击进入独立季详情。 */
 @Composable
 internal fun DownloadSeasonCard(
     season: DownloadHierarchySubContainer,
-    expanded: Boolean,
     selectionMode: Boolean,
     selected: Boolean,
     modifier: Modifier = Modifier,
@@ -1239,16 +1235,8 @@ internal fun DownloadSeasonCard(
                     Spacer(Modifier.width(CinefinSpacing.Space2))
                     if (!selectionMode) {
                         Icon(
-                            painter =
-                                painterResource(
-                                    if (expanded) CoreR.drawable.ic_chevron_up
-                                    else CoreR.drawable.ic_chevron_down
-                                ),
-                            contentDescription =
-                                stringResource(
-                                    if (expanded) CoreR.string.nav_collapse
-                                    else CoreR.string.nav_expand
-                                ),
+                            painter = painterResource(CoreR.drawable.ic_arrow_right),
+                            contentDescription = null,
                             tint = colors.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
@@ -1315,6 +1303,7 @@ internal fun DownloadLeafCard(
     onToggleSelection: () -> Unit,
     onLongPress: () -> Unit = onToggleSelection,
     onOpen: () -> Unit,
+    openTask: Boolean = false,
     onPlay: () -> Unit,
     onAction: (DownloadAction) -> Unit,
     onRequestDelete: (key: String, title: String) -> Unit,
@@ -1327,11 +1316,13 @@ internal fun DownloadLeafCard(
     val completed = entry.status == DownloadTaskStatus.COMPLETED
     val (artworkWidth, artworkHeight) = leafArtworkSize(entry)
     val contentAction =
-        downloadLeafContentAction(
-            selectionMode = selectionMode,
-            mediaKind = entry.mediaKind,
-            completed = completed,
-        )
+        if (openTask && !selectionMode) DownloadRowContentAction.OPEN_DETAILS
+        else
+            downloadLeafContentAction(
+                selectionMode = selectionMode,
+                mediaKind = entry.mediaKind,
+                completed = completed,
+            )
     val contentInteractionSource = remember { MutableInteractionSource() }
     val effectivePendingAction =
         pendingAction ?: DownloadPendingAction.DELETE.takeIf { deletionProjection.deleting }

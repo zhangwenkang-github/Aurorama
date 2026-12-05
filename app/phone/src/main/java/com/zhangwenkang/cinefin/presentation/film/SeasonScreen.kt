@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,15 +39,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.zhangwenkang.cinefin.PlayerActivity
+import com.zhangwenkang.cinefin.R as AppR
 import com.zhangwenkang.cinefin.core.R as CoreR
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinBatchBar
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinIconButton
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinSnackbarHost
 import com.zhangwenkang.cinefin.core.presentation.components.DownloadSnackbarDuration
 import com.zhangwenkang.cinefin.core.presentation.components.rememberMultiSelectState
-import com.zhangwenkang.cinefin.core.presentation.downloader.DownloadPrecheckDialog
 import com.zhangwenkang.cinefin.core.presentation.downloader.DownloadPrecheckEnvironment
-import com.zhangwenkang.cinefin.core.presentation.downloader.DownloadPrecheckRules
 import com.zhangwenkang.cinefin.core.presentation.dummy.dummySeason
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinTheme
@@ -55,7 +55,6 @@ import com.zhangwenkang.cinefin.film.R as FilmR
 import com.zhangwenkang.cinefin.film.presentation.detail.DetailDownloadRules
 import com.zhangwenkang.cinefin.film.presentation.detail.DetailDownloadState
 import com.zhangwenkang.cinefin.film.presentation.detail.DetailDownloadViewModel
-import com.zhangwenkang.cinefin.film.presentation.detail.MediaBatchPrecheck
 import com.zhangwenkang.cinefin.film.presentation.season.SeasonAction
 import com.zhangwenkang.cinefin.film.presentation.season.SeasonState
 import com.zhangwenkang.cinefin.film.presentation.season.SeasonViewModel
@@ -67,6 +66,7 @@ import com.zhangwenkang.cinefin.presentation.film.components.EpisodeCard
 import com.zhangwenkang.cinefin.presentation.film.components.ItemButtonsBar
 import com.zhangwenkang.cinefin.presentation.film.components.ItemOverflowActionsHost
 import com.zhangwenkang.cinefin.presentation.film.components.ItemTopBar
+import com.zhangwenkang.cinefin.presentation.film.components.batchDownloadConnectionCondition
 import com.zhangwenkang.cinefin.presentation.film.components.detailWriteEventMessage
 import com.zhangwenkang.cinefin.presentation.film.components.downloadEventMessage
 import com.zhangwenkang.cinefin.presentation.film.components.showsViewAction
@@ -96,8 +96,9 @@ fun SeasonScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val viewLabel = stringResource(CoreR.string.snackbar_view)
     var batchDialogVisible by remember { mutableStateOf(false) }
-    /** W7-F3：多选「下载」的前置检查快照（null = 不显示提示层），与 W7-T1b 媒体库多选共用同一提示层。 */
-    var precheck by remember { mutableStateOf<MediaBatchPrecheck?>(null) }
+    /** null = 季页主动作；非 null = 长按多选后冻结的实际叶子集合。 */
+    var batchDialogExplicitIds by remember { mutableStateOf<Set<UUID>?>(null) }
+    var batchLimitEnabled by rememberSaveable(seasonId) { mutableStateOf(true) }
     /** W63：季详情集列表长按多选（复用 W58 core 框架，与库网格同一交互）。 */
     var batchSelection by rememberMultiSelectState()
 
@@ -173,9 +174,11 @@ fun SeasonScreen(
             onLongPressEpisode = { key -> batchSelection = batchSelection.longPress(key) },
             onBatchDownload = {
                 val selectedEpisodes =
-                    state.episodes.filter { episode ->
-                        episode.id.toString() in batchSelection.selectedIds
-                    }
+                    DetailDownloadRules.downloadTargets(
+                        state.episodes.filter { episode ->
+                            episode.id.toString() in batchSelection.selectedIds
+                        }
+                    )
                 val selection =
                     DetailDownloadRules.selectBatch(
                         itemIds = selectedEpisodes.map { episode -> episode.id },
@@ -188,15 +191,10 @@ fun SeasonScreen(
                 }
                 if (targets.isEmpty()) {
                     detailDownloadViewModel.reportSkipped(selection)
-                    batchSelection = batchSelection.clear()
                 } else {
-                    // W7-F3：先弹前置检查（空间 / 网络 / 媒体类型确认），确认后才入队；只带装得下的子集。
-                    precheck =
-                        DetailDownloadRules.mediaBatchPrecheck(
-                            items = targets,
-                            availableBytes = DownloadPrecheckEnvironment.availableBytes(context, 0),
-                            title = context.getString(CoreR.string.detail_action_download),
-                        )
+                    detailDownloadViewModel.refresh()
+                    batchDialogExplicitIds = targets.map { episode -> episode.id }.toSet()
+                    batchDialogVisible = true
                 }
             },
             onDownloadClick = {
@@ -210,6 +208,8 @@ fun SeasonScreen(
                 if (selection.selected.isEmpty()) {
                     detailDownloadViewModel.reportSkipped(selection)
                 } else {
+                    detailDownloadViewModel.refresh()
+                    batchDialogExplicitIds = null
                     batchDialogVisible = true
                 }
             },
@@ -234,7 +234,16 @@ fun SeasonScreen(
 
     if (batchDialogVisible) {
         BatchDownloadDialog(
-            title = stringResource(CoreR.string.detail_download_batch_title_season),
+            title =
+                if (batchDialogExplicitIds == null) {
+                    stringResource(CoreR.string.detail_download_batch_title_season)
+                } else {
+                    stringResource(AppR.string.batch_download_title_selected)
+                },
+            scopeName =
+                state.season?.name
+                    ?: stringResource(CoreR.string.detail_download_batch_title_season),
+            connectionCondition = batchDownloadConnectionCondition(context),
             episodes = downloadTargets,
             downloadedIds = downloadSnapshot.downloadedIds,
             queuedIds = downloadSnapshot.queuedIds,
@@ -243,46 +252,22 @@ fun SeasonScreen(
             onRetryLoad = {},
             onConfirm = { items ->
                 detailDownloadViewModel.enqueueBatch(items)
+                if (batchDialogExplicitIds != null) {
+                    batchSelection = batchSelection.clear()
+                }
                 batchDialogVisible = false
+                batchDialogExplicitIds = null
             },
-            onDismiss = { batchDialogVisible = false },
+            onDismiss = {
+                batchDialogVisible = false
+                batchDialogExplicitIds = null
+            },
+            explicitItemIds = batchDialogExplicitIds,
+            showLimitControl = batchDialogExplicitIds == null,
+            limitEnabled = batchLimitEnabled,
+            onLimitEnabledChange = { batchLimitEnabled = it },
             availableBytes = DownloadPrecheckEnvironment.availableBytes(context, 0),
             networkPrompt = DownloadPrecheckEnvironment.networkPrompt(context),
-        )
-    }
-
-    precheck?.let { snapshot ->
-        DownloadPrecheckDialog(
-            content = snapshot.content,
-            space = snapshot.space,
-            networkPrompt = DownloadPrecheckEnvironment.networkPrompt(context),
-            deferNote =
-                if (snapshot.truncated) {
-                    stringResource(
-                        CoreR.string.download_precheck_batch_items_truncated,
-                        snapshot.items.size,
-                        DownloadPrecheckRules.formatBytes(snapshot.requiredBytes),
-                        snapshot.deferredCount,
-                    )
-                } else {
-                    null
-                },
-            onConfirm = {
-                detailDownloadViewModel.enqueueBatch(snapshot.items)
-                precheck = null
-                batchSelection = batchSelection.clear()
-            },
-            // 「仅 Wi-Fi 下载」= 同样入队，由 W57 网络策略等待 Wi-Fi / 以太网。
-            onWifiOnly = {
-                detailDownloadViewModel.enqueueBatch(snapshot.items)
-                precheck = null
-                batchSelection = batchSelection.clear()
-            },
-            // 取消：退出提示层并清空多选（与改动前「点下载即清空」的交互一致）。
-            onDismiss = {
-                precheck = null
-                batchSelection = batchSelection.clear()
-            },
         )
     }
 }

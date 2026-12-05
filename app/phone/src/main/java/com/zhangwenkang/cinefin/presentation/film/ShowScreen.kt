@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +82,7 @@ import com.zhangwenkang.cinefin.presentation.film.components.ItemTopBar
 import com.zhangwenkang.cinefin.presentation.film.components.LumenInfoTable
 import com.zhangwenkang.cinefin.presentation.film.components.OverviewText
 import com.zhangwenkang.cinefin.presentation.film.components.SectionHeader
+import com.zhangwenkang.cinefin.presentation.film.components.batchDownloadConnectionCondition
 import com.zhangwenkang.cinefin.presentation.film.components.communityRatingText
 import com.zhangwenkang.cinefin.presentation.film.components.detailBodyMode
 import com.zhangwenkang.cinefin.presentation.film.components.detailEyebrow
@@ -120,6 +122,7 @@ fun ShowScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var batchDialogVisible by remember { mutableStateOf(false) }
+    var batchLimitEnabled by rememberSaveable(showId) { mutableStateOf(true) }
 
     LaunchedEffect(true) { detailDownloadViewModel.refresh() }
 
@@ -196,6 +199,7 @@ fun ShowScreen(
             downloadBusy = state.downloadTargetsLoading,
             snackbarHostState = snackbarHostState,
             onDownloadClick = {
+                detailDownloadViewModel.refresh()
                 if (state.downloadTargets == null) {
                     viewModel.onAction(ShowAction.LoadDownloadTargets)
                 }
@@ -236,6 +240,9 @@ fun ShowScreen(
             }
         BatchDownloadDialog(
             title = stringResource(CoreR.string.detail_download_batch_title_show),
+            scopeName =
+                state.show?.name ?: stringResource(CoreR.string.detail_download_batch_title_show),
+            connectionCondition = batchDownloadConnectionCondition(context),
             episodes = state.downloadTargets,
             downloadedIds = downloadSnapshot.downloadedIds,
             queuedIds = downloadSnapshot.queuedIds,
@@ -247,6 +254,8 @@ fun ShowScreen(
                 batchDialogVisible = false
             },
             onDismiss = { batchDialogVisible = false },
+            limitEnabled = batchLimitEnabled,
+            onLimitEnabledChange = { batchLimitEnabled = it },
             availableBytes = DownloadPrecheckEnvironment.availableBytes(context, 0),
             networkPrompt = DownloadPrecheckEnvironment.networkPrompt(context),
             seasonlessShow = seasonlessShow,
