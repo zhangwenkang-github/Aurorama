@@ -157,6 +157,45 @@ class PlaybackSeekSinkTest {
     }
 
     @Test
+    fun `cross item transition cancels the old quiet deadline immediately`() {
+        var now = 0L
+        var deadlineCancelled = false
+        val wakeDeadline = Channel<Unit>(Channel.UNLIMITED)
+        val first = directItem("item-cut-a", "source-cut-a")
+        val second = directItem("item-cut-b", "source-cut-b")
+        val player = FakePlayer(mediaItem = first)
+        val sink =
+            PlaybackSeekSink(
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                engineProvider = { SeekEngine.EXOPLAYER },
+                clock = { now },
+                deadlineDelay = {
+                    try {
+                        wakeDeadline.receive()
+                    } finally {
+                        deadlineCancelled = true
+                    }
+                },
+                mediaIdentityProvider = ::testIdentity,
+                mediaSourceUriProvider = ::testSourceUri,
+            )
+        sink.attach(player.player)
+
+        sink.requestSeek(60_000L, "progress-bar")
+        player.playbackState = Player.STATE_BUFFERING
+        player.emitSeekAccepted(positionMs = 60_000L)
+        now = 30_001L
+        wakeDeadline.trySend(Unit).getOrThrow()
+        assertTrue(sink.state is SeekState.Seeking)
+
+        player.emitMediaItemTransition(second)
+
+        assertTrue(deadlineCancelled)
+        assertTrue(sink.state is SeekState.Idle)
+        sink.onPlayerReleased()
+    }
+
+    @Test
     fun `idle seek retry keeps pause and rejects a different episode before transition callback`() {
         val episode = directItem("E2", "E2")
         val player = FakePlayer(mediaItem = episode, playWhenReady = false)

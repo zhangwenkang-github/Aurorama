@@ -516,7 +516,11 @@ internal constructor(
     fun onSourceTransition(mediaItem: MediaItem) {
         val identity = mediaIdentity(mediaItem) ?: return failUnsupported()
         coordinator.onSourceTransition(identity, clock())
-        if ((coordinator.state as? SeekState.Failed)?.reason == SeekFailureReason.SOURCE_CHANGED) {
+        val state = coordinator.state
+        if (
+            state is SeekState.Idle ||
+                (state as? SeekState.Failed)?.reason == SeekFailureReason.SOURCE_CHANGED
+        ) {
             deadlineJob?.cancel()
             clearPendingSeek()
             cancelTranscodeWork()
