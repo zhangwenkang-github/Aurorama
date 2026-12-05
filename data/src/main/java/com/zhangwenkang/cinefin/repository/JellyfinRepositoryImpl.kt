@@ -57,6 +57,7 @@ import com.zhangwenkang.cinefin.repository.catalog.CatalogViewItems
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.utils.ImageCacheRules
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
@@ -1378,38 +1379,60 @@ class JellyfinRepositoryImpl(
 
     override suspend fun movie(query: CatalogMovieQuery): CatalogReadOutcome<FindroidMovie> =
         withContext(Dispatchers.IO) {
-            val context =
-                beginOnlineCatalogRead(query.frozenScope, forceRefresh = false)
-                    ?: return@withContext CatalogReadOutcome.IdentityUnavailable
-            localLibrary.syntheticMovie(query.itemId)?.let { local ->
-                if (!context.isCurrent()) return@withContext CatalogReadOutcome.IdentityUnavailable
-                return@withContext CatalogReadOutcome.Available(
-                    CatalogSnapshot(
-                        scope = context.scope,
-                        contentGeneration = context.fence.contentGeneration,
-                        freshness = CatalogFreshness.FRESH,
-                        observedAtEpochMs = metadataCache.now(),
-                        value = local,
-                    )
-                )
+            repeat(2) {
+                val context =
+                    beginOnlineCatalogRead(query.frozenScope, forceRefresh = false)
+                        ?: return@withContext CatalogReadOutcome.IdentityUnavailable
+                val outcome = readMovie(context, query.itemId)
+                if (outcome is CatalogReadOutcome.Available) return@withContext outcome
+
+                if (currentScope() != context.scope) {
+                    return@withContext CatalogReadOutcome.IdentityUnavailable
+                }
+                val currentFence = metadataCache.currentFence()
+                if (
+                    currentFence?.namespace != context.fence.namespace ||
+                        currentFence == context.fence
+                ) {
+                    return@withContext CatalogReadOutcome.IdentityUnavailable
+                }
+                // Stopping playback can invalidate metadata while the same account opens its
+                // detail.
             }
-            try {
-                val read =
-                    readCatalogDto(
-                        context = context,
-                        key = MetadataCacheKeys.movie(query.itemId),
-                        fetch = { bound ->
-                            bound.api.userLibraryApi.getItem(query.itemId, bound.userId).content
-                        },
-                        materialize = { dto, repository ->
-                            dto.toFindroidMovie(repository, database)
-                        },
-                    )
-                catalogAvailable(context, read)
-            } catch (_: MetadataSnapshotFenceChangedException) {
-                CatalogReadOutcome.IdentityUnavailable
-            }
+            throw IOException("Movie detail refresh was interrupted by metadata invalidation")
         }
+
+    private suspend fun readMovie(
+        context: OnlineCatalogReadContext,
+        itemId: UUID,
+    ): CatalogReadOutcome<FindroidMovie> {
+        localLibrary.syntheticMovie(itemId)?.let { local ->
+            if (!context.isCurrent()) return CatalogReadOutcome.IdentityUnavailable
+            return CatalogReadOutcome.Available(
+                CatalogSnapshot(
+                    scope = context.scope,
+                    contentGeneration = context.fence.contentGeneration,
+                    freshness = CatalogFreshness.FRESH,
+                    observedAtEpochMs = metadataCache.now(),
+                    value = local,
+                )
+            )
+        }
+        return try {
+            val read =
+                readCatalogDto(
+                    context = context,
+                    key = MetadataCacheKeys.movie(itemId),
+                    fetch = { bound ->
+                        bound.api.userLibraryApi.getItem(itemId, bound.userId).content
+                    },
+                    materialize = { dto, repository -> dto.toFindroidMovie(repository, database) },
+                )
+            catalogAvailable(context, read)
+        } catch (_: MetadataSnapshotFenceChangedException) {
+            CatalogReadOutcome.IdentityUnavailable
+        }
+    }
 
     private data class OnlineCatalogReadContext(
         val scope: CatalogScope,

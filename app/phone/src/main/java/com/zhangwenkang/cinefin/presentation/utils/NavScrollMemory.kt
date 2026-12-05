@@ -104,19 +104,32 @@ private fun rememberNavScrollKey(fallbackKey: String): String {
 internal fun rememberScrollMemoryState(fallbackKey: String): ScrollState {
     val key = rememberNavScrollKey(fallbackKey)
     val state = rememberScrollState()
+    val target = remember(key) { navScrollMemory.scrollOffset(key) }
+    val restoring = remember(key) { mutableStateOf(target > 0) }
 
-    LaunchedEffect(key) {
-        val target = navScrollMemory.scrollOffset(key)
-        if (target <= 0) return@LaunchedEffect
-        // 等内容能滚到目标位置再落位，避免被短内容夹到 0。
-        snapshotFlow { state.maxValue }.first { it >= target }
-        if (state.value < target) state.scrollTo(target)
-    }
     LaunchedEffect(key, state) {
-        snapshotFlow { state.value to state.maxValue }
-            .collect { (value, max) ->
-                // 内容还没铺开（max == 0）时不写：否则会把记忆值污染成 0。
-                if (max > 0) navScrollMemory.rememberScrollOffset(key, value)
+        if (!restoring.value) return@LaunchedEffect
+        try {
+            // ScrollState uses Int.MAX_VALUE until the first measurement.
+            snapshotFlow {
+                val max = state.maxValue
+                max != Int.MAX_VALUE && (max >= target || state.isScrollInProgress)
+            }
+                .first { it }
+            if (!state.isScrollInProgress && state.maxValue >= target && state.value < target) {
+                state.scrollTo(target)
+            }
+        } finally {
+            restoring.value = false
+        }
+    }
+
+    LaunchedEffect(key, state) {
+        snapshotFlow { Triple(state.value, state.maxValue, restoring.value) }
+            .collect { (value, max, pending) ->
+                if (!pending && max in 1 until Int.MAX_VALUE) {
+                    navScrollMemory.rememberScrollOffset(key, value)
+                }
             }
     }
     return state
