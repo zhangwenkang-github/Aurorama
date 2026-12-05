@@ -69,6 +69,30 @@ internal object MpvPrepareCommands {
         return initialIndex.coerceIn(0, itemCount - 1)
     }
 
+    // Keep the original URL and libavformat protocol. Its timeout applies to each blocking
+    // network operation, including the reads used to parse Matroska attachments before FILE_LOADED.
+    fun usesNativeReadDeadline(uri: String): Boolean {
+        if (!uri.startsWith("https://", true) && !uri.startsWith("http://", true)) return false
+        val path = uri.substringBefore('#').substringBefore('?')
+        if (path.endsWith(".m3u8", true)) return false
+        return path.endsWith(".mkv", true) ||
+            uri.substringBefore('#').substringAfter('?', "").split('&').any {
+                it.equals("static=true", true)
+            }
+    }
+
+    fun withNativeReadDeadline(command: Array<String>): Array<String> {
+        if (command.size !in 3..4 || command[0] != LOADFILE || !usesNativeReadDeadline(command[1]))
+            return command
+        return arrayOf(
+            command[0],
+            command[1],
+            command[2],
+            command.getOrElse(3) { "-1" },
+            "network-timeout=15,stream-lavf-o-append=reconnect_max_retries=1",
+        )
+    }
+
     private fun loadFile(uri: String, flag: String): Array<String> = arrayOf(LOADFILE, uri, flag)
 
     private fun loadFile(uri: String, flag: String, argument: String): Array<String> =

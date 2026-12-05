@@ -441,6 +441,27 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `native read owns startup and pending seek until the input returns`() {
+        for (target in listOf(null, 180_000L)) {
+            val reading =
+                input(enginePositionMs = null, bufferedPositionMs = null)
+                    .copy(nativeReadPending = true, pendingEngineSeekMs = target)
+            val start = advance(reading, 0).first
+            val slow = advance(reading, 25_000, start).first
+            assertNull(slow.terminal)
+            assertNull(slow.lastEnginePositionMs)
+            val stopped = reading.copy(nativeReadPending = false)
+            val deadline = advance(stopped, 45_000, slow).first
+            assertEquals(target ?: 0L, deadline.terminal?.positionMs)
+            assertNull(advance(reading.copy(playWhenReady = false), 60_000, slow).first.terminal)
+            val other = advance(stopped.copy(key = "another source"), 25_001, slow).first
+            assertNotNull(
+                advance(stopped.copy(key = "another source"), 45_001, other).first.terminal
+            )
+        }
+    }
+
+    @Test
     fun `pending explicit seek survives buffering and remains ahead of confirmed position`() {
         val ready = input(isPlaying = true, isBuffering = false, isReady = true)
         val buffering =

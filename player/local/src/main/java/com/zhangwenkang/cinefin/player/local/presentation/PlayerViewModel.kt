@@ -333,6 +333,9 @@ constructor(
                 )
             },
             observeWindowMs = PROGRESS_RECOVERY_OBSERVE_WINDOW_MS,
+            nativeReadPending = {
+                (playerHolder.existingPlayer as? MPVPlayer)?.awaitingNativeNetworkRead() == true
+            },
             onExhausted = ::publishExhaustedPlaybackFailure,
             nextAttempt = watchdog::nextRecoveryAttempt,
             recoveryExhausted = {
@@ -782,6 +785,7 @@ constructor(
                 persistedResumeMs = persistedResumePositionMs(mediaItem?.mediaId, currentSourceId),
                 seekOwnsBuffering = seekSink.seekOwnsBuffering,
                 pendingEngineSeekMs = (active as? MPVPlayer)?.pendingRecoverySeekMs(),
+                nativeReadPending = (active as? MPVPlayer)?.awaitingNativeNetworkRead() == true,
             )
         val plan =
             watchdog.evaluate(
@@ -4715,6 +4719,7 @@ internal class ProgressRecoveryJobOwner(
     private val executeRetry:
         (PlayerProgressRecoveryRequest, PlayerViewModel.PlaybackRecovery) -> Unit,
     private val observeWindowMs: Long,
+    private val nativeReadPending: () -> Boolean = { false },
     /**
      * 重试预算真正耗尽（不是被取消 / 确认恢复）时回调，并交出本次恢复的会话键。
      *
@@ -4753,6 +4758,11 @@ internal class ProgressRecoveryJobOwner(
             while (isActive && request != null) {
                 val currentRequest = request
                 delay(currentRequest.delayMs)
+                while (
+                    nativeReadPending() && requestIsCurrent(currentRequest, expectedSeekBinding)
+                ) {
+                    delay(observeWindowMs)
+                }
                 if (
                     !isActive ||
                         !requestIsCurrent(
@@ -4765,8 +4775,13 @@ internal class ProgressRecoveryJobOwner(
                 }
                 executeRetry(currentRequest, recoveryTerminal)
                 expectedSeekBinding = currentSeekBinding()
-                delay(observeWindowMs)
-                if (!isActive) return@launch
+                do {
+                    delay(observeWindowMs)
+                    if (!isActive || !requestIsCurrent(currentRequest, expectedSeekBinding)) {
+                        cancel()
+                        return@launch
+                    }
+                } while (nativeReadPending())
                 request = nextAttempt(currentRequest)
                 if (request == null && recoveryExhausted()) {
                     onExhausted(recoverySessionKey)
@@ -4834,6 +4849,7 @@ internal data class PlaybackSessionInput(
     val persistedResumeMs: Long? = null,
     val seekOwnsBuffering: Boolean = false,
     val pendingEngineSeekMs: Long? = null,
+    val nativeReadPending: Boolean = false,
 )
 
 internal data class PlaybackSessionState(
@@ -4931,7 +4947,7 @@ internal object PlaybackSessionRules {
         // Let the seek confirmation deadline run before the general stall watchdog can reopen the
         // source.
         val progressAtMs =
-            if (progressed || input.seekOwnsBuffering) nowElapsedMs
+            if (progressed || input.seekOwnsBuffering || input.nativeReadPending) nowElapsedMs
             else next.lastProgressAtMs ?: nowElapsedMs
         next =
             next.copy(

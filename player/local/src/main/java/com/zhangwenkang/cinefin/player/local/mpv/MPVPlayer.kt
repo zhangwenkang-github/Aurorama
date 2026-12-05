@@ -318,7 +318,7 @@ class MPVPlayer(
                 return@post
             }
             done(
-                runCatching { mpvLib.command(command) }
+                runCatching { mpvLib.command(MpvPrepareCommands.withNativeReadDeadline(command)) }
                     .onFailure { Timber.w(it, "mpv 命令执行失败：%s", command.firstOrNull()) }
                     .getOrDefault(false)
             )
@@ -333,7 +333,14 @@ class MPVPlayer(
                     return@post
                 }
                 done(
-                    runCatching { mpvLib.commandForSource(command, actionGeneration).accepted }
+                    runCatching {
+                            mpvLib
+                                .commandForSource(
+                                    MpvPrepareCommands.withNativeReadDeadline(command),
+                                    actionGeneration,
+                                )
+                                .accepted
+                        }
                         .onFailure { Timber.w(it, "mpv source 命令执行失败：%s", command.firstOrNull()) }
                         .getOrDefault(false)
                 )
@@ -571,6 +578,15 @@ class MPVPlayer(
             when (property) {
                 "eof-reached" -> {
                     if (value && isPlayerReady) {
+                        // A truncated target range can reach demux EOF before confirming the seek.
+                        // Keep this item and its requested position for bounded recovery.
+                        val target = pendingRecoverySeekMs()
+                        if (
+                            target != null &&
+                                currentDurationMs?.let { target < it - MPV_SEEK_TOLERANCE_MS } ==
+                                    true
+                        )
+                            return@post
                         if (currentMediaItemIndex < (internalMediaItems.size - 1)) {
                             if (pauseAtEndOfMediaItems) {
                                 setPlayerStateAndNotifyIfChanged(
@@ -736,6 +752,7 @@ class MPVPlayer(
                     MpvEvent.MPV_EVENT_START_FILE ->
                         if (resolution?.replay == true) replayInitialCommands(epoch)
                     MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                        loadedReadEpoch = epoch
                         if (!isPlayerReady && initialSeekTo > 0 && initialSeekInFlight == null) {
                             dispatchInitialSeek(initialSeekTo)
                         }
@@ -780,6 +797,7 @@ class MPVPlayer(
                         seekEventRelay.onPlaybackRestartedEvent(restartedPositionMs)
                     }
                     MpvEvent.MPV_EVENT_END_FILE -> {
+                        loadedReadEpoch = null
                         val eofReached = mpvLib.getPropertyBoolean("eof-reached") == true
                         val withinWindow =
                             SystemClock.elapsedRealtime() < suppressEndFileErrorUntilMs
@@ -2556,6 +2574,28 @@ class MPVPlayer(
                 sourcePosition.sourceEpoch == sourceEpoch.get() &&
                 currentMediaItem != null
         }
+
+    private var loadedReadEpoch: Long? = null
+
+    internal fun awaitingNativeNetworkRead(): Boolean {
+        if (isPlayerReady && pendingRecoverySeekMs() == null) return false
+        val item = currentMediaItem ?: return false
+        if (!MpvPrepareCommands.usesNativeReadDeadline(mediaUri(item).toString())) return false
+        val epoch = sourceEpoch.get()
+        val opening =
+            synchronized(initialCommands) {
+                sourceStartInFlight?.let {
+                    it.epoch == epoch &&
+                        it.startObserved &&
+                        !it.drainInFlight &&
+                        !it.bootstrap &&
+                        pendingSourceStart == null &&
+                        attemptMatchesCurrentSourceLocked(it)
+                } == true
+            }
+        if (opening) return true
+        return loadedReadEpoch == epoch && mpvLib.getPropertyBoolean("demuxer-cache-idle") == false
+    }
 
     /** Destination of a seek still awaiting a restart on this native source. */
     internal fun pendingRecoverySeekMs(): Long? {

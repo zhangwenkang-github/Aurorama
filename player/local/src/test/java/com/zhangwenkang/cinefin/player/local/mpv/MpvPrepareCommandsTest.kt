@@ -8,6 +8,24 @@ import org.junit.Test
 
 class MpvPrepareCommandsTest {
     @Test
+    fun `file local read deadline preserves URL insertion index and other protocols`() {
+        val uri = "https://example.test/Videos/id/stream?Static=true&mediaSourceId=id"
+        val insert =
+            MpvPrepareCommands.withNativeReadDeadline(arrayOf("loadfile", uri, "insert-at", "2"))
+        assertArrayEquals(arrayOf("loadfile", uri, "insert-at", "2"), insert.take(4).toTypedArray())
+        assertTrue(insert.last().contains("reconnect_max_retries=1"))
+        for (url in
+            listOf(
+                "http://host/master.m3u8?Static=true",
+                "content://host/movie.mkv",
+                "https://host/live",
+            )) {
+            val command = arrayOf("loadfile", url, "replace")
+            assertArrayEquals(command, MpvPrepareCommands.withNativeReadDeadline(command))
+        }
+    }
+
+    @Test
     fun `fresh session at index zero keeps legacy loadfile replace then appends`() {
         val uris = listOf("u0", "u1", "u2", "u3")
 

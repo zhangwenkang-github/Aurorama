@@ -1017,6 +1017,43 @@ class PlayerProgressFallbackTest {
     }
 
     @Test
+    fun `slow native open after retry retains the attempt until the read ends`() = runBlocking {
+        val controller = PlayerProgressRecoveryController()
+        val first = present(controller.begin(recoveryInput())).copy(delayMs = 0)
+        var reading = false
+        var observations = 0
+        var retries = 0
+        var continued = 0
+        val owner =
+            ProgressRecoveryJobOwner(
+                scope = this,
+                currentSeekBinding = { null },
+                requestIsCurrent = { _, _ -> true },
+                executeRetry = { _, _ ->
+                    retries++
+                    reading = true
+                },
+                observeWindowMs = 1,
+                nativeReadPending = {
+                    if (reading && ++observations >= 4) reading = false
+                    reading
+                },
+                nextAttempt = {
+                    continued++
+                    null
+                },
+                onExhausted = {},
+                recoveryExhausted = { false },
+                releaseRecovery = {},
+            )
+        owner.start(first, recoveryTerminal())
+        kotlinx.coroutines.withTimeout(2_000) { while (owner.isActive) delay(1) }
+        assertEquals(1, retries)
+        assertEquals(4, observations)
+        assertEquals(1, continued)
+    }
+
+    @Test
     fun `progress recovery owner reports exhaustion exactly once`() = runBlocking {
         val controller = PlayerProgressRecoveryController()
         val first = present(controller.begin(recoveryInput()))
