@@ -55,6 +55,7 @@ import java.io.IOException
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -388,6 +389,54 @@ class PlayerSourceFailureRecoveryTest {
                     sourceAttempt = any(),
                 )
             }
+        }
+
+    @Test
+    fun `loading control pause survives source resolution and allows explicit resume`() =
+        runBlocking {
+            mockkConstructor(SparseBooleanArray::class)
+            justRun { anyConstructed<SparseBooleanArray>().append(any(), any()) }
+            every { anyConstructed<SparseBooleanArray>().get(any()) } returns false
+            val commands = Player.Commands.Builder().build()
+            var playingIntent = false
+            val harness = harness { active ->
+                every { active.availableCommands } returns commands
+                every { active.playWhenReady } answers { playingIntent }
+                every { active.playWhenReady = any() } answers { playingIntent = firstArg() }
+                every { active.play() } answers { playingIntent = true }
+                every { active.pause() } answers { playingIntent = false }
+            }
+            val gate = CompletableDeferred<PlayerItem>()
+            coEvery {
+                harness.playlistManager.getInitialItem(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } coAnswers { gate.await() }
+            val vm = harness.viewModel
+            vm.initializePlayer(
+                itemId = ITEM_ID,
+                itemKind = BaseItemKind.MOVIE.serialName,
+                startFromBeginning = false,
+                playbackSessionId = "buffering-pause",
+            )
+            pump(harness.dispatcher)
+            vm.requestLocalPlayback(false)
+            vm.rememberPlayWhenReady()
+            vm.restorePlayWhenReady()
+            gate.complete(PlayerItem("Fixture", ITEM_ID, "source", 0, "file:///movie.mp4"))
+            pump(harness.dispatcher)
+            assertEquals(1, harness.prepareCalls.get())
+            assertFalse("prepare must preserve the user's pause", playingIntent)
+            assertFalse(vm.uiState.value.playbackSession.pauseWhenReady)
+            vm.requestLocalPlayback(true)
+            assertTrue(playingIntent)
+            assertTrue(vm.uiState.value.playbackSession.pauseWhenReady)
         }
 
     @Test

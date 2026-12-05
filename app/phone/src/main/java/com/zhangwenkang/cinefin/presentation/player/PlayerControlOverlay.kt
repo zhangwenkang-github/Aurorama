@@ -744,6 +744,7 @@ private fun rememberPlayerRuntime(
 @Composable
 fun PlayerControlOverlay(
     player: Player,
+    onLocalPlayPause: (Boolean) -> Unit,
     /** W4-T8d SyncPlay 闸门：入组期间播放键只发组命令；null = 未装配（按原有直驱路径）。 */
     syncPlayGate: SyncPlayTransportGate? = null,
     /** W4-T8e：SyncPlay 会话源（入口面板 / 状态胶囊）；null = 未装配，入口不出现。 */
@@ -925,10 +926,8 @@ fun PlayerControlOverlay(
         val gate = syncPlayGate
         if (gate?.ownsTransport?.value == true) {
             gate.requestPlay(play)
-        } else if (play) {
-            player.play()
         } else {
-            player.pause()
+            onLocalPlayPause(play)
         }
     }
     val seekPending = uiState.seekState is SeekState.Seeking
@@ -1464,9 +1463,14 @@ fun PlayerControlOverlay(
                     )
                 }
 
-                if (playbackSession.loading && !chromeVisible) {
-                    PlayerBufferingIndicator(
-                        visible = true,
+                if (playbackSession.loading && !chromeVisible && !controls.locked && !panelOpen) {
+                    PlayerPlayKey(
+                        isPlaying = pausesPlayback,
+                        onClick = {
+                            controls.show()
+                            requestPlayPause(!pausesPlayback)
+                        },
+                        buffering = true,
                         modifier = Modifier.align(Alignment.Center),
                     )
                 }
@@ -1890,33 +1894,6 @@ private fun PlayerTopBar(
 
 // ---------- 中央 ----------
 
-/** 中央缓冲提示（反馈⑥）：传输键整体挪到左下角后，中央只保留一个轻量转圈， 其余面积完整让给画面与手势。 */
-@Composable
-private fun PlayerBufferingIndicator(visible: Boolean, modifier: Modifier = Modifier) {
-    val colors = LocalCinefinColors.current
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(CinefinMotion.Fast)),
-        exit = fadeOut(tween(CinefinMotion.Fast)),
-        modifier = modifier,
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier =
-                Modifier.size(64.dp)
-                    .clip(CinefinShapes.Full)
-                    .background(colors.scrim.copy(alpha = CinefinTokens.PlayerGlassAlpha))
-                    .border(1.dp, colors.glassBorder, CinefinShapes.Full),
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(30.dp),
-                color = colors.onSurface,
-                strokeWidth = 2.dp,
-            )
-        }
-    }
-}
-
 /**
  * 主播放键（W17 反馈④：与其它覆盖键统一到同一套玻璃底 / 描边语言）。
  *
@@ -1931,6 +1908,7 @@ internal fun PlayerPlayKey(
     onClick: () -> Unit,
     size: Dp = 56.dp,
     buffering: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val colors = LocalCinefinColors.current
     val playPauseLabel = stringResource(PlayerR.string.player_controls_play_pause)
@@ -1955,7 +1933,8 @@ internal fun PlayerPlayKey(
     Box(
         contentAlignment = Alignment.Center,
         modifier =
-            Modifier.size(size)
+            modifier
+                .size(size)
                 .graphicsLayer {
                     val scale = if (pressed) 0.94f else 1f
                     scaleX = scale

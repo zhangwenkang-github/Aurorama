@@ -452,6 +452,7 @@ class PlayerActivity : BasePlayerActivity() {
                 }
                 PlayerControlOverlay(
                     player = controlPlayer,
+                    onLocalPlayPause = viewModel::requestLocalPlayback,
                     // W4-T8d SyncPlay 闸门：入组期间播放键改发组命令
                     syncPlayGate = syncPlay.gate,
                     // W4-T8e：SyncPlay 面板与状态胶囊（提示条文案由本页计时）

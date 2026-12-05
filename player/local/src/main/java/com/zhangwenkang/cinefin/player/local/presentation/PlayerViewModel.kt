@@ -1187,7 +1187,7 @@ constructor(
             // 必须在 setMediaItems 之后：媒体项集齐才会生成 shuffle 顺序，随机档才能真正排到队列上。
             applySavedPlaybackMode()
             player.prepare()
-            player.play()
+            player.playWhenReady = playWhenReady
             // 相位保持 PREPARING，直到出画面（fileLoaded 置位）才转 READY：起播窗口到那时才结束
             // 起播之后再补全整剧队列（用户反馈：队列面板只显示当前一集）
             fillQueueInBackgroundAfterSeriesExpansion()
@@ -1232,6 +1232,13 @@ constructor(
                     fillQueueInBackground()
                 }
             }
+    }
+
+    fun requestLocalPlayback(play: Boolean) {
+        val active = playerAccess.existingPlayer() ?: return
+        playWhenReady = play
+        active.playWhenReady = play
+        refreshPlaybackSession()
     }
 
     // Restore background playback state without overwriting the startup intent window.
