@@ -43,6 +43,11 @@ import java.nio.file.Files
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.Response
+import org.jellyfin.sdk.api.operations.UserLibraryApi
+import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.BaseItemKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -242,6 +247,62 @@ class CatalogReadersContractTest {
             assertEquals(0, online.homeCalls)
             assertAvailableScope(OFFLINE_SCOPE, dynamic.home(homeQuery(OFFLINE_SCOPE)))
             assertEquals(1, offline.homeCalls)
+        }
+
+    @Test
+    fun `movie rereads after playback invalidates an in-flight detail in the same scope`() =
+        runBlocking {
+            val directory = Files.createTempDirectory("catalog-movie-invalidation").toFile()
+            try {
+                val userLibraryApi = mockk<UserLibraryApi>()
+                val api =
+                    mockk<JellyfinApi>(relaxed = true).apply {
+                        every { userId } returns USER_ID
+                        every { this@apply.api } returns mockk<ApiClient>(relaxed = true)
+                        every { this@apply.userLibraryApi } returns userLibraryApi
+                    }
+                val database =
+                    mockk<ServerDatabaseDao>(relaxed = true).apply {
+                        coEvery { getUser(USER_ID) } returns user(USER_ID)
+                        coEvery { getServerCurrentUser(SERVER_ID) } returns user(USER_ID)
+                        coEvery { getServerCurrentAddress(SERVER_ID) } returns address()
+                        coEvery { getSources(ITEM_ID) } returns emptyList()
+                    }
+                val repository =
+                    JellyfinRepositoryImpl(
+                        context = mockk<Context>(relaxed = true),
+                        jellyfinApi = api,
+                        database = database,
+                        appPreferences = preferences(offline = false),
+                        localLibrary =
+                            mockk<LocalLibraryRepository>(relaxed = true).apply {
+                                coEvery { syntheticMovie(ITEM_ID) } returns null
+                            },
+                        metadataSnapshotStore = MetadataSnapshotStore(directory),
+                        originApiFactory = { api },
+                    )
+
+                var fetches = 0
+                coEvery { userLibraryApi.getItem(ITEM_ID, USER_ID) } coAnswers
+                    {
+                        if (++fetches == 1) repository.invalidateMetadataCache()
+                        val title = if (fetches == 1) "discarded detail" else "current detail"
+                        mockk<Response<BaseItemDto>>().apply {
+                            every { content } returns
+                                BaseItemDto(id = ITEM_ID, name = title, type = BaseItemKind.MOVIE)
+                        }
+                    }
+
+                val result = repository.movie(CatalogMovieQuery(ITEM_ID, ONLINE_SCOPE))
+                assertAvailableScope(ONLINE_SCOPE, result)
+                assertEquals(
+                    "current detail",
+                    (result as CatalogReadOutcome.Available).snapshot.value.name,
+                )
+                assertEquals(2, fetches)
+            } finally {
+                directory.deleteRecursively()
+            }
         }
 
     @Test
