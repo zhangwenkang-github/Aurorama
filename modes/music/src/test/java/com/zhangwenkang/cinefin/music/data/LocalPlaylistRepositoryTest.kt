@@ -60,6 +60,36 @@ class LocalPlaylistRepositoryTest {
     }
 
     @Test
+    fun copiedPlaylistEditsDoNotChangeTheSourcePlaylist() = runBlocking {
+        val storage = FakeLocalPlaylistStorage()
+        val repository = LocalPlaylistRepositoryImpl(storage)
+        val copyId = UUID.fromString("00000000-0000-0000-0000-000000000304")
+        val sourceTracks = listOf(serverTrack(itemId), serverTrack(itemId))
+        repository.createWithTracks(playlistId, "Source", sourceTracks, now = 1)
+
+        assertEquals(
+            2,
+            repository.createWithTracks(copyId, "Source（2）", sourceTracks, now = 2),
+        )
+        assertTrue(repository.rename(copyId, "Independent", now = 3))
+        val copyEntries = repository.entries(copyId.toString()).firstValue()
+        assertTrue(repository.remove(copyId, setOf(copyEntries.first().entryId)))
+
+        assertEquals(
+            "Source",
+            repository.playlists.firstValue().single { it.id == playlistId }.name,
+        )
+        assertEquals(
+            sourceTracks.map { it.ref },
+            repository.entries(playlistId.toString()).firstValue().map { it.track.ref },
+        )
+        assertEquals(
+            listOf(sourceTracks.last().ref),
+            repository.entries(copyId.toString()).firstValue().map { it.track.ref },
+        )
+    }
+
+    @Test
     fun sameUuidAcrossNamespaces_isStoredSeparately() = runBlocking {
         val storage = FakeLocalPlaylistStorage()
         val repository = LocalPlaylistRepositoryImpl(storage)

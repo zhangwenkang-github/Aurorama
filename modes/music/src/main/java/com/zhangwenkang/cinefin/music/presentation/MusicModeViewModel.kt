@@ -14,6 +14,8 @@ import com.zhangwenkang.cinefin.models.FindroidSourceType
 import com.zhangwenkang.cinefin.music.data.LocalPlaylist
 import com.zhangwenkang.cinefin.music.data.LocalPlaylistEntry
 import com.zhangwenkang.cinefin.music.data.LocalPlaylistRepositoryImpl
+import com.zhangwenkang.cinefin.music.data.LocalPlaylistTrack
+import com.zhangwenkang.cinefin.music.data.LocalPlaylistUploadPlan
 import com.zhangwenkang.cinefin.music.data.MusicAlbum
 import com.zhangwenkang.cinefin.music.data.MusicArtist
 import com.zhangwenkang.cinefin.music.data.MusicAutoDjController
@@ -39,6 +41,7 @@ import com.zhangwenkang.cinefin.music.data.PlaylistExchangeException
 import com.zhangwenkang.cinefin.music.data.ServerPlaylistCreateOutcome
 import com.zhangwenkang.cinefin.music.data.SongMetadataRefreshResult
 import com.zhangwenkang.cinefin.music.data.TrackRef
+import com.zhangwenkang.cinefin.music.data.confirmedLocalPlaylistCopyCount
 import com.zhangwenkang.cinefin.music.data.groupAlbums
 import com.zhangwenkang.cinefin.music.data.groupArtists
 import com.zhangwenkang.cinefin.music.data.isLocalPlaybackUri
@@ -69,8 +72,11 @@ import com.zhangwenkang.cinefin.music.data.musicQueueFillBatches
 import com.zhangwenkang.cinefin.music.data.musicQueueInsertAt
 import com.zhangwenkang.cinefin.music.data.musicQueueRemoveAt
 import com.zhangwenkang.cinefin.music.data.next
+import com.zhangwenkang.cinefin.music.data.planLocalPlaylistUpload
 import com.zhangwenkang.cinefin.music.data.projectLocalPlaylistTrack
 import com.zhangwenkang.cinefin.music.data.reparsedForPlayback
+import com.zhangwenkang.cinefin.music.data.serverPlaylistTracksForLocalCopy
+import com.zhangwenkang.cinefin.music.data.suggestedPlaylistCopyName
 import com.zhangwenkang.cinefin.music.data.toLocalMusicSong
 import com.zhangwenkang.cinefin.music.data.toLocalPlaylistTrack
 import com.zhangwenkang.cinefin.music.data.toRepeatMode
@@ -257,6 +263,15 @@ constructor(
     private val playlistWriteFeedbackChannel = Channel<PlaylistWriteFeedback>(Channel.BUFFERED)
     internal val playlistWriteFeedback = playlistWriteFeedbackChannel.receiveAsFlow()
 
+    private val _playlistCopyState = MutableStateFlow<PlaylistCopyUiState?>(null)
+    internal val playlistCopyState: StateFlow<PlaylistCopyUiState?> =
+        _playlistCopyState.asStateFlow()
+    private val playlistCopyFeedbackChannel = Channel<PlaylistCopyFeedback>(Channel.BUFFERED)
+    internal val playlistCopyFeedback = playlistCopyFeedbackChannel.receiveAsFlow()
+    private var playlistCopyPrepareJob: Job? = null
+    private var playlistCopyGeneration: Long = 0L
+    private var preparedPlaylistCopy: PreparedPlaylistCopy? = null
+
     /** W5-T8（MUSIC-48）：播放失败（重试仍失败 / 本地文件不可用）→ 音乐页非阻塞 snackbar。 */
     private val playbackFailureChannel = Channel<MusicPlaybackFailure>(Channel.BUFFERED)
     val playbackFailures = playbackFailureChannel.receiveAsFlow()
@@ -348,6 +363,27 @@ constructor(
         /** W3-T14：「建议」Tab 三段的展示数据（空段已隐藏）。 */
         internal val suggestionSections: List<MusicSuggestionSection>
             get() = musicSuggestionSections(songs, recentPlayedAt)
+    }
+
+    private sealed interface PreparedPlaylistCopy {
+        val source: MusicPlaylist
+        val scope: PlaylistCopyScope
+        val suggestedName: String
+
+        data class UploadLocal(
+            override val source: MusicPlaylist,
+            override val scope: PlaylistCopyScope,
+            override val suggestedName: String,
+            val entries: List<LocalPlaylistEntry>,
+            val plan: LocalPlaylistUploadPlan,
+        ) : PreparedPlaylistCopy
+
+        data class SaveLocal(
+            override val source: MusicPlaylist,
+            override val scope: PlaylistCopyScope,
+            override val suggestedName: String,
+            val tracks: List<LocalPlaylistTrack>,
+        ) : PreparedPlaylistCopy
     }
 
     private val _uiState = MutableStateFlow(UiState())
@@ -2700,6 +2736,357 @@ constructor(
                     )
                 )
             }
+        }
+    }
+
+    /**
+     * P02：先只读准备复制计划和名称建议，确认前不产生任何写请求。
+     *
+     * 每次准备递增代次并取消旧任务，避免来源 A 的迟到读取覆盖用户随后选择的来源 B。
+     */
+    fun preparePlaylistCopy(source: MusicPlaylist) {
+        val currentCopy = _playlistCopyState.value
+        if (currentCopy is PlaylistCopyUiState.Review && currentCopy.submitting) return
+        playlistCopyPrepareJob?.cancel()
+        preparedPlaylistCopy = null
+        val requestGeneration = ++playlistCopyGeneration
+        val direction = playlistCopyDirection(source.kind)
+        _playlistCopyState.value =
+            PlaylistCopyUiState.Loading(sourceName = source.name, direction = direction)
+        playlistCopyPrepareJob = viewModelScope.launch {
+            try {
+                val scope =
+                    currentPlaylistCopyScope() ?: throw IllegalStateException("尚未登录当前服务器，未执行复制")
+                val prepared =
+                    when (source.kind) {
+                        MusicPlaylistKind.LOCAL -> prepareLocalPlaylistForUpload(source, scope)
+                        MusicPlaylistKind.SERVER -> prepareServerPlaylistForLocalCopy(source, scope)
+                    }
+                if (requestGeneration != playlistCopyGeneration) return@launch
+                requirePlaylistCopyScope(prepared.scope)
+                preparedPlaylistCopy = prepared
+                _playlistCopyState.value = prepared.toUiState()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (requestGeneration != playlistCopyGeneration) return@launch
+                preparedPlaylistCopy = null
+                _playlistCopyState.value = null
+                playlistCopyFeedbackChannel.send(
+                    PlaylistCopyFeedback(
+                        error.message?.takeIf { it.isNotBlank() } ?: "无法准备歌单副本，请稍后重试"
+                    )
+                )
+            }
+        }
+    }
+
+    fun updatePlaylistCopyName(name: String) {
+        _playlistCopyState.update { state ->
+            if (state is PlaylistCopyUiState.Review && !state.submitting) {
+                state.copy(name = name)
+            } else {
+                state
+            }
+        }
+    }
+
+    fun dismissPlaylistCopy() {
+        val state = _playlistCopyState.value
+        if (state is PlaylistCopyUiState.Review && state.submitting) return
+        playlistCopyGeneration++
+        playlistCopyPrepareJob?.cancel()
+        playlistCopyPrepareJob = null
+        preparedPlaylistCopy = null
+        _playlistCopyState.value = null
+    }
+
+    /**
+     * P02：确认后才写目标侧。
+     *
+     * `submitting` 在启动协程前同步置位，双击或重复返回都只会产生一次写请求。成功只来自目标侧严格回读。
+     */
+    fun confirmPlaylistCopy() {
+        val review = _playlistCopyState.value as? PlaylistCopyUiState.Review ?: return
+        if (!review.canConfirm) return
+        val prepared = preparedPlaylistCopy ?: return
+        val normalizedName = review.name.trim()
+        if (normalizedName.isEmpty()) return
+        _playlistCopyState.value = review.copy(name = normalizedName, submitting = true)
+        viewModelScope.launch {
+            try {
+                requirePlaylistCopyScope(prepared.scope)
+                val message =
+                    when (prepared) {
+                        is PreparedPlaylistCopy.UploadLocal ->
+                            copyLocalPlaylistToServer(prepared, normalizedName)
+                        is PreparedPlaylistCopy.SaveLocal ->
+                            copyServerPlaylistLocally(prepared, normalizedName)
+                    }
+                preparedPlaylistCopy = null
+                _playlistCopyState.value = null
+                playlistCopyFeedbackChannel.send(PlaylistCopyFeedback(message))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                preparedPlaylistCopy = null
+                _playlistCopyState.value = null
+                playlistCopyFeedbackChannel.send(
+                    PlaylistCopyFeedback(
+                        error.message?.takeIf { it.isNotBlank() } ?: "歌单复制失败，未报告成功"
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun prepareLocalPlaylistForUpload(
+        source: MusicPlaylist,
+        scope: PlaylistCopyScope,
+    ): PreparedPlaylistCopy.UploadLocal {
+        if (_uiState.value.offline) {
+            throw IllegalStateException("离线模式不能上传到服务器")
+        }
+        if (!canWriteServerPlaylists.value) {
+            throw IllegalStateException("当前账户没有创建服务器歌单的权限")
+        }
+        val localPlaylists = localPlaylistRepository.playlists.first()
+        if (localPlaylists.none { it.id == source.id }) {
+            throw IllegalStateException("本地歌单已不存在，未执行上传")
+        }
+        val entries = localPlaylistRepository.entries(source.id.toString()).first()
+        val candidateItemIds =
+            entries
+                .mapNotNull { entry ->
+                    (entry.track.ref as? TrackRef.Server)
+                        ?.takeIf { ref ->
+                            ref.serverId == scope.serverId && ref.userId == scope.userId
+                        }
+                        ?.itemId
+                }
+                .distinct()
+        val visibleItemIds =
+            if (candidateItemIds.isEmpty()) {
+                emptySet()
+            } else {
+                repository.resolveVisibleServerPlaylistItemIds(
+                    itemIds = candidateItemIds,
+                    libraryId = scope.libraryId,
+                ) ?: throw IllegalStateException("无法读取当前服务器曲目可见性，未执行上传")
+            }
+        val plan =
+            planLocalPlaylistUpload(
+                entries = entries,
+                currentServerId = scope.serverId,
+                currentUserId = scope.userId,
+                visibleItemIds = visibleItemIds,
+            )
+        val suggestedName =
+            if (plan.itemIds.isEmpty()) {
+                source.name
+            } else {
+                val targetNames =
+                    repository
+                        .getPlaylists(forceRefresh = true)
+                        .filter { playlist -> playlist.kind == MusicPlaylistKind.SERVER }
+                        .mapTo(mutableSetOf(), MusicPlaylist::name)
+                suggestedPlaylistCopyName(source.name, targetNames)
+            }
+        return PreparedPlaylistCopy.UploadLocal(
+            source = source,
+            scope = scope,
+            suggestedName = suggestedName,
+            entries = entries,
+            plan = plan,
+        )
+    }
+
+    private suspend fun prepareServerPlaylistForLocalCopy(
+        source: MusicPlaylist,
+        scope: PlaylistCopyScope,
+    ): PreparedPlaylistCopy.SaveLocal {
+        val songs = repository.getPlaylistSongs(source.id)
+        val tracks =
+            serverPlaylistTracksForLocalCopy(
+                songs = songs,
+                currentServerId = scope.serverId,
+                currentUserId = scope.userId,
+            ) ?: throw IllegalStateException("服务器曲目身份与当前账户作用域不一致，未执行复制")
+        val targetNames =
+            localPlaylistRepository.playlists.first().mapTo(mutableSetOf(), LocalPlaylist::name)
+        val suggestedName = suggestedPlaylistCopyName(source.name, targetNames)
+        return PreparedPlaylistCopy.SaveLocal(
+            source = source,
+            scope = scope,
+            suggestedName = suggestedName,
+            tracks = tracks,
+        )
+    }
+
+    private suspend fun copyLocalPlaylistToServer(
+        prepared: PreparedPlaylistCopy.UploadLocal,
+        targetName: String,
+    ): String {
+        val latestEntries = localPlaylistRepository.entries(prepared.source.id.toString()).first()
+        val expectedRefs = prepared.entries.map { it.track.ref }
+        if (latestEntries.map { it.track.ref } != expectedRefs) {
+            throw IllegalStateException("本地歌单内容已变化，请重新打开上传")
+        }
+        val visibleItemIds =
+            repository.resolveVisibleServerPlaylistItemIds(
+                itemIds = prepared.plan.itemIds.distinct(),
+                libraryId = prepared.scope.libraryId,
+            ) ?: throw IllegalStateException("无法再次确认服务器曲目可见性，未执行上传")
+        if (prepared.plan.itemIds.any { itemId -> itemId !in visibleItemIds }) {
+            throw IllegalStateException("可上传曲目已变化，请重新打开上传")
+        }
+        val normalizedName =
+            normalizedServerPlaylistName(targetName) ?: throw IllegalStateException("歌单名不能为空")
+        requirePlaylistCopyScope(prepared.scope)
+        return when (
+            val outcome = repository.createServerPlaylist(normalizedName, prepared.plan.itemIds)
+        ) {
+            is ServerPlaylistCreateOutcome.Created -> {
+                val readback =
+                    readConfirmedServerPlaylistAppend(
+                        playlistId = outcome.playlistId,
+                        before = emptyList(),
+                        requestedItemIds = prepared.plan.itemIds,
+                    )
+                refreshServerPlaylists()
+                if (readback == null) {
+                    playlistCopyUnconfirmedMessage(
+                        direction = PlaylistCopyDirection.UPLOAD_TO_SERVER,
+                        sourceName = prepared.source.name,
+                        targetName = normalizedName,
+                        requestedCount = prepared.plan.itemIds.size,
+                    )
+                } else {
+                    playlistCopySuccessMessage(
+                        direction = PlaylistCopyDirection.UPLOAD_TO_SERVER,
+                        sourceName = prepared.source.name,
+                        targetName = normalizedName,
+                        actualCount = readback.addedCount,
+                    )
+                }
+            }
+            is ServerPlaylistCreateOutcome.Failed ->
+                throw IllegalStateException(outcome.failure.writeErrorMessage("无法创建服务器歌单副本"))
+        }
+    }
+
+    private suspend fun copyServerPlaylistLocally(
+        prepared: PreparedPlaylistCopy.SaveLocal,
+        targetName: String,
+    ): String {
+        val latestSongs = repository.getPlaylistSongs(prepared.source.id)
+        if (
+            latestSongs.map(MusicSong::itemId) !=
+                prepared.tracks.map { track ->
+                    when (val ref = track.ref) {
+                        is TrackRef.Server -> ref.itemId
+                        is TrackRef.Local -> ref.itemId
+                        is TrackRef.Unresolved -> ref.placeholderKey
+                    }
+                }
+        ) {
+            throw IllegalStateException("服务器歌单内容已变化，请重新打开保存")
+        }
+        val latestTracks =
+            serverPlaylistTracksForLocalCopy(
+                songs = latestSongs,
+                currentServerId = prepared.scope.serverId,
+                currentUserId = prepared.scope.userId,
+            ) ?: throw IllegalStateException("服务器歌单作用域已变化，未执行保存")
+        requirePlaylistCopyScope(prepared.scope)
+        val playlistId = UUID.randomUUID()
+        val actualWritten =
+            localPlaylistRepository.createWithTracks(
+                id = playlistId,
+                name = targetName,
+                tracks = latestTracks,
+            ) ?: throw IllegalStateException("本地歌单写入失败，未创建副本")
+        val readback =
+            try {
+                val saved =
+                    localPlaylistRepository.playlists.first().singleOrNull { it.id == playlistId }
+                if (saved?.name == targetName && saved.entryCount == latestTracks.size) {
+                    localPlaylistRepository.entries(playlistId.toString()).first()
+                } else {
+                    null
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        val confirmedCount = readback?.let { entries ->
+            confirmedLocalPlaylistCopyCount(
+                entries = entries,
+                expectedRefs = latestTracks.map(LocalPlaylistTrack::ref),
+            )
+        }
+        if (confirmedCount == null || confirmedCount != actualWritten) {
+            return playlistCopyUnconfirmedMessage(
+                direction = PlaylistCopyDirection.SAVE_LOCALLY,
+                sourceName = prepared.source.name,
+                targetName = targetName.trim(),
+                requestedCount = latestTracks.size,
+            )
+        }
+        return playlistCopySuccessMessage(
+            direction = PlaylistCopyDirection.SAVE_LOCALLY,
+            sourceName = prepared.source.name,
+            targetName = targetName.trim(),
+            actualCount = confirmedCount,
+        )
+    }
+
+    private fun currentPlaylistCopyScope(): PlaylistCopyScope? {
+        val serverId =
+            appPreferences.getValue(appPreferences.currentServer)?.takeIf { it.isNotBlank() }
+                ?: return null
+        val userId = runCatching { jellyfinRepository.getUserId() }.getOrNull() ?: return null
+        return PlaylistCopyScope(
+            serverId = serverId,
+            userId = userId,
+            libraryId = selectedMusicLibraryId(),
+        )
+    }
+
+    private fun requirePlaylistCopyScope(prepared: PlaylistCopyScope) {
+        if (!playlistCopyScopeMatches(prepared, currentPlaylistCopyScope())) {
+            throw IllegalStateException("服务器、账户或音乐库已切换，未执行歌单复制")
+        }
+    }
+
+    private fun PreparedPlaylistCopy.toUiState(): PlaylistCopyUiState {
+        val direction = playlistCopyDirection(source.kind)
+        return when (this) {
+            is PreparedPlaylistCopy.UploadLocal ->
+                if (plan.uploadableCount == 0) {
+                    PlaylistCopyUiState.Blocked(
+                        sourceName = source.name,
+                        direction = direction,
+                        reason = plan.emptyReason ?: "没有可上传的曲目",
+                    )
+                } else {
+                    PlaylistCopyUiState.Review(
+                        sourceName = source.name,
+                        direction = direction,
+                        name = suggestedName,
+                        itemCount = plan.uploadableCount,
+                        skipped = plan.skipped,
+                    )
+                }
+            is PreparedPlaylistCopy.SaveLocal ->
+                PlaylistCopyUiState.Review(
+                    sourceName = source.name,
+                    direction = direction,
+                    name = suggestedName,
+                    itemCount = tracks.size,
+                    skipped = emptyList(),
+                )
         }
     }
 

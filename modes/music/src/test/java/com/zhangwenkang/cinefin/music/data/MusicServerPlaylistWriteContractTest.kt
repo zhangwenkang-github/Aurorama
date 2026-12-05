@@ -199,6 +199,7 @@ class MusicServerPlaylistWriteContractTest {
             playlistsApi.getPlaylistItems(
                 PLAYLIST_ID,
                 USER_ID,
+                startIndex = 0,
                 limit = any(),
                 fields = any(),
                 enableImages = true,
@@ -293,6 +294,127 @@ class MusicServerPlaylistWriteContractTest {
                 LIBRARY_ID,
             )
         )
+    }
+
+    @Test
+    fun `部分可见校验返回当前账户可见集合供混合歌单预览`() = runBlocking {
+        coEvery {
+            itemsApi.getItems(
+                USER_ID,
+                parentId = LIBRARY_ID,
+                ids = any(),
+                includeItemTypes = listOf(BaseItemKind.AUDIO),
+                recursive = true,
+                limit = any(),
+            )
+        } returns
+            Response(
+                BaseItemDtoQueryResult(
+                    items =
+                        listOf(
+                            songDto(ITEM_ID, "first"),
+                            songDto(OTHER_ITEM_ID, "second"),
+                        ),
+                    totalRecordCount = 2,
+                    startIndex = 0,
+                ),
+                200,
+                emptyMap(),
+            )
+
+        val visible =
+            repository.resolveVisibleServerPlaylistItemIds(
+                itemIds = listOf(ITEM_ID, OTHER_ITEM_ID, ITEM_ID),
+                libraryId = LIBRARY_ID,
+            )
+
+        assertEquals(setOf(ITEM_ID, OTHER_ITEM_ID), visible)
+    }
+
+    @Test
+    fun `服务器歌单读取分页并保持跨页重复顺序`() = runBlocking {
+        coEvery {
+            playlistsApi.getPlaylistItems(
+                PLAYLIST_ID,
+                USER_ID,
+                startIndex = 0,
+                limit = any(),
+                fields = any(),
+                enableImages = true,
+                enableUserData = true,
+            )
+        } returns
+            Response(
+                BaseItemDtoQueryResult(
+                    items =
+                        listOf(
+                            songDto(ITEM_ID, "first"),
+                            songDto(OTHER_ITEM_ID, "second"),
+                        ),
+                    totalRecordCount = 4,
+                    startIndex = 0,
+                ),
+                200,
+                emptyMap(),
+            )
+        coEvery {
+            playlistsApi.getPlaylistItems(
+                PLAYLIST_ID,
+                USER_ID,
+                startIndex = 2,
+                limit = any(),
+                fields = any(),
+                enableImages = true,
+                enableUserData = true,
+            )
+        } returns
+            Response(
+                BaseItemDtoQueryResult(
+                    items =
+                        listOf(
+                            songDto(ITEM_ID, "first replay"),
+                            songDto(CREATED_PLAYLIST_ID, "third"),
+                        ),
+                    totalRecordCount = 4,
+                    startIndex = 2,
+                ),
+                200,
+                emptyMap(),
+            )
+
+        val songs = repository.getPlaylistSongs(PLAYLIST_ID)
+
+        assertEquals(
+            listOf(ITEM_ID, OTHER_ITEM_ID, ITEM_ID, CREATED_PLAYLIST_ID),
+            songs.map(MusicSong::itemId),
+        )
+        assertEquals(4, songs.map { it.playlistSelectionKey() }.toSet().size)
+    }
+
+    @Test
+    fun truncatedPlaylistCannotBeCopied() = runBlocking {
+        coEvery {
+            playlistsApi.getPlaylistItems(
+                PLAYLIST_ID,
+                USER_ID,
+                startIndex = any(),
+                limit = any(),
+                fields = any(),
+                enableImages = true,
+                enableUserData = true,
+            )
+        } returnsMany
+            listOf(
+                Response(
+                    BaseItemDtoQueryResult(listOf(songDto(ITEM_ID, "first")), 2, 0),
+                    200,
+                    emptyMap(),
+                ),
+                Response(BaseItemDtoQueryResult(emptyList(), 2, 1), 200, emptyMap()),
+            )
+
+        val error = runCatching { repository.getPlaylistSongs(PLAYLIST_ID) }.exceptionOrNull()
+        assertTrue("A partial page must fail the read", error is IOException)
     }
 
     private fun songDto(id: UUID, name: String): BaseItemDto =

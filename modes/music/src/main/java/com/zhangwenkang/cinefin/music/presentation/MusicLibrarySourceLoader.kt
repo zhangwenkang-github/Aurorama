@@ -126,7 +126,8 @@ internal fun visibleMusicSongs(
 }
 
 internal fun MusicModeViewModel.UiState.waitingForMusicTab(): Boolean =
-    loading && detail == null &&
+    loading &&
+        detail == null &&
         when (tab) {
             MusicTab.PLAYLISTS -> !playlistsLoaded && playlists.isEmpty()
             else -> !libraryLoaded

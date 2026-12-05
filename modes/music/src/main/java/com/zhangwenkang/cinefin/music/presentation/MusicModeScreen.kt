@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -171,6 +173,7 @@ import com.zhangwenkang.cinefin.music.data.MusicPlaylist
 import com.zhangwenkang.cinefin.music.data.MusicPlaylistKind
 import com.zhangwenkang.cinefin.music.data.MusicSong
 import com.zhangwenkang.cinefin.music.data.PlaylistExchangeAdapter
+import com.zhangwenkang.cinefin.music.data.label
 import com.zhangwenkang.cinefin.player.core.domain.models.MusicQueue
 import com.zhangwenkang.cinefin.player.core.domain.models.PlayerItem
 import com.zhangwenkang.cinefin.player.local.domain.SleepTimerController
@@ -287,6 +290,7 @@ fun MusicModeScreen(
     val songDownloadState by viewModel.downloadState.collectAsState()
     val batchSelection by viewModel.batchSelection.collectAsState()
     val canWriteServerPlaylists by viewModel.canWriteServerPlaylists.collectAsState()
+    val playlistCopyState by viewModel.playlistCopyState.collectAsState()
     var queueSheetOpen by rememberSaveable { mutableStateOf(false) }
     var sleepSheetOpen by rememberSaveable { mutableStateOf(false) }
     var effectsSheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -528,6 +532,11 @@ fun MusicModeScreen(
         }
     }
     LaunchedEffect(viewModel) {
+        viewModel.playlistCopyFeedback.collect { feedback ->
+            snackbarHostState.showSnackbar(feedback.message)
+        }
+    }
+    LaunchedEffect(viewModel) {
         viewModel.playlistExportReady.collect { export ->
             pendingExport = export
             try {
@@ -751,6 +760,7 @@ fun MusicModeScreen(
                                 },
                                 onExportLocalPlaylist = viewModel::exportLocalPlaylist,
                                 onPlayAllPlaylist = viewModel::playCurrentPlaylist,
+                                onCopyPlaylist = viewModel::preparePlaylistCopy,
                             )
                         else ->
                             LibraryPane(
@@ -796,6 +806,7 @@ fun MusicModeScreen(
                                     deletePlaylistDialogIsServer = true
                                 },
                                 onPlayAllPlaylist = viewModel::playPlaylist,
+                                onCopyPlaylist = viewModel::preparePlaylistCopy,
                                 onImportLocalPlaylist = {
                                     try {
                                         importPlaylistLauncher.launch(
@@ -1350,6 +1361,15 @@ fun MusicModeScreen(
             }
         }
 
+        playlistCopyState?.let { copyState ->
+            PlaylistCopyDialog(
+                state = copyState,
+                onNameChange = viewModel::updatePlaylistCopyName,
+                onConfirm = viewModel::confirmPlaylistCopy,
+                onDismiss = viewModel::dismissPlaylistCopy,
+            )
+        }
+
         val songsToAdd = pendingPlaylistSongs
         val canCreateServerPlaylist =
             songsToAdd?.let { songs ->
@@ -1463,6 +1483,129 @@ private fun PlaylistNameDialog(
                 variant = CinefinButtonVariant.Text,
                 size = CinefinButtonSize.Small,
             )
+        },
+    )
+}
+
+@Composable
+private fun PlaylistCopyDialog(
+    state: PlaylistCopyUiState,
+    onNameChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val review = state as? PlaylistCopyUiState.Review
+    val busy = review?.submitting == true
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(state.direction.title) },
+        text = {
+            when (state) {
+                is PlaylistCopyUiState.Loading ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space3),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        Text(
+                            text = "正在读取《${state.sourceName}》…",
+                            style = CinefinType.BodyMedium,
+                        )
+                    }
+                is PlaylistCopyUiState.Blocked ->
+                    Text(text = state.reason, style = CinefinType.BodyMedium)
+                is PlaylistCopyUiState.Review ->
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
+                    ) {
+                        item(key = "playlist-copy-name-and-summary") {
+                            Column {
+                                OutlinedTextField(
+                                    value = state.name,
+                                    onValueChange = onNameChange,
+                                    label = { Text("歌单名") },
+                                    singleLine = true,
+                                    enabled = !state.submitting,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(CinefinSpacing.Space3))
+                                Text(
+                                    text =
+                                        when (state.direction) {
+                                            PlaylistCopyDirection.UPLOAD_TO_SERVER ->
+                                                if (state.skipped.isEmpty()) {
+                                                    "可上传 ${state.itemCount} 首，曲序和重复项将保留。"
+                                                } else {
+                                                    "可上传 ${state.itemCount} 首；未匹配 ${state.skipped.size} 首。"
+                                                }
+                                            PlaylistCopyDirection.SAVE_LOCALLY ->
+                                                "将按服务器顺序保存 ${state.itemCount} 首，重复项会保留。"
+                                        },
+                                    style = CinefinType.BodyMedium,
+                                )
+                            }
+                        }
+                        if (state.skipped.isNotEmpty()) {
+                            item(key = "playlist-copy-skipped-heading") {
+                                Text(
+                                    text = "未匹配曲目",
+                                    style = CinefinType.LabelMedium,
+                                )
+                            }
+                            itemsIndexed(
+                                items = state.skipped,
+                                key = { index, skipped ->
+                                    "$index-${skipped.position}-${skipped.reason.name}"
+                                },
+                            ) { _, skipped ->
+                                Text(
+                                    text =
+                                        listOfNotNull(
+                                                "${skipped.position}. ${skipped.displayName}",
+                                                skipped.artist?.takeIf { it.isNotBlank() },
+                                                skipped.reason.label(),
+                                            )
+                                            .joinToString(" · "),
+                                    style = CinefinType.BodySmall,
+                                )
+                            }
+                        }
+                    }
+            }
+        },
+        confirmButton = {
+            when (state) {
+                is PlaylistCopyUiState.Blocked ->
+                    CinefinButton(
+                        text = "知道了",
+                        onClick = onDismiss,
+                        size = CinefinButtonSize.Small,
+                    )
+                is PlaylistCopyUiState.Review ->
+                    if (state.submitting) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    } else {
+                        CinefinButton(
+                            text = state.direction.confirmLabel,
+                            onClick = onConfirm,
+                            enabled = state.canConfirm,
+                            size = CinefinButtonSize.Small,
+                        )
+                    }
+                is PlaylistCopyUiState.Loading -> Unit
+            }
+        },
+        dismissButton = {
+            if (!busy && state !is PlaylistCopyUiState.Blocked) {
+                CinefinButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    variant = CinefinButtonVariant.Text,
+                    size = CinefinButtonSize.Small,
+                )
+            }
         },
     )
 }
@@ -2160,6 +2303,7 @@ private fun LibraryPane(
     onRenameServerPlaylist: (MusicPlaylist) -> Unit = {},
     onDeleteServerPlaylist: (MusicPlaylist) -> Unit = {},
     onPlayAllPlaylist: (MusicPlaylist) -> Unit = {},
+    onCopyPlaylist: (MusicPlaylist) -> Unit = {},
     onImportLocalPlaylist: () -> Unit = {},
     onSongPageChange: (Int) -> Unit = {},
 ) {
@@ -2247,6 +2391,7 @@ private fun LibraryPane(
                 onRenameServerPlaylist = onRenameServerPlaylist,
                 onDeleteServerPlaylist = onDeleteServerPlaylist,
                 onPlayAllPlaylist = onPlayAllPlaylist,
+                onCopyPlaylist = onCopyPlaylist,
             )
     }
 }
@@ -2566,6 +2711,7 @@ private fun DetailPane(
     onAddToLocalPlaylist: ((MusicSong) -> Unit)? = null,
     onExportLocalPlaylist: (UUID, PlaylistExchangeFormat) -> Unit = { _, _ -> },
     onPlayAllPlaylist: () -> Unit = {},
+    onCopyPlaylist: (MusicPlaylist) -> Unit = {},
 ) {
     if (
         (detail is MusicDetail.Playlist && detail.loading) ||
@@ -2610,6 +2756,15 @@ private fun DetailPane(
                     {
                         PlaylistDetailHeader(
                             onPlayAll = onPlayAllPlaylist,
+                            copyLabel =
+                                playlistRowMenuActionLabel(
+                                    if (detail.playlist.kind == MusicPlaylistKind.LOCAL) {
+                                        PlaylistRowMenuAction.UPLOAD_TO_SERVER
+                                    } else {
+                                        PlaylistRowMenuAction.SAVE_LOCALLY
+                                    }
+                                ),
+                            onCopy = { onCopyPlaylist(detail.playlist) },
                             onExportJson =
                                 if (detail.playlist.kind == MusicPlaylistKind.LOCAL) {
                                     {
@@ -2643,16 +2798,24 @@ private fun DetailPane(
 @Composable
 private fun PlaylistDetailHeader(
     onPlayAll: () -> Unit,
+    copyLabel: String,
+    onCopy: () -> Unit,
     onExportJson: (() -> Unit)?,
     onExportM3u8: (() -> Unit)?,
 ) {
-    Row(
+    FlowRow(
         modifier =
             Modifier.fillMaxWidth()
                 .padding(horizontal = CinefinSpacing.Space4, vertical = CinefinSpacing.Space2),
         horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2, Alignment.End),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
     ) {
+        CinefinButton(
+            text = copyLabel,
+            onClick = onCopy,
+            size = CinefinButtonSize.Small,
+            variant = CinefinButtonVariant.Outlined,
+        )
         if (onExportJson != null) {
             CinefinButton(
                 text = "导出 JSON",
@@ -2890,6 +3053,7 @@ private fun PlaylistList(
     onRenameServerPlaylist: (MusicPlaylist) -> Unit,
     onDeleteServerPlaylist: (MusicPlaylist) -> Unit,
     onPlayAllPlaylist: (MusicPlaylist) -> Unit,
+    onCopyPlaylist: (MusicPlaylist) -> Unit,
 ) {
     if (playlists.isEmpty()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -2936,20 +3100,15 @@ private fun PlaylistList(
                         ) {
                             playlistRowMenuActions(playlist.kind).forEach { action ->
                                 DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            when (action) {
-                                                PlaylistRowMenuAction.PLAY_ALL -> "全部播放"
-                                                PlaylistRowMenuAction.RENAME -> "重命名"
-                                                PlaylistRowMenuAction.DELETE -> "删除"
-                                            }
-                                        )
-                                    },
+                                    text = { Text(playlistRowMenuActionLabel(action)) },
                                     onClick = {
                                         menuOpen = false
                                         when (action) {
                                             PlaylistRowMenuAction.PLAY_ALL ->
                                                 onPlayAllPlaylist(playlist)
+                                            PlaylistRowMenuAction.UPLOAD_TO_SERVER,
+                                            PlaylistRowMenuAction.SAVE_LOCALLY ->
+                                                onCopyPlaylist(playlist)
                                             PlaylistRowMenuAction.RENAME ->
                                                 if (playlist.kind == MusicPlaylistKind.LOCAL) {
                                                     onRenameLocalPlaylist(playlist)
@@ -2980,30 +3139,29 @@ private fun PlaylistCreateAction(
     onCreateServerPlaylist: () -> Unit,
     onImportLocalPlaylist: () -> Unit,
 ) {
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth().padding(CinefinSpacing.Space3),
-        horizontalArrangement = Arrangement.End,
+        horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2)) {
-            CinefinButton(
-                text = "导入本地歌单",
-                onClick = onImportLocalPlaylist,
-                size = CinefinButtonSize.Small,
-                variant = CinefinButtonVariant.Outlined,
-            )
-            CinefinButton(
-                text = "新建本地歌单",
-                onClick = onCreateLocalPlaylist,
-                size = CinefinButtonSize.Small,
-                variant = CinefinButtonVariant.Outlined,
-            )
-            CinefinButton(
-                text = "新建服务器歌单",
-                onClick = onCreateServerPlaylist,
-                size = CinefinButtonSize.Small,
-                variant = CinefinButtonVariant.Outlined,
-            )
-        }
+        CinefinButton(
+            text = "导入本地歌单",
+            onClick = onImportLocalPlaylist,
+            size = CinefinButtonSize.Small,
+            variant = CinefinButtonVariant.Outlined,
+        )
+        CinefinButton(
+            text = "新建本地歌单",
+            onClick = onCreateLocalPlaylist,
+            size = CinefinButtonSize.Small,
+            variant = CinefinButtonVariant.Outlined,
+        )
+        CinefinButton(
+            text = "新建服务器歌单",
+            onClick = onCreateServerPlaylist,
+            size = CinefinButtonSize.Small,
+            variant = CinefinButtonVariant.Outlined,
+        )
     }
 }
 

@@ -199,6 +199,17 @@ interface MusicRepository {
         libraryId: UUID?,
     ): List<UUID>?
 
+    /**
+     * 写入前按当前用户和所选音乐库返回可见 itemId 集合。
+     *
+     * 与 [resolveWritableServerPlaylistItemIds]
+     * 不同，部分不可见时仍返回可确认可见的集合，供混合歌单预览逐项列出未匹配曲目；身份缺失、请求失败或作用域变化仍返回 null。
+     */
+    suspend fun resolveVisibleServerPlaylistItemIds(
+        itemIds: List<UUID>,
+        libraryId: UUID?,
+    ): Set<UUID>?
+
     /** 收藏 / 取消收藏（服务端 UserData 白名单）。W8-T1：结果区分权限拒绝与可重试失败。 */
     suspend fun setFavorite(itemId: UUID, favorite: Boolean): UserDataWriteOutcome
 
@@ -516,41 +527,39 @@ constructor(
 
     override suspend fun getPlaylistSongs(playlistId: UUID): List<MusicSong> =
         withContext(Dispatchers.IO) {
-            val userId = jellyfinApi.userId ?: return@withContext emptyList()
+            val userId = checkNotNull(jellyfinApi.userId) { "账户已切换，请重新打开歌单" }
             val baseUrl = jellyfinRepository.getBaseUrl().trimEnd('/')
             val namespace = currentNamespace()
-            jellyfinApi.playlistsApi
-                .getPlaylistItems(
-                    playlistId = playlistId,
-                    userId = userId,
-                    limit = SONG_LIMIT,
-                    fields = listOf(ItemFields.MEDIA_STREAMS),
-                    enableImages = true,
-                    enableUserData = true,
-                )
-                .content
-                .items
-                .mapIndexedNotNull { index, item ->
-                    item
-                        .toMusicSong(baseUrl, namespace)
-                        ?.copy(
-                            playlistRowKey =
-                                serverPlaylistRowKey(
-                                    playlistId = playlistId,
-                                    rowIndex = index,
-                                    entryId = item.playlistItemId,
-                                    itemId = item.id,
-                                )
-                        )
-                }
+            readAllPlaylistItems(playlistId, userId).mapIndexedNotNull { index, item ->
+                item
+                    .toMusicSong(baseUrl, namespace)
+                    ?.copy(
+                        playlistRowKey =
+                            serverPlaylistRowKey(
+                                playlistId = playlistId,
+                                rowIndex = index,
+                                entryId = item.playlistItemId,
+                                itemId = item.id,
+                            )
+                    )
+            }
         }
 
     override suspend fun resolveWritableServerPlaylistItemIds(
         itemIds: List<UUID>,
         libraryId: UUID?,
-    ): List<UUID>? =
+    ): List<UUID>? {
+        val visibleIds = resolveVisibleServerPlaylistItemIds(itemIds, libraryId) ?: return null
+        val requestedIds = itemIds.distinct()
+        return itemIds.takeIf { requestedIds.all(visibleIds::contains) }
+    }
+
+    override suspend fun resolveVisibleServerPlaylistItemIds(
+        itemIds: List<UUID>,
+        libraryId: UUID?,
+    ): Set<UUID>? =
         withContext(Dispatchers.IO) {
-            if (itemIds.isEmpty()) return@withContext emptyList()
+            if (itemIds.isEmpty()) return@withContext emptySet()
             val namespace = currentNamespace() ?: return@withContext null
             val userId =
                 runCatching { UUID.fromString(namespace.userId) }.getOrNull()
@@ -573,8 +582,43 @@ constructor(
                 if (currentNamespace() != namespace) return@withContext null
                 visibleIds += items.map(BaseItemDto::id)
             }
-            itemIds.takeIf { requested -> requestedIds.all(visibleIds::contains) }
+            visibleIds
         }
+
+    private suspend fun readAllPlaylistItems(
+        playlistId: UUID,
+        userId: UUID,
+    ): List<BaseItemDto> {
+        val items = mutableListOf<BaseItemDto>()
+        var expectedTotal: Int? = null
+        while (true) {
+            val startIndex = items.size
+            val result =
+                jellyfinApi.playlistsApi
+                    .getPlaylistItems(
+                        playlistId = playlistId,
+                        userId = userId,
+                        startIndex = startIndex,
+                        limit = SONG_LIMIT,
+                        fields = listOf(ItemFields.MEDIA_STREAMS),
+                        enableImages = true,
+                        enableUserData = true,
+                    )
+                    .content
+            val page = result.items
+            if (expectedTotal == null) expectedTotal = result.totalRecordCount
+            if (
+                result.totalRecordCount != expectedTotal ||
+                    (page.isEmpty() && startIndex < expectedTotal) ||
+                    startIndex + page.size > expectedTotal
+            ) {
+                throw java.io.IOException("服务器歌单读取不完整，请重新打开")
+            }
+            items += page
+            if (items.size == expectedTotal) break
+        }
+        return items
+    }
 
     override suspend fun setFavorite(itemId: UUID, favorite: Boolean): UserDataWriteOutcome =
         withContext(Dispatchers.IO) {
