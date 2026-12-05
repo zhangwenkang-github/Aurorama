@@ -3,12 +3,15 @@ package com.zhangwenkang.cinefin.film.presentation.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.cachedIn
+import com.zhangwenkang.cinefin.film.presentation.detail.ReturnContentSnapshot
 import com.zhangwenkang.cinefin.models.CollectionType
 import com.zhangwenkang.cinefin.models.FindroidItem
 import com.zhangwenkang.cinefin.models.SortBy
 import com.zhangwenkang.cinefin.models.SortOrder
 import com.zhangwenkang.cinefin.repository.ItemsPagingSource
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogScope
+import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.repository.MetadataCacheRules
 import com.zhangwenkang.cinefin.repository.MetadataPreloader
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
@@ -41,9 +44,13 @@ constructor(
     private val bookCoverProvider: BookCoverProvider,
     /** W69b：元数据预加载（预取下一页 / 可见卡片详情）。 */
     private val metadataPreloader: MetadataPreloader,
+    private val catalogSession: MediaCatalogSession,
 ) : ViewModel() {
     private val _state = MutableStateFlow(LibraryState())
     val state = _state.asStateFlow()
+    private val retainedContent = ReturnContentSnapshot<FindroidItem>()
+    val retainedItems = retainedContent.items
+    private var retainedScope: MediaCatalogScope? = null
 
     /** W59：书籍封面缓存（itemId → 本地绝对路径），UI 逐条目读取。 */
     private val _bookCovers = MutableStateFlow<Map<UUID, String>>(emptyMap())
@@ -78,11 +85,35 @@ constructor(
         initialSortBy: SortBy? = null,
         initialSortOrder: SortOrder? = null,
     ) {
+        if (
+            ::parentId.isInitialized &&
+                (this.parentId != parentId || this.libraryType != libraryType)
+        ) {
+            retainedContent.clear()
+            retainedScope = null
+        }
         this.parentId = parentId
         this.libraryType = libraryType
         this.initialSortBy = initialSortBy
         this.initialSortOrder = initialSortOrder
         _state.update { it.copy(tabs = libraryTabs(libraryType)) }
+    }
+
+    fun rememberVisibleItems(items: List<FindroidItem>) {
+        if (items.isEmpty()) return
+        retainedScope = catalogSession.currentScope()
+        retainedContent.remember(items)
+    }
+
+    fun retainedItemsForCurrentScope(items: List<FindroidItem>): List<FindroidItem> {
+        if (items.isEmpty()) return emptyList()
+        if (catalogSession.currentScope() == retainedScope) return items
+        return emptyList()
+    }
+
+    fun clearRetainedItems() {
+        retainedContent.clear()
+        retainedScope = null
     }
 
     /**
@@ -406,12 +437,14 @@ constructor(
         when (action) {
             is LibraryAction.ChangeSorting -> {
                 if (action.sortBy != this.sortBy || action.sortOrder != this.sortOrder) {
+                    clearRetainedItems()
                     setSorting(sortBy = action.sortBy, sortOrder = action.sortOrder)
                     reloadList()
                 }
             }
             is LibraryAction.SelectTab -> {
                 if (_state.value.tab != action.tab) {
+                    clearRetainedItems()
                     _state.update { it.copy(tab = action.tab) }
                     loadTab()
                 }
@@ -421,11 +454,13 @@ constructor(
             }
             is LibraryAction.SelectFilter -> {
                 if (_state.value.filter != action.filter) {
+                    clearRetainedItems()
                     _state.update { it.copy(filter = action.filter) }
                     reloadList()
                 }
             }
             is LibraryAction.SelectTag -> {
+                clearRetainedItems()
                 val fromGenres = _state.value.tab == LibraryTab.Genres
                 _state.update {
                     it.copy(
@@ -438,6 +473,7 @@ constructor(
             }
             LibraryAction.ClearTag -> {
                 if (_state.value.genre != null || _state.value.studio != null) {
+                    clearRetainedItems()
                     _state.update { it.copy(genre = null, studio = null) }
                     reloadList()
                 }

@@ -43,7 +43,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.paging.compose.itemKey
 import androidx.window.core.layout.WindowSizeClass
 import com.zhangwenkang.cinefin.core.R as CoreR
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinBackToDefaultChip
@@ -103,10 +102,12 @@ import com.zhangwenkang.cinefin.presentation.selection.resolveMediaBatchSelectio
 import com.zhangwenkang.cinefin.presentation.selection.startVideoQueuePlayback
 import com.zhangwenkang.cinefin.presentation.utils.GridCellsAdaptiveWithMinColumns
 import com.zhangwenkang.cinefin.presentation.utils.LocalOfflineMode
+import com.zhangwenkang.cinefin.presentation.utils.browseReturnGridItems
 import com.zhangwenkang.cinefin.presentation.utils.rememberGridGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberLazyGridScrollMemoryState
 import com.zhangwenkang.cinefin.presentation.utils.rememberPageGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberSafePadding
+import com.zhangwenkang.cinefin.presentation.utils.resolveBrowseReturnFrame
 import com.zhangwenkang.cinefin.repository.UserDataEvents
 import com.zhangwenkang.cinefin.settings.domain.models.VideoDisplayMode
 import java.util.UUID
@@ -142,6 +143,13 @@ fun VideoScreen(
     viewModel: VideoViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val retainedItems by viewModel.retainedItems.collectAsStateWithLifecycle()
+    val retainedItemsForCurrentScope = viewModel.retainedItemsForCurrentScope(retainedItems)
+    LaunchedEffect(retainedItems, retainedItemsForCurrentScope) {
+        if (retainedItems.isNotEmpty() && retainedItemsForCurrentScope.isEmpty()) {
+            viewModel.clearRetainedItems()
+        }
+    }
     val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
 
     val playbackVersion by UserDataEvents.playbackVersion.collectAsStateWithLifecycle()
@@ -160,6 +168,9 @@ fun VideoScreen(
         onOpenDrawer = onOpenDrawer,
         state = state,
         onItemClick = onItemClick,
+        retainedItems = retainedItemsForCurrentScope,
+        onRememberVisibleItems = viewModel::rememberVisibleItems,
+        onClearRetainedItems = viewModel::clearRetainedItems,
         onOpenDownloads = onOpenDownloads,
         onRetry = { viewModel.load(temporaryLibraryId, force = true) },
         onExitTemporaryLibrary = onExitTemporaryLibrary,
@@ -184,6 +195,9 @@ private fun VideoScreenLayout(
     onOpenDrawer: (() -> Unit)?,
     state: VideoState,
     onItemClick: (FindroidItem) -> Unit,
+    retainedItems: List<FindroidItem> = emptyList(),
+    onRememberVisibleItems: (List<FindroidItem>) -> Unit = {},
+    onClearRetainedItems: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     onRetry: () -> Unit,
     onExitTemporaryLibrary: (() -> Unit)? = null,
@@ -248,7 +262,17 @@ private fun VideoScreenLayout(
         temporaryLibrary != null ||
             (state.displayMode == VideoDisplayMode.Aggregated && state.libraries.isNotEmpty())
     val selectionMode = aggregateVisible && batchSelection.selectionMode
-    val loadedItems = pagingItems.itemSnapshotList.items.filterNotNull()
+    val pagedSnapshotItems = pagingItems.itemSnapshotList.items.filterNotNull()
+    val browseFrame =
+        resolveBrowseReturnFrame(
+            pagedItems = pagedSnapshotItems,
+            retainedItems = retainedItems,
+            loading = pagingItems.loadState.refresh is LoadState.Loading,
+        )
+    val loadedItems = browseFrame.items
+    LaunchedEffect(pagedSnapshotItems) {
+        if (pagedSnapshotItems.isNotEmpty()) onRememberVisibleItems(pagedSnapshotItems)
+    }
     val loadedIds = loadedItems.map { it.id.toString() }
     val selectionResolution =
         resolveMediaBatchSelection(
@@ -418,6 +442,8 @@ private fun VideoScreenLayout(
                 ) {
                     AggregatedVideoGrid(
                         pagingItems = pagingItems,
+                        retainedItems = retainedItems,
+                        onClearRetainedItems = onClearRetainedItems,
                         onItemClick = onItemClick,
                         downloadBadges = downloadBadges,
                         showResumeProgress = temporaryLibrary?.type == CollectionType.HomeVideos,
@@ -691,6 +717,8 @@ private fun VideoLibraryGrid(
 @Composable
 internal fun AggregatedVideoGrid(
     pagingItems: LazyPagingItems<FindroidItem>,
+    retainedItems: List<FindroidItem> = emptyList(),
+    onClearRetainedItems: () -> Unit = {},
     onItemClick: (FindroidItem) -> Unit,
     downloadBadges: Map<UUID, DownloadBadgeInfo> = emptyMap(),
     /** W83 #36：家庭视频库的条目显示续播进度线；电影 / 剧集聚合页保持原样。 */
@@ -704,6 +732,30 @@ internal fun AggregatedVideoGrid(
     onToggleSelection: (FindroidItem) -> Unit = {},
     onLongPressSelection: (FindroidItem) -> Unit = {},
 ) {
+    val pagedSnapshotItems = pagingItems.itemSnapshotList.items.filterNotNull()
+    val browseFrame =
+        resolveBrowseReturnFrame(
+            pagedItems = pagedSnapshotItems,
+            retainedItems = retainedItems,
+            loading = pagingItems.loadState.refresh is LoadState.Loading,
+        )
+    var sawLoadingForEmptyResult by remember { mutableStateOf(false) }
+    LaunchedEffect(pagingItems.loadState.refresh, pagingItems.itemCount) {
+        when (pagingItems.loadState.refresh) {
+            is LoadState.Loading -> sawLoadingForEmptyResult = true
+            is LoadState.NotLoading -> {
+                if (
+                    sawLoadingForEmptyResult &&
+                        pagingItems.itemCount == 0 &&
+                        pagingItems.loadState.append.endOfPaginationReached
+                ) {
+                    onClearRetainedItems()
+                }
+                sawLoadingForEmptyResult = false
+            }
+            is LoadState.Error -> sawLoadingForEmptyResult = false
+        }
+    }
     // 骨架屏列数与库内容页保持同一量级（骨架只是"格子的节奏"，不追求逐像素一致）。
     val skeletonColumns =
         when (val widthDp = LocalConfiguration.current.screenWidthDp) {
@@ -718,13 +770,36 @@ internal fun AggregatedVideoGrid(
         rememberLazyGridScrollMemoryState(
             "video-grid",
             indexForItem = { key ->
-                pagingItems.itemSnapshotList.items.indexOfFirst { it.id == key }.takeIf { it >= 0 }
+                val itemsForPosition =
+                    if (browseFrame.usesRetainedItems) browseFrame.items
+                    else pagingItems.itemSnapshotList.items
+                itemsForPosition.indexOfFirst { it.id == key }.takeIf { it >= 0 }
             },
             endOfPaginationReached = {
                 pagingItems.loadState.prepend.endOfPaginationReached &&
                     pagingItems.loadState.append.endOfPaginationReached
             },
         )
+
+    @Composable
+    fun VideoItemCard(loadedItem: FindroidItem, modifier: Modifier) {
+        ItemCard(
+            item = loadedItem,
+            direction = Direction.VERTICAL,
+            showResumeProgress = showResumeProgress,
+            videoPosterChrome = true,
+            // W74（#17）：无缩略图（家庭视频等）不再出纯黑卡——常驻「影视域图标 + 域色底」占位。
+            placeholderIconRes = videoItemPlaceholderIconRes(loadedItem),
+            onClick = {
+                if (selectionMode) onToggleSelection(loadedItem) else onItemClick(loadedItem)
+            },
+            modifier = modifier,
+            selectionMode = selectionMode,
+            selected = loadedItem.id.toString() in selectedIds,
+            onLongClick = { onLongPressSelection(loadedItem) },
+            downloadBadge = downloadBadges[loadedItem.id] ?: DownloadBadgeInfo(),
+        )
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyVerticalGrid(
@@ -735,32 +810,17 @@ internal fun AggregatedVideoGrid(
             horizontalArrangement = Arrangement.spacedBy(gridGutter),
             verticalArrangement = Arrangement.spacedBy(CinefinSpacing.Space6),
         ) {
-            items(count = pagingItems.itemCount, key = pagingItems.itemKey { it.id }) { index ->
-                val item = pagingItems[index]
-                item?.let { loadedItem ->
-                    ItemCard(
-                        item = loadedItem,
-                        direction = Direction.VERTICAL,
-                        showResumeProgress = showResumeProgress,
-                        videoPosterChrome = true,
-                        // W74（#17）：无缩略图（家庭视频等）不再出纯黑卡——常驻「影视域图标 + 域色底」占位。
-                        placeholderIconRes = videoItemPlaceholderIconRes(loadedItem),
-                        onClick = {
-                            if (selectionMode) onToggleSelection(loadedItem)
-                            else onItemClick(loadedItem)
-                        },
-                        modifier = Modifier.animateItem(),
-                        selectionMode = selectionMode,
-                        selected = loadedItem.id.toString() in selectedIds,
-                        onLongClick = { onLongPressSelection(loadedItem) },
-                        downloadBadge = downloadBadges[loadedItem.id] ?: DownloadBadgeInfo(),
-                    )
-                }
+            browseReturnGridItems(
+                pagingItems = pagingItems,
+                retainedItems = browseFrame.items,
+                showRetainedItems = browseFrame.usesRetainedItems,
+            ) { item, _, modifier ->
+                VideoItemCard(item, modifier)
             }
         }
 
         // 视频库都为空（库卡模式仍会显示 0 项目的库卡，聚合模式则给空态）。
-        if (pagingItems.itemCount == 0 && pagingItems.loadState.refresh is LoadState.NotLoading) {
+        if (browseFrame.showEmpty && pagingItems.loadState.refresh !is LoadState.Error) {
             CinefinEmptyState(
                 title = stringResource(FilmR.string.video_empty_title),
                 message = stringResource(FilmR.string.video_empty_message),
@@ -788,10 +848,7 @@ internal fun AggregatedVideoGrid(
             }
         }
 
-        LumenSkeletonOverlay(
-            visible =
-                pagingItems.loadState.refresh is LoadState.Loading && pagingItems.itemCount == 0
-        ) {
+        LumenSkeletonOverlay(visible = browseFrame.showSkeleton) {
             LibraryGridSkeleton(
                 columns = skeletonColumns,
                 tileHeight = 264.dp,

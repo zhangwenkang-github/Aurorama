@@ -8,10 +8,13 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import com.zhangwenkang.cinefin.film.presentation.detail.ReturnContentSnapshot
 import com.zhangwenkang.cinefin.models.FindroidCollection
 import com.zhangwenkang.cinefin.models.FindroidItem
 import com.zhangwenkang.cinefin.player.local.domain.SleepTimerController
 import com.zhangwenkang.cinefin.presentation.utils.storedLibraryIdValue
+import com.zhangwenkang.cinefin.repository.MediaCatalogScope
+import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.repository.MetadataCacheRules
 import com.zhangwenkang.cinefin.repository.catalog.*
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
@@ -86,17 +89,20 @@ private constructor(
     private val appPreferences: AppPreferences,
     initialSleepTimerState: StateFlow<SleepTimerController.State>,
     private val selectSleepTimerAction: (Int?) -> Unit,
+    private val catalogSession: MediaCatalogSession?,
 ) : ViewModel() {
     @Inject
     constructor(
         catalogReadPort: CatalogReadPort,
         appPreferences: AppPreferences,
         sleepTimerController: SleepTimerController,
+        catalogSession: MediaCatalogSession,
     ) : this(
         catalogReadPort = catalogReadPort,
         appPreferences = appPreferences,
         initialSleepTimerState = sleepTimerController.state,
         selectSleepTimerAction = sleepTimerController::select,
+        catalogSession = catalogSession,
     )
 
     internal constructor(
@@ -108,10 +114,14 @@ private constructor(
         appPreferences = appPreferences,
         initialSleepTimerState = sleepTimerState,
         selectSleepTimerAction = {},
+        catalogSession = null,
     )
 
     private val _state = MutableStateFlow(VideoState())
     val state = _state.asStateFlow()
+    private val retainedContent = ReturnContentSnapshot<FindroidItem>()
+    val retainedItems = retainedContent.items
+    private var retainedScope: MediaCatalogScope? = null
     private var loadSerial = 0L
     private var loadedMarker: VideoLoadedMarker? = null
     private var aggregateSource:
@@ -148,12 +158,17 @@ private constructor(
     }
 
     fun load(temporaryLibraryId: String? = activeTemporaryLibraryId, force: Boolean = false) {
+        if (activeTemporaryLibraryId != temporaryLibraryId && loadedMarker != null) {
+            retainedContent.clear()
+        }
         activeTemporaryLibraryId = temporaryLibraryId
         val requestSerial = ++loadSerial
         viewModelScope.launch {
             val scope = catalogReadPort.currentScope()
             if (scope == null) {
-                if (requestSerial == loadSerial) clearCatalog()
+                if (requestSerial == loadSerial && (loadedMarker == null || !_state.value.loaded)) {
+                    clearCatalog()
+                }
                 return@launch
             }
             if (requestSerial != loadSerial) return@launch
@@ -166,6 +181,7 @@ private constructor(
             if (scopeChanged) {
                 loadedMarker = null
                 aggregateSource = null
+                retainedContent.clear()
             }
             _state.value =
                 current.copy(
@@ -195,7 +211,17 @@ private constructor(
                 }
                 when (outcome) {
                     CatalogReadOutcome.IdentityUnavailable -> {
-                        if (requestSerial == loadSerial) clearCatalog()
+                        if (requestSerial == loadSerial) {
+                            if (loadedMarker?.scope == scope && _state.value.loaded) {
+                                _state.value =
+                                    _state.value.copy(
+                                        isLoading = false,
+                                        error = IllegalStateException("video identity unavailable"),
+                                    )
+                            } else {
+                                clearCatalog()
+                            }
+                        }
                     }
                     is CatalogReadOutcome.Available -> {
                         if (outcome.snapshot.scope != scope) {
@@ -231,6 +257,9 @@ private constructor(
                         val visibleLibraries =
                             temporaryLibrary?.let { listOf(it) } ?: selection.visible
                         val previous = _state.value
+                        val librariesChanged =
+                            previous.libraries.map { it.id } != visibleLibraries.map { it.id }
+                        if (librariesChanged) retainedContent.clear()
                         val aggregateItems =
                             if (
                                 previous.loaded &&
@@ -308,6 +337,9 @@ private constructor(
                 )
             return
         }
+        if (current.libraries.map { it.id } != selection.visible.map { it.id }) {
+            clearRetainedItems()
+        }
         val scope = loadedMarker?.scope
         _state.value =
             current.copy(
@@ -345,6 +377,7 @@ private constructor(
     }
 
     private fun clearCatalog() {
+        retainedContent.clear()
         loadedMarker = null
         aggregateSource = null
         _state.value =
@@ -366,6 +399,22 @@ private constructor(
 
     private fun readStoredLibraryId(): String? =
         appPreferences.getValue(appPreferences.uiVideoLibraryId)
+
+    fun rememberVisibleItems(items: List<FindroidItem>) {
+        retainedScope = catalogSession?.currentScope()
+        retainedContent.remember(items)
+    }
+
+    fun clearRetainedItems() {
+        retainedContent.clear()
+        retainedScope = null
+    }
+
+    fun retainedItemsForCurrentScope(items: List<FindroidItem>): List<FindroidItem> {
+        if (items.isEmpty() || catalogSession == null) return items
+        if (catalogSession.currentScope() == retainedScope) return items
+        return emptyList()
+    }
 
     private companion object {
         const val AGGREGATE_PAGE_SIZE = 30

@@ -41,7 +41,6 @@ import androidx.paging.CombinedLoadStates
 import androidx.paging.LoadState
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.paging.compose.itemKey
 import androidx.paging.filter
 import com.zhangwenkang.cinefin.core.R as CoreR
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinBackToDefaultChip
@@ -110,11 +109,14 @@ import com.zhangwenkang.cinefin.presentation.selection.resolveMediaBatchSelectio
 import com.zhangwenkang.cinefin.presentation.selection.startVideoQueuePlayback
 import com.zhangwenkang.cinefin.presentation.utils.GridCellsAdaptiveWithMinColumns
 import com.zhangwenkang.cinefin.presentation.utils.LocalOfflineMode
+import com.zhangwenkang.cinefin.presentation.utils.browseReturnGridItems
+import com.zhangwenkang.cinefin.presentation.utils.browseReturnListItems
 import com.zhangwenkang.cinefin.presentation.utils.rememberGridGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberLazyGridScrollMemoryState
 import com.zhangwenkang.cinefin.presentation.utils.rememberLazyScrollMemoryState
 import com.zhangwenkang.cinefin.presentation.utils.rememberPageGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberSafePadding
+import com.zhangwenkang.cinefin.presentation.utils.resolveBrowseReturnFrame
 import com.zhangwenkang.cinefin.repository.UserDataEvents
 import com.zhangwenkang.cinefin.utils.BookCoverRules
 import java.util.UUID
@@ -192,6 +194,13 @@ fun LibraryScreen(
     onItemLongPress: ((FindroidItem) -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val retainedItems by viewModel.retainedItems.collectAsStateWithLifecycle()
+    val retainedItemsForCurrentScope = viewModel.retainedItemsForCurrentScope(retainedItems)
+    LaunchedEffect(retainedItems, retainedItemsForCurrentScope) {
+        if (retainedItems.isNotEmpty() && retainedItemsForCurrentScope.isEmpty()) {
+            viewModel.clearRetainedItems()
+        }
+    }
     // W59：书籍封面自动生成结果（itemId → 本地绝对路径）。
     val bookCovers by viewModel.bookCovers.collectAsStateWithLifecycle()
 
@@ -222,11 +231,14 @@ fun LibraryScreen(
             onBackToDefault = onBackToDefault,
             topBarActions = topBarActions,
             state = state,
+            retainedItems = retainedItemsForCurrentScope,
             bookCovers = bookCovers,
             onRequestBookCover = viewModel::requestBookCover,
             onRequestBookCoverFallback = viewModel::requestBookCoverFallback,
             onPrefetchItem = viewModel::prefetchItemDetail,
             onOpenDownloads = onOpenDownloads,
+            onRememberVisibleItems = viewModel::rememberVisibleItems,
+            onClearRetainedItems = viewModel::clearRetainedItems,
             shelfMetaLine = shelfMetaLine,
             hiddenItemIds = hiddenItemIds,
             headerContent = headerContent,
@@ -260,6 +272,7 @@ private fun LibraryScreenLayout(
     onBackToDefault: (() -> Unit)? = null,
     topBarActions: @Composable RowScope.() -> Unit = {},
     state: LibraryState,
+    retainedItems: List<FindroidItem> = emptyList(),
     /** W59：书籍封面自动生成结果（itemId → 本地绝对路径）。 */
     bookCovers: Map<UUID, String> = emptyMap(),
     /** W77-5：第三个参数 = 服务器元数据判定该书是 PDF（未下载时远端封面直接占位）。 */
@@ -270,6 +283,8 @@ private fun LibraryScreenLayout(
     onPrefetchItem: (FindroidItem) -> Unit = {},
     /** W60b：下载反馈 Snackbar「查看」→ 下载页。 */
     onOpenDownloads: () -> Unit = {},
+    onRememberVisibleItems: (List<FindroidItem>) -> Unit = {},
+    onClearRetainedItems: () -> Unit = {},
     /** W6-T10 书架增强：条目附加信息行（见 [LibraryScreen]）。 */
     shelfMetaLine: (FindroidItem) -> String? = { null },
     /** W6-T10 书架增强：书架页隐藏的服务器条目（见 [LibraryScreen]）。 */
@@ -332,6 +347,22 @@ private fun LibraryScreenLayout(
             else state.items.map { paging -> paging.filter { item -> item.id !in hiddenItemIds } }
         }
     val items = pagedItems.collectAsLazyPagingItems()
+    val pagedSnapshotItems = items.itemSnapshotList.items.filterNotNull()
+    val browseFrame =
+        resolveBrowseReturnFrame(
+            pagedItems = pagedSnapshotItems,
+            retainedItems = retainedItems,
+            loading = items.loadState.refresh is LoadState.Loading,
+        )
+    val displayItems = browseFrame.items
+    LaunchedEffect(pagedSnapshotItems) {
+        if (pagedSnapshotItems.isNotEmpty()) onRememberVisibleItems(pagedSnapshotItems)
+    }
+    LaunchedEffect(state.totalCount, state.tab, state.isLoading) {
+        if (state.tab == LibraryTab.Library && state.totalCount == 0 && !state.isLoading) {
+            onClearRetainedItems()
+        }
+    }
     // W69：TTL 外重进页面时 ViewModel 只发静默重取信号——刷新保留已上屏的条目与海报，不闪空。
     LaunchedEffect(state.refreshSignal) { if (state.refreshSignal > 0) items.refresh() }
     val playbackVersion by UserDataEvents.playbackVersion.collectAsStateWithLifecycle()
@@ -366,7 +397,7 @@ private fun LibraryScreenLayout(
     var precheck by remember { mutableStateOf<MediaBatchPrecheck?>(null) }
     val selectionMode = batchMode != MediaBatchMode.NONE && batchSelection.selectionMode
     // 「已加载条目」快照：分页只取已加载部分（不拉全库），翻页 / 刷新后由 retain 求交集。
-    val loadedItems = items.itemSnapshotList.items.filterNotNull()
+    val loadedItems = displayItems
     val loadedIds = loadedItems.map { it.id.toString() }
     val selectionResolution =
         resolveMediaBatchSelection(
@@ -438,16 +469,111 @@ private fun LibraryScreenLayout(
     val tabItems = state.tabItems
     // W75 #5：库内容列表 / 网格的滚动位置按导航条目记忆——打开条目详情再返回时保持原位置（不置顶）。
     val itemIndex: (Any) -> Int? = { key ->
-        items.itemSnapshotList.items
+        displayItems
             .indexOfFirst { it.id == key }
             .takeIf { it >= 0 }
             ?.plus(if (headerContent == null) 0 else 1)
     }
     val libraryListState = rememberLazyScrollMemoryState("library-list:$libraryName", itemIndex)
     val libraryGridState = rememberLazyGridScrollMemoryState("library-grid:$libraryName", itemIndex)
+
+    @Composable
+    fun LibraryListItemContent(item: FindroidItem, index: Int, modifier: Modifier) {
+        val cover = bookCovers[item.id]
+        LaunchedEffect(item.id) {
+            if (libraryType == CollectionType.Books) {
+                onRequestBookCover(
+                    item.id,
+                    item.images.primary?.toString(),
+                    BookCoverRules.isPdfPath(item.bookSourcePath),
+                )
+            }
+            if (index < DETAIL_PREFETCH_COUNT) onPrefetchItem(item)
+        }
+        LibraryListRow(
+            item = item,
+            onClick = {
+                if (selectionMode) {
+                    batchSelection =
+                        batchSelection.retain(loadedIds.toSet()).toggle(item.id.toString())
+                } else {
+                    onAction(LibraryAction.OnItemClick(item))
+                }
+            },
+            modifier = modifier,
+            selectionMode = selectionMode,
+            selected = batchSelection.isSelected(item.id.toString()),
+            imageOverride = BookCoverRules.coverOverride(item.images.primary?.toString(), cover),
+            placeholderIconRes = libraryIconRes(libraryType),
+            onServerImageFailed = { if (libraryType == CollectionType.Books) coverFallback(item) },
+            metaLineOverride = shelfMetaLine(item),
+            onLongClick =
+                if (onItemLongPress != null) {
+                    { onItemLongPress(item) }
+                } else if (batchMode != MediaBatchMode.NONE) {
+                    {
+                        batchSelection =
+                            batchSelection.retain(loadedIds.toSet()).longPress(item.id.toString())
+                    }
+                } else {
+                    null
+                },
+        )
+    }
+
+    @Composable
+    fun LibraryGridItemContent(item: FindroidItem, index: Int, modifier: Modifier) {
+        val cover = bookCovers[item.id]
+        LaunchedEffect(item.id) {
+            if (libraryType == CollectionType.Books) {
+                onRequestBookCover(
+                    item.id,
+                    item.images.primary?.toString(),
+                    BookCoverRules.isPdfPath(item.bookSourcePath),
+                )
+            }
+            if (index < DETAIL_PREFETCH_COUNT) onPrefetchItem(item)
+        }
+        ItemCard(
+            item = item,
+            direction = direction,
+            showResumeProgress = libraryType == CollectionType.HomeVideos,
+            videoPosterChrome = true,
+            onClick = {
+                if (selectionMode) {
+                    batchSelection =
+                        batchSelection.retain(loadedIds.toSet()).toggle(item.id.toString())
+                } else {
+                    onAction(LibraryAction.OnItemClick(item))
+                }
+            },
+            modifier = modifier,
+            selectionMode = selectionMode,
+            selected = batchSelection.isSelected(item.id.toString()),
+            imageOverride = BookCoverRules.coverOverride(item.images.primary?.toString(), cover),
+            placeholderIconRes = libraryIconRes(libraryType),
+            onServerImageFailed = { if (libraryType == CollectionType.Books) coverFallback(item) },
+            extraMetaLine = shelfMetaLine(item),
+            captionTopSpacing =
+                if (bookshelfPresentation) CinefinSpacing.Space2 else CinefinSpacing.Space3,
+            onLongClick =
+                if (onItemLongPress != null) {
+                    { onItemLongPress(item) }
+                } else if (batchMode != MediaBatchMode.NONE) {
+                    {
+                        batchSelection =
+                            batchSelection.retain(loadedIds.toSet()).longPress(item.id.toString())
+                    }
+                } else {
+                    null
+                },
+            downloadBadge = downloadBadges[item.id] ?: DownloadBadgeInfo(),
+        )
+    }
+
     val countText =
         if (state.tab == LibraryTab.Library) {
-            libraryCountText(loadedCount = items.itemCount, totalCount = state.totalCount)
+            libraryCountText(loadedCount = displayItems.size, totalCount = state.totalCount)
         } else {
             libraryCountText(loadedCount = tabItems.size, totalCount = tabItems.size)
         }
@@ -578,66 +704,12 @@ private fun LibraryScreenLayout(
                                 )
                             }
                         }
-                        items(count = items.itemCount, key = items.itemKey { it.id }) { index ->
-                            val item = items[index]
-                            item?.let { loadedItem ->
-                                val cover = bookCovers[loadedItem.id]
-                                LaunchedEffect(loadedItem.id) {
-                                    if (libraryType == CollectionType.Books) {
-                                        onRequestBookCover(
-                                            loadedItem.id,
-                                            loadedItem.images.primary?.toString(),
-                                            BookCoverRules.isPdfPath(loadedItem.bookSourcePath),
-                                        )
-                                    }
-                                    // W69b：只预取前几张可见卡片的详情（每次进入一次，条数上限 6）。
-                                    if (index < DETAIL_PREFETCH_COUNT) onPrefetchItem(loadedItem)
-                                }
-                                LibraryListRow(
-                                    item = loadedItem,
-                                    onClick = {
-                                        if (selectionMode) {
-                                            batchSelection =
-                                                batchSelection
-                                                    .retain(loadedIds.toSet())
-                                                    .toggle(loadedItem.id.toString())
-                                        } else {
-                                            onAction(LibraryAction.OnItemClick(loadedItem))
-                                        }
-                                    },
-                                    modifier = Modifier.animateItem(),
-                                    selectionMode = selectionMode,
-                                    selected = batchSelection.isSelected(loadedItem.id.toString()),
-                                    imageOverride =
-                                        BookCoverRules.coverOverride(
-                                            loadedItem.images.primary?.toString(),
-                                            cover,
-                                        ),
-                                    // W74（#17）：无缩略图条目不再出黑卡——占位图标与库类型同源
-                                    // （书籍 = 书、播放列表 = 列表、合集 = 星标、其余 = 通用库）。
-                                    placeholderIconRes = libraryIconRes(libraryType),
-                                    onServerImageFailed = {
-                                        if (libraryType == CollectionType.Books) {
-                                            coverFallback(loadedItem)
-                                        }
-                                    },
-                                    // W6-T10：书架条目附加信息（作者 · 进度）。
-                                    metaLineOverride = shelfMetaLine(loadedItem),
-                                    onLongClick =
-                                        if (onItemLongPress != null) {
-                                            { onItemLongPress(loadedItem) }
-                                        } else if (batchMode != MediaBatchMode.NONE) {
-                                            {
-                                                batchSelection =
-                                                    batchSelection
-                                                        .retain(loadedIds.toSet())
-                                                        .longPress(loadedItem.id.toString())
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                )
-                            }
+                        browseReturnListItems(
+                            pagingItems = items,
+                            retainedItems = displayItems,
+                            showRetainedItems = browseFrame.usesRetainedItems,
+                        ) { item, index, modifier ->
+                            LibraryListItemContent(item, index, modifier)
                         }
                     }
                 }
@@ -673,73 +745,12 @@ private fun LibraryScreenLayout(
                                 )
                             }
                         }
-                        items(count = items.itemCount, key = items.itemKey { it.id }) { index ->
-                            val item = items[index]
-                            item?.let { loadedItem ->
-                                val cover = bookCovers[loadedItem.id]
-                                LaunchedEffect(loadedItem.id) {
-                                    if (libraryType == CollectionType.Books) {
-                                        onRequestBookCover(
-                                            loadedItem.id,
-                                            loadedItem.images.primary?.toString(),
-                                            BookCoverRules.isPdfPath(loadedItem.bookSourcePath),
-                                        )
-                                    }
-                                    // W69b：只预取前几张可见卡片的详情（每次进入一次，条数上限 6）。
-                                    if (index < DETAIL_PREFETCH_COUNT) onPrefetchItem(loadedItem)
-                                }
-                                ItemCard(
-                                    item = loadedItem,
-                                    direction = direction,
-                                    showResumeProgress = libraryType == CollectionType.HomeVideos,
-                                    videoPosterChrome = true,
-                                    onClick = {
-                                        if (selectionMode) {
-                                            batchSelection =
-                                                batchSelection
-                                                    .retain(loadedIds.toSet())
-                                                    .toggle(loadedItem.id.toString())
-                                        } else {
-                                            onAction(LibraryAction.OnItemClick(loadedItem))
-                                        }
-                                    },
-                                    modifier = Modifier.animateItem(),
-                                    selectionMode = selectionMode,
-                                    selected = batchSelection.isSelected(loadedItem.id.toString()),
-                                    imageOverride =
-                                        BookCoverRules.coverOverride(
-                                            loadedItem.images.primary?.toString(),
-                                            cover,
-                                        ),
-                                    // W74（#17）：同库 tab 网格——无缩略图条目露出域色占位。
-                                    placeholderIconRes = libraryIconRes(libraryType),
-                                    onServerImageFailed = {
-                                        if (libraryType == CollectionType.Books) {
-                                            coverFallback(loadedItem)
-                                        }
-                                    },
-                                    // W6-T10：书架条目附加信息（作者 · 进度）。
-                                    extraMetaLine = shelfMetaLine(loadedItem),
-                                    captionTopSpacing =
-                                        if (bookshelfPresentation) CinefinSpacing.Space2
-                                        else CinefinSpacing.Space3,
-                                    onLongClick =
-                                        if (onItemLongPress != null) {
-                                            { onItemLongPress(loadedItem) }
-                                        } else if (batchMode != MediaBatchMode.NONE) {
-                                            {
-                                                batchSelection =
-                                                    batchSelection
-                                                        .retain(loadedIds.toSet())
-                                                        .longPress(loadedItem.id.toString())
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                    downloadBadge =
-                                        downloadBadges[loadedItem.id] ?: DownloadBadgeInfo(),
-                                )
-                            }
+                        browseReturnGridItems(
+                            pagingItems = items,
+                            retainedItems = displayItems,
+                            showRetainedItems = browseFrame.usesRetainedItems,
+                        ) { item, index, modifier ->
+                            LibraryGridItemContent(item, index, modifier)
                         }
                     }
                 }
@@ -893,10 +904,7 @@ private fun LibraryScreenLayout(
             val isEmpty =
                 when {
                     isTagTab -> !state.tabLoading && state.tabError == null && state.tags.isEmpty()
-                    state.tab == LibraryTab.Library ->
-                        !state.isLoading &&
-                            items.itemCount == 0 &&
-                            items.loadState.refresh is LoadState.NotLoading
+                    state.tab == LibraryTab.Library -> !state.isLoading && browseFrame.showEmpty
                     else -> !state.tabLoading && state.tabError == null && tabItems.isEmpty()
                 }
             if (isEmpty) {
@@ -921,8 +929,7 @@ private fun LibraryScreenLayout(
             val showSkeleton =
                 when {
                     isTagTab -> state.tabLoading
-                    state.tab == LibraryTab.Library ->
-                        items.loadState.refresh is LoadState.Loading && items.itemCount == 0
+                    state.tab == LibraryTab.Library -> browseFrame.showSkeleton
                     else -> state.tabLoading
                 }
             LumenSkeletonOverlay(visible = showSkeleton) {

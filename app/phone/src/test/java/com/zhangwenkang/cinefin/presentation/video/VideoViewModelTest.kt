@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import com.zhangwenkang.cinefin.core.presentation.dummy.dummyMovie
 import com.zhangwenkang.cinefin.models.CollectionType
 import com.zhangwenkang.cinefin.models.FindroidCollection
 import com.zhangwenkang.cinefin.models.FindroidImages
@@ -212,7 +213,7 @@ class VideoViewModelTest {
         }
 
     @Test
-    fun `identity unavailable clears old libraries and loaded marker`() =
+    fun `temporary scope absence keeps old libraries and loaded marker`() =
         runTest(mainDispatcher.scheduler) {
             val catalog = FakeVideoCatalog(SCOPE)
             catalog.libraryResult = { availableLibraries(SCOPE, listOf(library("A"))) }
@@ -225,11 +226,52 @@ class VideoViewModelTest {
             viewModel.load()
             advanceUntilIdle()
 
-            assertTrue(viewModel.state.value.libraries.isEmpty())
-            assertTrue(viewModel.state.value.allLibraries.isEmpty())
-            assertEquals(false, viewModel.state.value.loaded)
+            assertEquals(listOf("A"), viewModel.state.value.libraries.map { it.name })
+            assertEquals(listOf("A"), viewModel.state.value.allLibraries.map { it.name })
+            assertEquals(true, viewModel.state.value.loaded)
             assertEquals(false, viewModel.state.value.isLoading)
-            assertEquals(0L, viewModel.state.value.loadedAtMs)
+        }
+
+    @Test
+    fun `identity unavailable in the same scope keeps loaded libraries`() =
+        runTest(mainDispatcher.scheduler) {
+            val catalog = FakeVideoCatalog(SCOPE)
+            catalog.libraryResult = { availableLibraries(SCOPE, listOf(library("A"))) }
+            val viewModel = installViewModel(newViewModel(catalog))
+            viewModel.load()
+            advanceUntilIdle()
+
+            catalog.libraryResult = { CatalogReadOutcome.IdentityUnavailable }
+            viewModel.load()
+            advanceUntilIdle()
+
+            assertEquals(listOf("A"), viewModel.state.value.libraries.map { it.name })
+            assertEquals(true, viewModel.state.value.loaded)
+            assertEquals(false, viewModel.state.value.isLoading)
+            assertTrue(viewModel.state.value.error != null)
+        }
+
+    @Test
+    fun `rendered rows are retained until the route or scope changes`() =
+        runTest(mainDispatcher.scheduler) {
+            val catalog = FakeVideoCatalog(SCOPE)
+            catalog.libraryResult = { availableLibraries(SCOPE, listOf(library("A"))) }
+            val viewModel = installViewModel(newViewModel(catalog))
+            viewModel.load()
+            advanceUntilIdle()
+            viewModel.rememberVisibleItems(listOf(dummyMovie))
+
+            viewModel.load()
+            advanceUntilIdle()
+            assertEquals(listOf(dummyMovie), viewModel.retainedItems.value)
+
+            val nextScope = SCOPE.copy(identityGeneration = 2L)
+            catalog.scope = nextScope
+            catalog.libraryResult = { availableLibraries(nextScope, listOf(library("B"))) }
+            viewModel.load()
+            advanceUntilIdle()
+
+            assertTrue(viewModel.retainedItems.value.isEmpty())
         }
 
     @Test
