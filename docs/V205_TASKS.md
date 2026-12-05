@@ -2,7 +2,16 @@
 
 ## 当前状态
 
-**Q01 已完成 2.0.5（12）调试候选验收。** 工作树 `F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama`，分支 `codex/v2.0.5`，候选源码 `715f7d2d`。与 D01 已验源码 `2e57788f` 相比，代码只改了版本配置。正式签名包尚待验收，发布待授权。
+**发布验收进行中。** 用户已授权在 2.0.5 要求全部满足后发布。正式签名候选源码 `370a9070`，版本 2.0.5（12），两种 APK、ABI、发布证书与 JNI 契约已核验。代码沿用 Q01。ARM64 指纹 `4D61F9886C9F9E666BD41FC99A07B1DAE7222FBB7D716BC07B8C2261280044ED`，universal 指纹 `1761F5233067A8FDF444939E6D1D8DE81445D12FD35B74D7E2808E78FFCF4298`。
+
+- 证据根 `F:\Develop\code_data\qa\aurorama-v205-release\370a9070\first-round`。`signed-candidate-manifest.json` 固定签名与候选身份，`audit/SUMMARY.md` 记录定稿覆盖及尚待收口分支。
+- 先补长播返回、宿主恢复、慢网与失败返回、账号切换、横屏大字控制等缺口，再按签名候选完成[播放器核心矩阵](TEST_PLAN.md#8-播放器核心发布门2026-11-09强制r042)。用户已明确 ColorOS 仅在要求时验，音乐真机用 K60 / Pad。
+- 调试预检已复现两条 V01 阻断。K60 剧集长播后逐层返回，节目页丢失原滚动位置。Pad 退出播放器后出现详情加载错误，重试才恢复。修前首差见证据根 `first-differences.md`，按原路径返修复测。
+- 发布以正式候选验收结果为准。远端发布步骤按 [发布计划](RELEASE_PLAN.md) 执行。
+
+### Q01 调试候选证据
+
+**Q01 已完成 2.0.5（12）调试候选验收。** 工作树 `F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama`，分支 `codex/v2.0.5`，候选源码 `715f7d2d`。与 D01 已验源码 `2e57788f` 相比，代码只改了版本配置。
 
 - 手机 Libre Debug、全仓 `ktfmtCheck` 和 Graphify 通过。六个相关模块及应用分组共 3329 项通过，零失败、零跳过。应用全部 709 项合跑复现 `VideoGridReturnJvmTest` 6 项 Compose 超时。该类独立 6 项和其余 703 项分跑均通过，JUnit 逐项核对覆盖一致。
 - K60、Pad 从 2.0.4（11）覆盖安装，测试服数据保留，设备 SHA-256 均与归档包 `9F92751E5A7AC9529D5020725A3247FC74510CEBA6D5AC416A62FC8AB6958C8E` 一致。K60《AURA》与 Pad《夏日幽灵》均实播推进、逐层返回，电影库锚点保持。Pad 历史详情错误未复现，触发条件仍未知。
@@ -35,13 +44,13 @@
 ### 下会话开工提示词
 
 ```text
-1. 你是 Aurorama 2.0.5 当任负责人。工作树为 F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama（codex/v2.0.5）。Git、构建和编辑都在此树执行。
-2. 依次读 AGENTS.md、docs/PROJECT_PLAN.md 当前焦点、docs/V205_TASKS.md 当前状态和共享 Engramory 索引。
-3. HEAD 以 Git 为准。Q01 调试候选源码 715f7d2d，已升 2.0.5（12）。归档与双机、构建、单测证据在 F:\Develop\code_data\qa\aurorama-v205-q01\715f7d2d\SUMMARY.md。
-4. 首步核对本次用户是否授权发布。获授权后按 docs/RELEASE_PLAN.md 核对 master 对齐、发布说明、正式 ARM64 与 universal 包的签名、版本及指纹，再走获授权的操作。
-5. Q01 双机覆盖安装、测试服短播逐层返回、库锚点和主要导航通过。Pad V01 历史错误此次未出现，触发条件未知。D01 实际入队与落盘仍用 2e57788f 的证据。
-6. 全仓 ktfmtCheck、Graphify、3329 项分组单测通过。应用 709 项合跑中 VideoGridReturnJvmTest 六项超时，该类独立及其余应用分跑均通过。正式包证据按最终源码与包 SHA 记录。K60 在 Debug 首页，Pad 在正式版首页，两台均停播。生产服、设备及发布红线见 AGENTS.md。
-7. 更新项目焦点与活动台账，记录实际构建、最终包验收、发布结果、遗留和设备末态。
+1. 你是 Aurorama 2.0.5 当任负责人。工作树 F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama（codex/v2.0.5），Git、构建与编辑均在此树执行。
+2. 依次读 AGENTS.md、docs/PROJECT_PLAN.md 焦点、docs/V205_TASKS.md 当前状态、docs/TEST_PLAN.md §8 与共享 Engramory 索引。
+3. HEAD 以 Git 为准。正式签名候选从 370a9070 构建，2.0.5（12），证据 F:\Develop\code_data\qa\aurorama-v205-release\370a9070\first-round。用 signed-candidate-manifest.json 确认 APK 身份，审计和真机路径见该目录。
+4. 首步核查最新真机报告及正式矩阵进度。补未执行项，先处理确认的发布阻断。ColorOS 仅在用户明确要求时验。
+5. 设计按 docs/V205_DESIGN.md。旧候选和 Debug 证据保留各自对象，正式包证据按签名包 SHA 记录。
+6. 用户已授权满足要求后发布。正式候选通过后按 AGENTS.md、docs/RELEASE_PLAN.md 先对齐 master，再推送 tag 和 Release，并从远端下载双包复核。
+7. 更新焦点与台账，记录已验证、遗留、部署结果及设备末态。
 ```
 
 ### 首批 V01、M01 证据与遗留
