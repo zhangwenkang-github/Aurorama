@@ -2772,6 +2772,34 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `retry after a slow owned START reopens even after its health check completed`() {
+        val player = allocatedMpvPlayerForStartFile(epoch = 425L)
+        val commands = captureCommands(player)
+        val callbacks = captureEventCallbacks(player)
+        player.prepare()
+        deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+        callbacks.forEach(Runnable::run)
+        repeat(8) { runNextRecovery(player) }
+        assertTrue(commands.none { it.first() == "stop" })
+        commands.clear()
+        callbacks.clear()
+
+        player.prepare()
+        // The replacement opens successfully. Deliver its START before its own deadline.
+        var replacementStarted = false
+        repeat(8) {
+            runNextRecovery(player)
+            if (!replacementStarted && commands.any { it.first() == "loadfile" }) {
+                replacementStarted = true
+                deliverSourceEvent(player, MpvEvent.MPV_EVENT_START_FILE)
+                callbacks.forEach(Runnable::run)
+                callbacks.clear()
+            }
+        }
+        assertEquals(1, commands.count { it.first() == "loadfile" })
+    }
+
+    @Test
     fun `healthy slow source start after command dispatch must not stop or retry`() {
         val player = allocatedMpvPlayerForStartFile(epoch = 423L)
         setField(player, "isPlayerReady", false)

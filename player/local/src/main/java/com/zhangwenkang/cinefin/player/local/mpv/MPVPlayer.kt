@@ -1140,7 +1140,13 @@ class MPVPlayer(
                         }
                     }
             }
-        requestSourceCommand(attempt)
+        if (synchronized(initialCommands) { pendingSourceStart === attempt }) {
+            // A healthy START may have consumed its deadline while waiting for FILE_LOADED.
+            // Give the explicit replacement its own deadline to interrupt that older load.
+            scheduleSourceRecovery(attempt)
+        } else {
+            requestSourceCommand(attempt)
+        }
     }
 
     private fun dropSourceStartLocked(attempt: SourceStartAttempt): SourceStartAttempt? {
