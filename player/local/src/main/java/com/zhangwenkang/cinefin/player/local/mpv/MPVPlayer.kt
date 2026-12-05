@@ -604,9 +604,7 @@ class MPVPlayer(
                     }
                 }
                 "seekable" -> {
-                    if (isSeekable != value) {
-                        isSeekable = value
-                    }
+                    updateSourceTimeline(currentDurationMs, value)
                 }
             }
         }
@@ -630,9 +628,7 @@ class MPVPlayer(
                 "time-pos" -> updateEnginePosition(epoch, value * C.MILLIS_PER_SECOND)
                 "duration" -> {
                     val newDuration = value * C.MILLIS_PER_SECOND
-                    if (currentDurationMs != newDuration) {
-                        currentDurationMs = newDuration
-                    }
+                    updateSourceTimeline(newDuration, isSeekable)
                 }
                 "demuxer-cache-time" ->
                     sourcePosition =
@@ -743,11 +739,14 @@ class MPVPlayer(
                         if (!isPlayerReady && initialSeekTo > 0 && initialSeekInFlight == null) {
                             dispatchInitialSeek(initialSeekTo)
                         }
-                        isSeekable = mpvLib.getPropertyBoolean("seekable") == true
                         intentionalEndFileBudget = 0
-                        currentDurationMs =
-                            (mpvLib.getPropertyDouble("duration")?.times(C.MILLIS_PER_SECOND))
-                                ?.toLong()
+                        updateSourceTimeline(
+                            mpvLib
+                                .getPropertyDouble("duration")
+                                ?.times(C.MILLIS_PER_SECOND)
+                                ?.toLong(),
+                            mpvLib.getPropertyBoolean("seekable") == true,
+                        )
                         maybeAddServerSubtitles()
                     }
                     MpvEvent.MPV_EVENT_SEEK -> {
@@ -1871,61 +1870,67 @@ class MPVPlayer(
         runCatching { mpvLib.getPropertyDouble(name) }.getOrNull()
             ?: runCatching { mpvLib.getPropertyString(name)?.toDoubleOrNull() }.getOrNull()
 
-    private val timeline: Timeline =
-        object : Timeline() {
-            override fun getWindowCount(): Int {
-                return internalMediaItems.size
-            }
+    private var timeline: Timeline = Timeline.EMPTY
+    private var publishedCommands: Commands? = null
 
-            override fun getWindow(
-                windowIndex: Int,
-                window: Window,
-                defaultPositionProjectionUs: Long,
-            ): Window {
-                val currentMediaItem =
-                    internalMediaItems.getOrNull(windowIndex) ?: MediaItem.Builder().build()
-                return window.set(
-                    windowIndex,
-                    currentMediaItem,
-                    null,
-                    C.TIME_UNSET,
-                    C.TIME_UNSET,
-                    C.TIME_UNSET,
-                    isSeekable,
-                    false,
-                    currentMediaItem.liveConfiguration,
-                    0,
-                    Util.msToUs(currentDurationMs ?: C.TIME_UNSET),
-                    windowIndex,
-                    windowIndex,
-                    0,
-                )
-            }
-
-            override fun getPeriodCount(): Int {
-                return internalMediaItems.size
-            }
-
-            override fun getPeriod(periodIndex: Int, period: Period, setIds: Boolean): Period {
-                return period.set(
-                    periodIndex,
-                    periodIndex,
-                    periodIndex,
-                    Util.msToUs(currentDurationMs ?: C.TIME_UNSET),
-                    0,
-                    AdPlaybackState.NONE,
-                    false,
-                )
-            }
-
-            override fun getIndexOfPeriod(uid: Any): Int {
-                return uid as Int
-            }
-
-            override fun getUidOfPeriod(periodIndex: Int): Any {
-                return periodIndex
-            }
+    private class MpvTimeline(
+        val items: List<MediaItem>,
+        private val activeIndex: Int,
+        private val durationMs: Long?,
+        private val seekable: Boolean,
+    ) : Timeline() {
+        override fun getWindowCount(): Int {
+            return items.size
         }
+
+        override fun getWindow(
+            windowIndex: Int,
+            window: Window,
+            defaultPositionProjectionUs: Long,
+        ): Window {
+            val currentMediaItem = items[windowIndex]
+            return window.set(
+                windowIndex,
+                currentMediaItem,
+                null,
+                C.TIME_UNSET,
+                C.TIME_UNSET,
+                C.TIME_UNSET,
+                seekable && windowIndex == activeIndex,
+                false,
+                null,
+                0,
+                Util.msToUs(durationMs?.takeIf { windowIndex == activeIndex } ?: C.TIME_UNSET),
+                windowIndex,
+                windowIndex,
+                0,
+            )
+        }
+
+        override fun getPeriodCount(): Int {
+            return items.size
+        }
+
+        override fun getPeriod(periodIndex: Int, period: Period, setIds: Boolean): Period {
+            return period.set(
+                periodIndex,
+                periodIndex,
+                periodIndex,
+                Util.msToUs(durationMs?.takeIf { periodIndex == activeIndex } ?: C.TIME_UNSET),
+                0,
+                AdPlaybackState.NONE,
+                false,
+            )
+        }
+
+        override fun getIndexOfPeriod(uid: Any): Int {
+            return (uid as? Int)?.takeIf { it in items.indices } ?: C.INDEX_UNSET
+        }
+
+        override fun getUidOfPeriod(periodIndex: Int): Any {
+            return periodIndex
+        }
+    }
 
     override fun onAudioFocusChange(focusChange: Int) {
         if (released) return
@@ -2105,7 +2110,6 @@ class MPVPlayer(
                 )
             )
         }
-        notifyTimelineChanged()
     }
 
     override fun removeMediaItems(fromIndex: Int, toIndex: Int) {
@@ -2124,7 +2128,6 @@ class MPVPlayer(
         for (index in (toIndex - 1) downTo fromIndex) {
             postCommand(arrayOf("playlist-remove", index.toString()))
         }
-        notifyTimelineChanged()
     }
 
     private fun sourceIdentity(items: List<MediaItem>, index: Int): String? =
@@ -2154,6 +2157,10 @@ class MPVPlayer(
         val preparedRemoved =
             prepared != null && items !== internalMediaItems && items.none { it === prepared }
         if (identityChanged || preparedRemoved) {
+            if (!confirmsPrepared) {
+                isSeekable = false
+                currentDurationMs = null
+            }
             initialSeekTo = 0L
             if (!confirmsPrepared) advanceSourceEpoch()
             preserveSourceOnPrepare = false
@@ -2161,19 +2168,42 @@ class MPVPlayer(
         }
         internalMediaItems = items
         currentMediaItemIndex = index
+        if (identityChanged || indexChanged || (timeline as? MpvTimeline)?.items != items) {
+            publishTimeline(TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
+        }
         if (confirmsPrepared) preparedPlaylistItem = null
         if (remapPending) {
             pendingPlaylistRemap = !identityChanged && (pendingPlaylistRemap || indexChanged)
         }
     }
 
-    private fun notifyTimelineChanged() {
-        if (commandsClosed.get()) return
-        handler.post {
-            listeners.sendEvent(EVENT_TIMELINE_CHANGED) { listener ->
-                listener.onTimelineChanged(timeline, TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
+    private fun updateSourceTimeline(durationMs: Long?, seekable: Boolean) {
+        if (durationMs == currentDurationMs && seekable == isSeekable) return
+        currentDurationMs = durationMs
+        isSeekable = seekable
+        publishTimeline(TIMELINE_CHANGE_REASON_SOURCE_UPDATE)
+    }
+
+    private fun publishTimeline(reason: Int) {
+        timeline =
+            if (internalMediaItems.isEmpty()) Timeline.EMPTY
+            else
+                MpvTimeline(
+                    internalMediaItems.toList(),
+                    currentMediaItemIndex,
+                    currentDurationMs,
+                    isSeekable,
+                )
+        val snapshot = timeline
+        val commands = availableCommands
+        listeners.queueEvent(EVENT_TIMELINE_CHANGED) { it.onTimelineChanged(snapshot, reason) }
+        if (publishedCommands != commands) {
+            publishedCommands = commands
+            listeners.queueEvent(EVENT_AVAILABLE_COMMANDS_CHANGED) {
+                it.onAvailableCommandsChanged(commands)
             }
         }
+        listeners.flushEvents()
     }
 
     override fun getAvailableCommands(): Commands {
@@ -2207,11 +2237,10 @@ class MPVPlayer(
         preserveSourceOnPrepare = false
         preparePreservedSourceOnPrepare = false
         isPlayerReady = false
-        isSeekable = false
+        updateSourceTimeline(null, false)
         playbackState = STATE_IDLE
         currentPlayWhenReady = false
         advanceSourceEpoch()
-        currentDurationMs = null
         currentTracks = Tracks.EMPTY
         externalSubtitleTrackIds.clear()
         externalSubtitleSourceIndices.clear()
@@ -2358,7 +2387,7 @@ class MPVPlayer(
             } else if (mediaItemIndex in internalMediaItems.indices) {
                 // Before the first frame, the corresponding native playlist index may not exist
                 // yet.
-                currentMediaItemIndex = mediaItemIndex
+                commitPlaylistState(internalMediaItems, mediaItemIndex)
                 prepareFreshQueue(mediaItemIndex)
             }
             play()
@@ -2506,7 +2535,9 @@ class MPVPlayer(
 
     override fun getCurrentMediaItemIndex(): Int = currentMediaItemIndex
 
-    override fun getDuration(): Long = timeline.getWindow(currentMediaItemIndex, window).durationMs
+    override fun getDuration(): Long =
+        if (timeline.isEmpty) C.TIME_UNSET
+        else timeline.getWindow(currentMediaItemIndex, window).durationMs
 
     override fun getCurrentPosition(): Long = confirmedPosition() ?: C.TIME_UNSET
 
@@ -2776,6 +2807,7 @@ class MPVPlayer(
                     COMMAND_PLAY_PAUSE,
                     COMMAND_SET_SPEED_AND_PITCH,
                     COMMAND_GET_CURRENT_MEDIA_ITEM,
+                    COMMAND_GET_TIMELINE,
                     COMMAND_GET_METADATA,
                     COMMAND_CHANGE_MEDIA_ITEMS,
                     COMMAND_SET_VIDEO_SURFACE,

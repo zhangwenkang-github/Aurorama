@@ -1001,6 +1001,42 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `mpv session publishes independent source updates when duration and seekability arrive`() {
+        val player = allocatedMpvPlayerForStartFile(19L)
+        setSuperField(player, "window", Timeline.Window())
+        val handler = DeferredHandlerFactory.create()
+        setField(player, "handler", handler)
+        val poster: (Runnable) -> Unit = handler::post
+        setField(player, "eventPoster", poster)
+        setField(player, "sourceEpochReady", true)
+        val updates = mutableListOf<Timeline>()
+        val commands = mutableListOf<Player.Commands>()
+        val listeners = getField(player, "listeners") as ListenerSet<Player.Listener>
+        listeners.add(
+            object : Player.Listener {
+                override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                    if (reason == Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) updates.add(timeline)
+                }
+
+                override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+                    commands.add(availableCommands)
+                }
+            }
+        )
+        player.eventProperty("duration", 120L)
+        runHandlerCallbacks(handler)
+        player.eventProperty("seekable", true)
+        runHandlerCallbacks(handler)
+
+        assertEquals(2, updates.size)
+        assertEquals(120_000L, updates.first().getWindow(0, Timeline.Window()).durationMs)
+        assertFalse(updates.first().getWindow(0, Timeline.Window()).isSeekable)
+        assertTrue(updates.last().getWindow(0, Timeline.Window()).isSeekable)
+        assertTrue(player.isCurrentMediaItemSeekable)
+        assertTrue(commands.isNotEmpty())
+    }
+
+    @Test
     fun `ordinary mpv time-pos emits supported non-seek position refresh`() {
         val epoch = 271L
         val item = mediaItem("item-progress", "https://media.example/progress")
@@ -4944,6 +4980,7 @@ class PlaybackSessionRulesTest {
         setField(player, "pendingSideloadedSubtitleAdds", CopyOnWriteArraySet<String>())
         setField(player, "currentTracks", Tracks.EMPTY)
         setField(player, "playbackState", Player.STATE_IDLE)
+        setSuperField(player, "window", Timeline.Window())
         setField(player, "timeline", Timeline.EMPTY)
         setField(player, "listeners", testListeners())
         trySetField(player, "handler", Handler())
