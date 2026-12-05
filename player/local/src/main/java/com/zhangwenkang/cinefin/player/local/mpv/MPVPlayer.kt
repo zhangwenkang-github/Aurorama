@@ -1611,9 +1611,7 @@ class MPVPlayer(
         sourceIndex: Int? = null,
     ) {
         if (released) return
-        if (
-            externalSubtitleTrackIds.containsKey(path) || !pendingSideloadedSubtitleAdds.add(path)
-        ) {
+        if (!needsSubtitleFile(path) || !pendingSideloadedSubtitleAdds.add(path)) {
             return
         }
         val epoch = sourceEpoch.get()
@@ -1632,6 +1630,9 @@ class MPVPlayer(
 
     fun isSubtitleFileAttached(path: String): Boolean =
         externalSubtitleTrackIds.containsKey(path) || pendingSideloadedSubtitleAdds.contains(path)
+
+    internal fun needsSubtitleFile(path: String): Boolean =
+        path !in failedSideloadPaths && !isSubtitleFileAttached(path)
 
     internal fun updateSideloadSourceIndices(paths: List<String>) {
         failedSideloadPaths.retainAll(paths.toSet())

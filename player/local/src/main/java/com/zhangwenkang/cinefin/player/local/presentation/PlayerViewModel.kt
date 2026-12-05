@@ -2918,7 +2918,7 @@ constructor(
             mpv != null &&
                 sideloadPrimaryIndex != null &&
                 primarySideload != null &&
-                !mpv.isSubtitleFileAttached(primarySideload.path)
+                mpv.needsSubtitleFile(primarySideload.path)
         ) {
             mpv.addSubtitleFile(
                 primarySideload.path,
@@ -3009,8 +3009,7 @@ constructor(
         if (playerBackend != PLAYER_BACKEND_MPV) return
         if (tracks != null && tracks.groups.isEmpty()) return
         val mpv = player as? MPVPlayer ?: return
-        // 「已提交 sub-add、track-list 还没回来」也算已注入，避免重复注入（真机踩到过 3 份）
-        val missing = sideloads.filter { !mpv.isSubtitleFileAttached(it.path) }
+        val missing = sideloads.filter { mpv.needsSubtitleFile(it.path) }
         if (missing.isEmpty()) return
         missing.forEach { record ->
             val sourceIndex =

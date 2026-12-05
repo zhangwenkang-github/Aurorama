@@ -1641,6 +1641,16 @@ class PlaybackSessionRulesTest {
         assertEquals(setOf(3, base), player.failedSubtitleSourceIndices())
         player.updateSideloadSourceIndices(listOf(removed, remaining))
         assertEquals(setOf(3, base + 1), player.failedSubtitleSourceIndices())
+
+        val commands = captureCommands(player)
+        player.addSubtitleFile(remaining, select = false, sourceIndex = base + 1)
+        assertTrue("轨道刷新不能重新提交已被内核拒绝的文件", commands.isEmpty())
+        assertFalse(player.isSubtitleFileAttached(remaining))
+
+        player.updateSideloadSourceIndices(listOf(removed))
+        player.updateSideloadSourceIndices(listOf(removed, remaining))
+        player.addSubtitleFile(remaining, select = false, sourceIndex = base + 1)
+        assertEquals(listOf(listOf("sub-add", remaining, "auto")), commands)
     }
 
     private fun assertFrontInsertionAfterOwnedStartAddsBothServerSubtitlesOnce(
