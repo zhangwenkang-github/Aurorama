@@ -1383,7 +1383,7 @@ class JellyfinRepositoryImpl(
                 val context =
                     beginOnlineCatalogRead(query.frozenScope, forceRefresh = false)
                         ?: return@withContext CatalogReadOutcome.IdentityUnavailable
-                val outcome = readMovie(context, query.itemId)
+                val outcome = readMovie(context, query)
                 if (outcome is CatalogReadOutcome.Available) return@withContext outcome
 
                 if (currentScope() != context.scope) {
@@ -1404,8 +1404,9 @@ class JellyfinRepositoryImpl(
 
     private suspend fun readMovie(
         context: OnlineCatalogReadContext,
-        itemId: UUID,
+        query: CatalogMovieQuery,
     ): CatalogReadOutcome<FindroidMovie> {
+        val itemId = query.itemId
         localLibrary.syntheticMovie(itemId)?.let { local ->
             if (!context.isCurrent()) return CatalogReadOutcome.IdentityUnavailable
             return CatalogReadOutcome.Available(
@@ -1423,6 +1424,7 @@ class JellyfinRepositoryImpl(
                 readCatalogDto(
                     context = context,
                     key = MetadataCacheKeys.movie(itemId),
+                    onSnapshotMiss = query.onSnapshotMiss,
                     fetch = { bound ->
                         bound.api.userLibraryApi.getItem(itemId, bound.userId).content
                     },
@@ -1692,6 +1694,7 @@ class JellyfinRepositoryImpl(
     private suspend fun <T> readCatalogDto(
         context: OnlineCatalogReadContext,
         key: String,
+        onSnapshotMiss: (() -> Unit)?,
         fetch: suspend (BoundOriginClient) -> BaseItemDto,
         materialize: suspend (BaseItemDto, JellyfinRepository) -> T,
     ): MetadataSnapshotRead<T> =
@@ -1700,6 +1703,7 @@ class JellyfinRepositoryImpl(
             key = key,
             policy = MetadataSnapshotTtlPolicy.forKey(key),
             decodeSnapshot = { value -> value as? BaseItemDto },
+            onSnapshotMiss = onSnapshotMiss,
             fetch = {
                 val value = fetch(context.bound)
                 if (!context.isCurrent()) {

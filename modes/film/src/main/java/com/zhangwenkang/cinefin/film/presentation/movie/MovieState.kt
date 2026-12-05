@@ -12,4 +12,5 @@ data class MovieState(
     val writers: List<FindroidItemPerson> = emptyList(),
     val displayExtraInfo: Boolean = false,
     val error: Exception? = null,
+    val snapshotLookupFinished: Boolean = false,
 )

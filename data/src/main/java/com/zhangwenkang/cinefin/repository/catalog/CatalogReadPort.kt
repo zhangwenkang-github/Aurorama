@@ -94,6 +94,7 @@ data class CatalogItemsPageQuery(
 data class CatalogMovieQuery(
     val itemId: UUID,
     val frozenScope: CatalogScope,
+    val onSnapshotMiss: (() -> Unit)? = null,
 )
 
 enum class CatalogFreshness {

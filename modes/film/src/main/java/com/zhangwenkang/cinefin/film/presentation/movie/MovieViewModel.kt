@@ -151,10 +151,19 @@ private constructor(
     private var loadedScope: CatalogScope? = null
     private var loadedMovieId: UUID? = null
 
-    fun loadMovie(movieId: UUID, preferredMediaSourceId: String? = null) {
+    fun loadMovie(
+        movieId: UUID,
+        preferredMediaSourceId: String? = null,
+        restoring: Boolean = false,
+    ) {
         this.movieId = movieId
         val requestSerial = ++loadSerial
         val contentRequest = contentRequests.begin()
+        fun finishSnapshotLookup() {
+            if (restoring && requestSerial == loadSerial && !_state.value.snapshotLookupFinished) {
+                _state.value = _state.value.copy(snapshotLookupFinished = true)
+            }
+        }
         viewModelScope.launch {
             try {
                 val scope = catalogReadPort.currentScope()
@@ -173,7 +182,19 @@ private constructor(
                     _state.value = _state.value.clearCatalog()
                 }
                 val outcome =
-                    catalogReadPort.movie(CatalogMovieQuery(itemId = movieId, frozenScope = scope))
+                    catalogReadPort.movie(
+                        CatalogMovieQuery(
+                            itemId = movieId,
+                            frozenScope = scope,
+                            onSnapshotMiss =
+                                if (restoring) {
+                                    {
+                                        viewModelScope.launch { finishSnapshotLookup() }
+                                        Unit
+                                    }
+                                } else null,
+                        )
+                    )
                 if (requestSerial != loadSerial || !contentRequests.isCurrent(contentRequest)) {
                     return@launch
                 }
@@ -323,6 +344,8 @@ private constructor(
                     }
                     _state.value = _state.value.copy(error = error)
                 }
+            } finally {
+                finishSnapshotLookup()
             }
         }
     }

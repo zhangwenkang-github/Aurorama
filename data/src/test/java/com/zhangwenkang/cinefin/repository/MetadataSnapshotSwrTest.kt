@@ -67,6 +67,30 @@ class MetadataSnapshotSwrTest {
     }
 
     @Test
+    fun `restored detail can draw loading only after local snapshot miss and before fetch`() =
+        runBlocking {
+            withSwr { fixture ->
+                val events = mutableListOf<String>()
+                val miss = {
+                    events.add("miss")
+                    Unit
+                }
+                fixture.seedSnapshot("movie:seen", "retained", fixture.now)
+                val hit =
+                    fixture.readWithMetadata("movie:seen", onSnapshotMiss = miss) {
+                        error("unexpected network")
+                    }
+                assertEquals("retained", hit.value)
+                assertTrue(events.isEmpty())
+                fixture.readWithMetadata("movie:missing", onSnapshotMiss = miss) {
+                    events.add("fetch")
+                    "remote"
+                }
+                assertEquals(listOf("miss", "fetch"), events)
+            }
+        }
+
+    @Test
     fun `different keys do not share an in-flight refresh`() = runBlocking {
         withSwr { fixture ->
             val staleAt = fixture.now - 11 * 60 * 1000L
@@ -403,6 +427,7 @@ class MetadataSnapshotSwrTest {
         suspend fun readWithMetadata(
             key: String,
             validateFence: (suspend (MetadataFence) -> Boolean)? = null,
+            onSnapshotMiss: (() -> Unit)? = null,
             fetch: suspend () -> String,
         ): MetadataSnapshotRead<String> {
             val fence = cache.currentFence()!!
@@ -414,6 +439,7 @@ class MetadataSnapshotSwrTest {
                 fetch = fetch,
                 materialize = { it },
                 validateFence = validateFence,
+                onSnapshotMiss = onSnapshotMiss,
             )
         }
     }

@@ -112,6 +112,7 @@ internal class MetadataSnapshotSwr(
         fetch: suspend () -> P,
         materialize: suspend (P) -> T,
         validateFence: (suspend (MetadataFence) -> Boolean)? = null,
+        onSnapshotMiss: (() -> Unit)? = null,
     ): MetadataSnapshotRead<T> {
         requireCurrent(fence, validateFence)
         val now = cache.now()
@@ -163,6 +164,7 @@ internal class MetadataSnapshotSwr(
             }
         }
 
+        onSnapshotMiss?.invoke()
         val value =
             fetchForeground(
                 fence = fence,

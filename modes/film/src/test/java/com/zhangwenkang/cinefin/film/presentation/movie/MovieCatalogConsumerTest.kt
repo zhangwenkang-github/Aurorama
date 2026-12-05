@@ -158,6 +158,35 @@ class MovieCatalogConsumerTest {
     }
 
     @Test
+    fun `restoring a missing snapshot releases the first frame while the network is pending`() =
+        runBlocking {
+            val catalog = MovieCatalogPort(SCOPE)
+            val response = CompletableDeferred<CatalogReadOutcome<FindroidMovie>>()
+            catalog.movieResult = { query ->
+                requireNotNull(query.onSnapshotMiss).invoke()
+                response.await()
+            }
+            val vm =
+                installViewModel(
+                    MovieViewModel(
+                            catalog,
+                            repository(),
+                            appPreferences(),
+                            { metadata() },
+                            Dispatchers.Unconfined,
+                        )
+                        .withUnconfinedViewModelScope()
+                )
+            vm.loadMovie(MOVIE_ID, restoring = true)
+            assertTrue(vm.state.value.snapshotLookupFinished)
+            assertNull(vm.state.value.movie)
+            response.complete(
+                available(scope = SCOPE, movie = movie(name = "remote", id = MOVIE_ID))
+            )
+            assertEquals("remote", vm.state.value.movie?.name)
+        }
+
+    @Test
     fun `identity unavailable publishes retryable error and recovers on retry`() = runBlocking {
         val catalog = MovieCatalogPort(SCOPE)
         var requestCount = 0
