@@ -5,7 +5,7 @@
 
 > **播放器核心发布门（2026-11-09，强制）**：候选包含播放器、媒体目录、字幕或音乐播放变化时，
 > 必须先按 `docs/TEST_PLAN.md` §8 执行 `PLAYER_CORE_RELEASE_MATRIX` 并满足
-> `docs/PROJECT_RULES.md` `R042`。任一行 `NOT_RUN`、任一开放 P1 或高频主流程 P2 时不得制作
+> [播放器发布门 ADR](adr/0008-player-core-release-gate.md)。任一行 `NOT_RUN`、任一开放 P1 或高频主流程 P2 时不得制作
 > Release notes、截图、资产或进入用户最终验收；`PASS_WITH_GAPS` 不覆盖播放器核心。
 
 ---
@@ -48,7 +48,7 @@ keyPassword=***
 $env:JAVA_HOME='F:\Develop\Android\Android Studio\jbr'
 
 # 发布包（universal + 4 个 ABI 分包）
-.\gradlew.bat :app:phone:assembleLibreRelease -Paurorama.universalApk=true --console=plain
+.\gradlew.bat :app:phone:assembleLibreRelease '-Paurorama.universalApk=true' --console=plain
 ```
 
 - 产物目录：`app/phone/build/outputs/apk/libre/release/`
