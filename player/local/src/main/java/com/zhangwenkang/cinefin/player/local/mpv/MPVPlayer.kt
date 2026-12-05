@@ -819,6 +819,7 @@ class MPVPlayer(
                         }
                         val suppressed = released || commandsClosed.get() || intentional
                         if (!eofReached && !suppressed) {
+                            if (!isPlayerReady) failedReadEpoch = epoch
                             val error =
                                 PlaybackException(
                                     "mpv 播放失败：文件提前结束（eof-reached=false）",
@@ -2093,10 +2094,13 @@ class MPVPlayer(
         mediaItems.forEach { mediaUri(it) }
         val oldItems = internalMediaItems
         val oldIndex = currentMediaItemIndex
+        // A failed open leaves its native playlist entry behind. Replaying that entry
+        // can lose the new START when the native ID is reused.
         val preserveSource =
-            sourceIdentity(oldItems, oldIndex)?.let {
-                it == sourceIdentity(mediaItems, nextIndex)
-            } == true
+            failedReadEpoch != sourceEpoch.get() &&
+                sourceIdentity(oldItems, oldIndex)?.let {
+                    it == sourceIdentity(mediaItems, nextIndex)
+                } == true
         commitPlaylistState(mediaItems, nextIndex)
         preserveSourceOnPrepare = preserveSource
         preparePreservedSourceOnPrepare = preserveSource && playbackState == STATE_IDLE

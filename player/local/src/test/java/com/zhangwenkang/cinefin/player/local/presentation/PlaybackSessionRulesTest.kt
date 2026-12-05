@@ -1001,6 +1001,37 @@ class PlaybackSessionRulesTest {
         assertEquals(listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED), errors)
     }
 
+    @Test
+    fun `retrying an open error reloads the item and accepts its new native start`() {
+        val run = InitialRestartFixture(0L)
+        val errors = mutableListOf<Int>()
+        run.player.addListener(
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    errors += error.errorCode
+                }
+            }
+        )
+        setField(run.player, "intentionalEndFileBudget", 0)
+        deliverSourceEvent(run.player, MpvEvent.MPV_EVENT_END_FILE)
+        run.drain()
+        assertEquals(listOf(PlaybackException.ERROR_CODE_UNSPECIFIED), errors)
+        val commands = captureCommands(run.player)
+        run.player.setMediaItems(
+            mutableListOf(mediaItem("E2", "https://media.example/episode-two.mkv")),
+            0,
+            0L,
+        )
+        run.player.prepare()
+        assertEquals(
+            listOf("loadfile"),
+            commands.map { it.first() }.filter { it in listOf("loadfile", "playlist-play-index") },
+        )
+        deliverSourceEvent(run.player, MpvEvent.MPV_EVENT_START_FILE)
+        run.drain()
+        assertTrue(run.player.awaitingNativeNetworkRead())
+    }
+
     private inner class InitialRestartFixture(targetMs: Long) {
         val player = allocatedMpvPlayerForStartFile(epoch = 269L)
         private val commands = captureCommands(player)
