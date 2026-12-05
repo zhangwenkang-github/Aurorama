@@ -14,12 +14,13 @@
 
 ### M03、M04 在办交接
 
-**2026-12-05，代码集成中。** 本轮从 `5e531b51`（含 N02 源码 `52bc4751`）继续，源码尚未提交。设备实测、构建日志与脱敏探针在 `F:/Develop/code_data/qa/aurorama-v205-m03-m04/`。
+**2026-12-05 交接。M03、M04 均未验收。** 集成源码已提交 `8e593c75`，从交接 `5e531b51`（N02 源码 `52bc4751`）接续。QA 根为 `F:/Develop/code_data/qa/aurorama-v205-m03-m04/`。未创建 `candidate-ready.json`，双机尚未安装统一候选。
 
-- **M03，刮削前后。** 用户确认生产服网页和测试服均在重新刮削后恢复。此前测试服同曲主图 404，隔离安装的 2.0.4（11，发布 universal SHA-256 `084e95e7…39f04a9a`）在实播全屏显示字母 T；Tennessee 同位置从空底加载成真实图，见 `legacy/emu/`。Town 原文件内含可解码的 500×500 正面 JPEG（49,062 字节），见 `prep/art-reference.json`。最新只读回查两域名，同账号、服务器 ID、父库和条目 ID 一致；Town 标签不同，均返回 HTTP 200 和相同图片字节，SHA-256 `9eee2f2b2c7caa1fc2c662ce1ace604a07800247748232f6f9d9caafec627b80`，见 `prep/two-host-reread.json`。生产网页可见图与同候选双机刷新仍待核。
-- **M04，实播首差。** Pad 普通账号已实播 aLIEz。83 条歌词去掉 3 条署名有 40 对，34 对同刻，6 对相差 260–270 ms。已修正双语原文在上及这 6 对的归组，待同候选复验。Brave Shine 另有 30 对同刻行。Pad 中间包已观察到点预览入歌词和一排五键。横屏大字和滑动已有中间 JVM 布局测试，见 `prep/m04-pager.log`。最终质量门待跑。
-- **在办分工。** 主聊天 `01a24535-4bc3-7ac2-9477-eee05e7e6924`。DeepSeek 1 号查测试网页和 K60 对照，2 号负责 M04，3 号负责有 EmbeddedImage 声明但缺主图时的取图。独立聊天依次为 `01a24536-58bc-7ae2-bf63-f7a83d9fe76d`、`01a24536-8176-7e50-98dd-3e376fb4c000`、`01a24543-f561-7c90-9719-1e1b7263b5e4`；监看根 `C:/Users/zhangwenkang/AppData/Local/Codex/deepseek-monitor/01a24535-4bc3-7ac2-9477-eee05e7e6924/`。复用前先查实际状态。
-- **设备。** K60 调试账号 admin、Pad 调试账号 zhangwenkang，均已核为原测试域。Pad 正在本轮调试验收，一次性旧版模拟器已关闭。最终归还状态另行记录。
+- **M03 网页与旧版。** 用户看到的是生产服 Jellyfin 网页；此前服务器也无图，重新刮削后测试和生产都显示。《Town of Windmill》已在生产和测试网页各打开一次。用相同账号核对服务端标识、父库和歌曲 ID，两个详情页均显示 280×280 的封面；冷请求成功，随后可命中缓存。两域标签不同，主图均 HTTP 200，解码 500×500，响应 SHA-256 均为 `9eee2f2b2c7caa1fc2c662ce1ace604a07800247748232f6f9d9caafec627b80`。见 `web-readonly/production.json`、`web-readonly/test.json`、`prep/two-host-reread.json`。生产仅作只读核验。
+- **M03 还需验的路径。** 刮削前，原测试服同条目主图 404。隔离 2.0.4 实播全屏出现字母 T，Tennessee 同位置显示真图，见 `legacy/emu/`。Town 的原 FLAC 当时已有可解码 500×500、49,062 字节的内嵌 JPEG，见 `prep/art-reference.json`。源码已接入主图、专辑图、带声明的原曲内嵌图和按身份隔离的缓存，以及队列封面更新。刮削后真机显示主图与内嵌回退分开验。2.0.4 刮削后的隔离对照尚无确认结果。
+- **M04 已做。** 双页、切歌保留页签、进度与底部五键、音效菜单、歌词对齐记忆已入源码。Pad 中间包上真实播放 aLIEz，点歌词预览能入歌词页，底部五键可见。服务端 83 行含 3 行署名，40 对双语中 34 对同刻，6 对相差 260–270 ms。已修正原文上、译文下和这 6 对的归组，见 `prep/timed-lyrics.json`。中间布局、滑动和横屏大字用例见 `prep/m04-pager.log`，同候选实播仍待验。
+- **最新质量门及首个动作。** `prep/integration-green.log` 是中间构建与测试。随后 `prep/candidate-gates.log` 中 Libre Debug APK 构建通过，联合门禁失败。音乐模块格式报 `EmbeddedAudioArtworkUri.kt`、`EmbeddedAudioArtworkLoaderTest.kt` 两个文件。应用 `EmbeddedAudioArtworkCoilTest` 在 Robolectric 启动真实 BaseApplication/Hilt 时，由 Jellyfin SDK 的 `AndroidDevice.kt:30` 抛 NPE，尚未走到图片断言。先让该测试使用隔离的 Application，再执行音乐模块格式化、构建、全仓 ktfmtCheck 及音乐、设置、应用相关单测。代理尾段新增的投影测试也在源码中，须纳入重跑。Graphify 最终更新待执行。
+- **派单和设备已收回。** 本组主聊天 `01a24535-4bc3-7ac2-9477-eee05e7e6924`。1 号旧版取证、3 号封面、4 号 Pad 已停止，2 号 M04 已完成。原始分工和监看入口在 `C:/Users/zhangwenkang/AppData/Local/Codex/deepseek-monitor/01a24535-4bc3-7ac2-9477-eee05e7e6924/index.html`。本组临时模拟器和网页代理已关闭。K60（8e875894）与 Pad（43af8627）已确认正式包在前台、无活动播放、无 adb reverse。原测试域与两机调试账号见 `prep/k60/original-account.json`、`prep/pad/original-account.json`。共享设备未降级或清数据。
 
 ### 本版追加实施计划
 
@@ -34,20 +35,20 @@
 
 **仍待处理的旧问题。** V01 待明确失联和宿主重建后的返回首帧，Pad 同账号详情请求交错尚未在签名包复现。M01 待真实失联下的同域缓存、同服不同账户／音乐库隔离、冷启短暂显示 0 首的首个差异。V02 待无权账号首帧及下载角标与进度线同海报。播放器门仍为 `NOT_RUN`，按旧矩阵结合补验记录核对耳机、锁屏及其他适用分支；PGS 样片供流停滞，需用能真实推进的片源确认图形字幕上屏。D01 手机层级、无季、混合及去重保留历史候选标记。
 
-**共享设备。** 双机已回正式包原测试服首页并停播，无 ADB 反向转发。K60 已将《路人女主的养成方法》E1 字幕延迟从 +0.05 s 归零为 0.00 s，客户端设置确认 Exo／480p · 720 kbps。Pad 保持原账号，调试包音乐分类恢复「建议」。两机调试包现为 `52bc4751`，原正式包未覆盖。字幕与设置证据见 M03 基线目录的 `pc07-restore`，停播见调试候选目录的 `final-device-state.txt`。
+**上轮 N02 设备末态（本次见在办交接）。** 双机已回正式包原测试服首页并停播，无 ADB 反向转发。K60 已将《路人女主的养成方法》E1 字幕延迟从 +0.05 s 归零为 0.00 s，客户端设置确认 Exo／480p · 720 kbps。Pad 保持原账号，调试包音乐分类恢复「建议」。两机调试包现为 `52bc4751`，原正式包未覆盖。字幕与设置证据见 M03 基线目录的 `pc07-restore`，停播见调试候选目录的 `final-device-state.txt`。
 
 **收口。** 构建、全仓格式、相关单测及真实协议/设备验收按 AGENTS.md。旧证据保留原 SHA，新候选记录实测结果、失败、未验和设备末态；违反已定稿要求的页面问题返修，其余建议凭页面证据交用户决定。
 
 ### 下会话开工提示词
 
 ```text
-1. 你是 Aurorama 2.0.5 当任负责人。进入 F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama（codex/v2.0.5）后执行 Git、编辑和构建。先核对 git status 与 HEAD。
-2. 开工读 AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V205_TASKS.md 顶部 → docs/V205_DESIGN.md 和音乐参考图 → 共享 Engramory 索引。
-3. 基线 5e531b51。先读上方「M03、M04 在办交接」及 QA 根 prep/two-host-reread.json，再查工作树、代理与最近构建，保留在途改动。
-4. M03 对齐生产/测试网页同曲、刮削后的主图 200 与旧版刮削前占位。复核最新标签进入原页及既有队列；原曲嵌图限已声明样本。只在确认的独立测试域做单曲刷新。
-5. M04 依据 V205_DESIGN.md 的双页签、五键、双语定稿。用 aLIEz 的 40 对及真实时间差验高亮和对齐、切歌留栏、暂停续播和自然结束重播。
-6. 统一候选后记录源码 SHA、APK 与双机指纹。在原测试服验 K60、Pad 的两卡，检查横屏大字，生产只读；执行构建、格式、相关单测、Graphify。
-7. 按 SHA 写明设备末态、证据、遗留与下一步。保留 P01、P02、Q02 及旧发布门。
+1. 接手 Aurorama 2.0.5 M03、M04 并继续实施验收；独立工作树 F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama，分支 codex/v2.0.5。先核 git status、git log 和交接源码 8e593c75。
+2. 读 AGENTS.md、docs/PROJECT_PLAN.md 当前焦点、docs/V205_TASKS.md 顶部「M03、M04 在办交接」、docs/V205_DESIGN.md「正在播放与歌词」及共享 Engramory 索引。
+3. 首步打开 F:\Develop\code_data\qa\aurorama-v205-m03-m04\prep\candidate-gates.log。隔离 EmbeddedAudioArtworkCoilTest 的 Application，重跑音乐格式、构建、全仓格式与相关单测，检查新增投影测试。最终 graphify update .。
+4. M03 生产和测试网页已同条目显示封面，刮削前的主图 404、旧版字母 T、原曲含 JPEG 均有实证。若补 2.0.4 刮削后对照，只用隔离模拟器。验歌曲列表、既有队列、全屏、测试服单曲刷新当页出图；内嵌回退单列。生产只读。
+5. M04 按定稿核字号、顺序和双语布局。用 aLIEz 真实歌词验预览、双向滑动、切歌留栏、箭头和系统返回、共用进度和五键、音效、偏好记忆、五模式、自然结束重播及暂停续播；检查窄屏与横屏大字。
+6. 修好后固定源码 SHA、复制 ARM64 APK、记录 SHA-256。双机分别核对安装指纹和原测试域，K60 8e875894、Pad 43af8627。QA 根已有 candidate-ui.py、flows.py 和基线数据，candidate-ui.py 仅做过语法检查。按组从 agents.py run 派 DeepSeek，独占设备，公布编号、聊天和 HTML。
+7. 同候选完成后按 SHA 写证据与遗留，归还设备并更新台账。P01、P02、Q02 和旧发布门继续保留。
 ```
 
 ### 旧签名候选的功能验收
