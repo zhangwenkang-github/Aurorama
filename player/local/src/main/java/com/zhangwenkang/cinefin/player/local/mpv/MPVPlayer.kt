@@ -735,6 +735,9 @@ class MPVPlayer(
         // Capture this restart's clock before another seek can change it on the UI queue.
         val nativeRestartMs =
             if (eventId == MpvEvent.MPV_EVENT_PLAYBACK_RESTART) nativePositionMs() else null
+        val restartAtEof =
+            eventId == MpvEvent.MPV_EVENT_PLAYBACK_RESTART &&
+                mpvLib.getPropertyBoolean("eof-reached") == true
         eventPoster post@{
             if (resolution?.ignoreBody != true && !released && epoch == sourceEpoch.get()) {
                 if (publishPlaylistCommands.compareAndSet(true, false)) {
@@ -773,32 +776,11 @@ class MPVPlayer(
                         seekEventRelay.onSeekEvent()
                     }
                     MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
-                        if (emptyReadEpoch == epoch) return@post
                         if (
-                            !isPlayerReady &&
-                                mpvLib.getPropertyBoolean("eof-reached") == true &&
-                                currentMediaItem?.let {
-                                    MpvPrepareCommands.usesNativeReadDeadline(
-                                        mediaUri(it).toString()
-                                    )
-                                } == true &&
-                                mpvLib.getPropertyBoolean("video-frame-info/interlaced") == null &&
-                                mpvLib.getPropertyDouble("audio-pts") == null &&
-                                !requestedEndOfSource()
-                        ) {
-                            // keep-open can publish the container duration after a truncated
-                            // header,
-                            // even though neither decoder produced output.
-                            emptyReadEpoch = epoch
-                            val error =
-                                PlaybackException(
-                                    "mpv 在收到第一帧前读取中断",
-                                    null,
-                                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                                )
-                            listeners.sendEvent(EVENT_PLAYER_ERROR) { it.onPlayerError(error) }
+                            failedReadEpoch == epoch ||
+                                (restartAtEof && reportPrematureReadEnd(epoch))
+                        )
                             return@post
-                        }
                         if (!isPlayerReady && !initialRestartConfirmed(nativeRestartMs)) return@post
                         val restartedPositionMs =
                             nativeRestartMs
@@ -862,10 +844,37 @@ class MPVPlayer(
         }
     }
 
-    private fun requestedEndOfSource(): Boolean {
-        val target = pendingRecoverySeekMs() ?: return false
-        val duration = currentDurationMs ?: return false
-        return target > 0 && target >= duration - MPV_SEEK_TOLERANCE_MS
+    private fun reportPrematureReadEnd(epoch: Long): Boolean {
+        val item = currentMediaItem ?: return false
+        if (!MpvPrepareCommands.usesNativeReadDeadline(mediaUri(item).toString())) return false
+        val target = pendingRecoverySeekMs()
+        val duration = currentDurationMs
+        if (
+            target != null &&
+                duration != null &&
+                target > 0 &&
+                target >= duration - MPV_SEEK_TOLERANCE_MS
+        )
+            return false
+        // At EOF keep-open can publish the full duration without a frame, or the requested
+        // seek time with the previous frame still visible.
+        val failedSeek =
+            target != null && duration != null && target < duration - MPV_SEEK_TOLERANCE_MS
+        val noInitialOutput =
+            !isPlayerReady &&
+                mpvLib.getPropertyBoolean("video-frame-info/interlaced") == null &&
+                mpvLib.getPropertyDouble("audio-pts") == null
+        if (!failedSeek && !noInitialOutput) return false
+        failedReadEpoch = epoch
+        val message = if (failedSeek) "mpv 在定位完成前读取中断" else "mpv 在收到第一帧前读取中断"
+        val error =
+            PlaybackException(
+                message,
+                null,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            )
+        listeners.sendEvent(EVENT_PLAYER_ERROR) { it.onPlayerError(error) }
+        return true
     }
 
     private fun initialRestartConfirmed(positionMs: Long?): Boolean {
@@ -2427,6 +2436,7 @@ class MPVPlayer(
         isRepeatingCurrentItem: Boolean,
     ) {
         if (mediaItemIndex == currentMediaItemIndex) {
+            failedReadEpoch = null
             val targetMs = if (positionMs == C.TIME_UNSET) initialSeekTo else positionMs
             if (isPlayerReady) {
                 val target = targetMs.coerceAtLeast(0L)
@@ -2608,11 +2618,11 @@ class MPVPlayer(
         }
 
     private var loadedReadEpoch: Long? = null
-    private var emptyReadEpoch: Long? = null
+    private var failedReadEpoch: Long? = null
 
     internal fun awaitingNativeNetworkRead(): Boolean {
         if (
-            emptyReadEpoch == sourceEpoch.get() ||
+            failedReadEpoch == sourceEpoch.get() ||
                 (isPlayerReady && pendingRecoverySeekMs() == null)
         )
             return false
@@ -2631,7 +2641,9 @@ class MPVPlayer(
                 } == true
             }
         if (opening) return true
-        return loadedReadEpoch == epoch && mpvLib.getPropertyBoolean("demuxer-cache-idle") == false
+        return loadedReadEpoch == epoch &&
+            mpvLib.getPropertyBoolean("demuxer-cache-idle") == false &&
+            mpvLib.getPropertyBoolean("eof-reached") != true
     }
 
     /** Destination of a seek still awaiting a restart on this native source. */

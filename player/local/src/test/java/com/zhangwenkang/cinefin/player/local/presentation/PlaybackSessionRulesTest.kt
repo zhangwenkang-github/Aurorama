@@ -979,6 +979,28 @@ class PlaybackSessionRulesTest {
         assertEquals(listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED), errors)
     }
 
+    @Test
+    fun `EOF after a truncated target range keeps its destination and recovery ownership`() {
+        val run = InitialRestartFixture(0L)
+        setField(run.player, "currentDurationMs", 245_046L)
+        run.restartAt(1_500L)
+        run.player.seekTo(180_000L)
+        run.nativeSeek()
+        val errors = mutableListOf<Int>()
+        run.player.addListener(
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    errors += error.errorCode
+                }
+            }
+        )
+        run.eofWithoutOutput = true
+        run.restartAt(180_140L)
+        assertEquals(180_000L, run.player.pendingRecoverySeekMs())
+        assertEquals(1_500L, run.player.confirmedPosition())
+        assertEquals(listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED), errors)
+    }
+
     private inner class InitialRestartFixture(targetMs: Long) {
         val player = allocatedMpvPlayerForStartFile(epoch = 269L)
         private val commands = captureCommands(player)
