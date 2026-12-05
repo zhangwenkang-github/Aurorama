@@ -19,8 +19,15 @@ internal fun serverPlaylistItemIds(songs: List<MusicSong>): List<UUID> =
  *
  * 服务器歌单只能收服务器曲目；混入本地媒体库曲目时整行禁用（不做部分写入）。
  */
-internal fun canAddToServerPlaylist(playlist: MusicPlaylist, songs: List<MusicSong>): Boolean =
+internal fun canAddToServerPlaylist(
+    playlist: MusicPlaylist,
+    songs: List<MusicSong>,
+    canWrite: Boolean = true,
+    offline: Boolean = false,
+): Boolean =
     playlist.kind == MusicPlaylistKind.SERVER &&
+        canWrite &&
+        !offline &&
         songs.isNotEmpty() &&
         songs.all { it.source == MusicItemSource.SERVER }
 

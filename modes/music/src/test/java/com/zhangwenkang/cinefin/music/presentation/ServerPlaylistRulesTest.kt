@@ -65,6 +65,8 @@ class ServerPlaylistRulesTest {
         assertTrue(canAddToServerPlaylist(server, allServer))
         assertFalse(canAddToServerPlaylist(server, mixed))
         assertFalse(canAddToServerPlaylist(server, emptyList()))
+        assertFalse(canAddToServerPlaylist(server, allServer, canWrite = false))
+        assertFalse(canAddToServerPlaylist(server, allServer, offline = true))
     }
 
     @Test

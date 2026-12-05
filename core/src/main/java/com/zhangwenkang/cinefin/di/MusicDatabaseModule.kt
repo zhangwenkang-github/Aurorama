@@ -37,6 +37,7 @@ object MusicDatabaseModule {
                 MusicDatabase.MIGRATION_3_4,
                 MusicDatabase.MIGRATION_4_5,
                 MusicDatabase.MIGRATION_5_6,
+                MusicDatabase.MIGRATION_6_7,
             )
             .build()
 

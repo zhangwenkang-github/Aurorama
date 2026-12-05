@@ -17,6 +17,8 @@ data class MusicQueueItemEntity(
     val mediaSourceUri: String,
     val thumbnailUri: String?,
     val indexNumber: Int?,
+    /** P01：队列行与冷启动恢复必须保留歌手，旧 v6 行为 null。 */
+    val artist: String? = null,
     /** W5 T5：MAIN = 主队列，UP_NEXT = 接下来播放；v3 旧数据由迁移补默认值。 */
     @ColumnInfo(defaultValue = "MAIN") val kind: String = StoredQueueKind.MAIN,
     /** W5-T8（MUSIC-49）：本地文件缺失 / 授权失效；v4 旧数据由迁移补默认值 0。 */
@@ -101,7 +103,7 @@ data class LocalPlaylistEntity(
                         "itemId",
                     ],
                 name = "index_local_playlist_entries_identity",
-                unique = true,
+                // P01：同一曲目可在歌单里按队列顺序重复出现；身份索引只用于查询，不再承担去重。
             ),
             Index(
                 value = ["playlistId", "position"],

@@ -28,7 +28,7 @@ class LocalPlaylistDaoTest {
         withDatabase { database ->
             val dao = database.localPlaylistDao()
             dao.insertPlaylist(playlist(PLAYLIST_ID))
-            assertTrue(dao.addEntries(entries("a", "b", "c")))
+            assertEquals(3, dao.addEntries(entries("a", "b", "c")))
             assertEquals(listOf("a", "b", "c"), dao.getEntries(PLAYLIST_ID).map { it.itemId })
         }
 
@@ -41,16 +41,46 @@ class LocalPlaylistDaoTest {
     }
 
     @Test
-    fun duplicateTrackRefs_areIgnoredWithinPlaylist() = runBlocking {
+    fun duplicateTrackRefs_arePreservedWithinPlaylist() = runBlocking {
         withDatabase { database ->
             val dao = database.localPlaylistDao()
             dao.insertPlaylist(playlist(PLAYLIST_ID))
             val first = entry(id = "entry-a", itemId = SAME_ITEM)
             val duplicate = first.copy(id = "entry-b")
 
-            assertTrue(dao.addEntries(listOf(first, duplicate, duplicate.copy(id = "entry-c"))))
+            assertEquals(
+                3,
+                dao.addEntries(listOf(first, duplicate, duplicate.copy(id = "entry-c"))),
+            )
 
-            assertEquals(listOf("entry-a"), dao.getEntries(PLAYLIST_ID).map { it.id })
+            assertEquals(
+                listOf("entry-a", "entry-b", "entry-c"),
+                dao.getEntries(PLAYLIST_ID).map { it.id },
+            )
+            assertEquals(listOf(0, 1, 2), dao.getEntries(PLAYLIST_ID).map { it.position })
+        }
+    }
+
+    @Test
+    fun createPlaylistWithEntries_isAtomicAndPreservesDuplicateOrder() = runBlocking {
+        withDatabase { database ->
+            val dao = database.localPlaylistDao()
+            val first = entry(id = "entry-a", itemId = SAME_ITEM)
+            val second = first.copy(id = "entry-b", position = 1)
+
+            assertEquals(
+                2,
+                dao.createPlaylistWithEntries(
+                    playlist = playlist(PLAYLIST_ID),
+                    entries = listOf(first, second),
+                ),
+            )
+
+            assertEquals(
+                listOf("entry-a", "entry-b"),
+                dao.getEntries(PLAYLIST_ID).map { it.id },
+            )
+            assertEquals(listOf(0, 1), dao.getEntries(PLAYLIST_ID).map { it.position })
         }
     }
 
@@ -79,7 +109,10 @@ class LocalPlaylistDaoTest {
                 )
             val localB = localA.copy(id = "local-b", libraryId = 8)
 
-            assertTrue(dao.addEntries(listOf(serverA, serverB, userB, localA, localB)))
+            assertEquals(
+                5,
+                dao.addEntries(listOf(serverA, serverB, userB, localA, localB)),
+            )
 
             assertEquals(5, dao.getEntries(PLAYLIST_ID).size)
         }
@@ -161,7 +194,7 @@ class LocalPlaylistDaoTest {
         withDatabase { database ->
             val dao = database.localPlaylistDao()
             val first = entry(id = "entry-a", itemId = SAME_ITEM)
-            val conflicting = first.copy(id = "entry-b", position = 1)
+            val conflicting = first.copy(position = 1)
 
             var failed = false
             try {
@@ -187,6 +220,8 @@ class LocalPlaylistDaoTest {
                 MusicDatabase.MIGRATION_2_3,
                 MusicDatabase.MIGRATION_3_4,
                 MusicDatabase.MIGRATION_4_5,
+                MusicDatabase.MIGRATION_5_6,
+                MusicDatabase.MIGRATION_6_7,
             )
             .build()
 

@@ -4,13 +4,17 @@ import com.zhangwenkang.cinefin.music.data.MusicPlaylistKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** W3-T19：歌单行 ⋮ 菜单可见性（本地与服务器歌单都提供改名 / 删除）。 */
+/** P01：歌单行 ⋮ 菜单同时提供全部播放、改名和删除。 */
 class PlaylistRowMenuRulesTest {
 
     @Test
-    fun `local playlist exposes rename and delete`() {
+    fun `local playlist exposes play all rename and delete`() {
         assertEquals(
-            listOf(PlaylistRowMenuAction.RENAME, PlaylistRowMenuAction.DELETE),
+            listOf(
+                PlaylistRowMenuAction.PLAY_ALL,
+                PlaylistRowMenuAction.RENAME,
+                PlaylistRowMenuAction.DELETE,
+            ),
             playlistRowMenuActions(MusicPlaylistKind.LOCAL),
         )
     }

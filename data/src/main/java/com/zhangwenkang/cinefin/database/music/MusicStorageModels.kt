@@ -15,6 +15,7 @@ data class StoredQueueItem(
     val mediaSourceUri: String,
     val thumbnailUri: String?,
     val indexNumber: Int?,
+    val artist: String? = null,
     /** 分区（W5 T5）：[StoredQueueKind.MAIN] 主队列 / [StoredQueueKind.UP_NEXT] 接下来播放。 */
     val kind: String = StoredQueueKind.MAIN,
     /** W5-T8（MUSIC-49）：本地文件缺失 / 授权失效；v4 旧快照没有该字段，按 false 恢复。 */

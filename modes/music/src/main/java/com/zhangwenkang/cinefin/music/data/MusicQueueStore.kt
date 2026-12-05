@@ -256,6 +256,7 @@ private fun PlayerItem.toStoredItem(position: Int, kind: String): StoredQueueIte
         mediaSourceUri = mediaSourceUri,
         thumbnailUri = thumbnailUri,
         indexNumber = indexNumber,
+        artist = artist,
         kind = kind,
         unavailable = unavailable,
     )
@@ -272,6 +273,7 @@ private fun StoredQueueItem.toPlayerItemOrNull(): PlayerItem? {
         mediaSourceUri = mediaSourceUri,
         indexNumber = indexNumber,
         thumbnailUri = thumbnailUri,
+        artist = artist,
         trackSource = restoredTrackSource(mediaSourceUri),
         unavailable = unavailable,
     )

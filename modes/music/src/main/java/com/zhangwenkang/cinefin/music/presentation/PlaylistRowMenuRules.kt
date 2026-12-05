@@ -2,8 +2,9 @@ package com.zhangwenkang.cinefin.music.presentation
 
 import com.zhangwenkang.cinefin.music.data.MusicPlaylistKind
 
-/** W3-T19：歌单列表行的 ⋮ 菜单项（本地 / 服务器歌单共用同一份）。 */
+/** P01：歌单列表行的 ⋮ 菜单项（本地 / 服务器歌单共用同一份）。 */
 internal enum class PlaylistRowMenuAction {
+    PLAY_ALL,
     RENAME,
     DELETE,
 }
@@ -17,5 +18,9 @@ internal fun playlistRowMenuActions(kind: MusicPlaylistKind): List<PlaylistRowMe
     when (kind) {
         MusicPlaylistKind.LOCAL,
         MusicPlaylistKind.SERVER ->
-            listOf(PlaylistRowMenuAction.RENAME, PlaylistRowMenuAction.DELETE)
+            listOf(
+                PlaylistRowMenuAction.PLAY_ALL,
+                PlaylistRowMenuAction.RENAME,
+                PlaylistRowMenuAction.DELETE,
+            )
     }

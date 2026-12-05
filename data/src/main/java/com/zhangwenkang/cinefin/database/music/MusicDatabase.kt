@@ -20,7 +20,7 @@ import androidx.sqlite.execSQL
             LocalPlaylistEntity::class,
             LocalPlaylistEntryEntity::class,
         ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -124,6 +124,19 @@ abstract class MusicDatabase : RoomDatabase() {
                         .forEach { sql -> connection.execSQL(sql) }
                 }
             }
+
+        /**
+         * v6 → v7（P01）：本地歌单允许重复曲目。
+         *
+         * 队列补 artist，供恢复后的队列行与整队加入歌单使用；同时把身份索引从唯一改为普通索引。 不动已有表和条目，只追加可空列并重建索引。
+         */
+        val MIGRATION_6_7 =
+            object : Migration(startVersion = 6, endVersion = 7) {
+                override suspend fun migrate(connection: SQLiteConnection) {
+                    musicMigration6To7Statements { table -> connection.tableColumns(table) }
+                        .forEach { sql -> connection.execSQL(sql) }
+                }
+            }
     }
 }
 
@@ -167,6 +180,20 @@ internal fun musicRecentMigration5To6Statements(
         add("ALTER TABLE `music_recent` ADD COLUMN `userId` TEXT")
     }
 }
+
+/** v6 → v7：队列补 artist，歌单身份索引改为非唯一；均可对已完成迁移重放。 */
+internal fun musicMigration6To7Statements(existingColumns: (String) -> Set<String>): List<String> =
+    buildList {
+        if ("artist" !in existingColumns("music_queue_items")) {
+            add("ALTER TABLE `music_queue_items` ADD COLUMN `artist` TEXT")
+        }
+        add("DROP INDEX IF EXISTS `index_local_playlist_entries_identity`")
+        add(
+            "CREATE INDEX IF NOT EXISTS `index_local_playlist_entries_identity` " +
+                "ON `local_playlist_entries` (`playlistId`, `trackKind`, `serverId`, " +
+                "`userId`, `libraryId`, `itemId`)"
+        )
+    }
 
 private fun SQLiteConnection.tableColumns(table: String): Set<String> = buildSet {
     prepare("PRAGMA table_info(`$table`)").use { statement ->

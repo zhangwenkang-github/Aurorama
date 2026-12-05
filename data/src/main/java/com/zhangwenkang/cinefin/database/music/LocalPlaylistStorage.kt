@@ -22,7 +22,13 @@ interface LocalPlaylistStorage {
 
     suspend fun renamePlaylist(id: String, name: String, updatedAt: Long): Boolean
 
-    suspend fun addEntries(entries: List<StoredLocalPlaylistEntry>): Boolean
+    suspend fun addEntries(entries: List<StoredLocalPlaylistEntry>): Int
+
+    /** P01：创建歌单与首批有序条目同一事务完成，返回实际写入数；失败返回 -1。 */
+    suspend fun createPlaylistWithEntries(
+        playlist: StoredLocalPlaylist,
+        entries: List<StoredLocalPlaylistEntry>,
+    ): Int
 
     /** 一次事务创建歌单行与全部 entries；失败时不得留下空歌单或半份条目。 */
     suspend fun importPlaylist(
@@ -110,8 +116,23 @@ class LocalPlaylistStorageImpl constructor(private val dao: LocalPlaylistDao) :
     override suspend fun renamePlaylist(id: String, name: String, updatedAt: Long): Boolean =
         dao.updateName(id, name, updatedAt) > 0
 
-    override suspend fun addEntries(entries: List<StoredLocalPlaylistEntry>): Boolean =
+    override suspend fun addEntries(entries: List<StoredLocalPlaylistEntry>): Int =
         dao.addEntries(entries.map { it.toEntity(position = 0) })
+
+    override suspend fun createPlaylistWithEntries(
+        playlist: StoredLocalPlaylist,
+        entries: List<StoredLocalPlaylistEntry>,
+    ): Int =
+        dao.createPlaylistWithEntries(
+            playlist =
+                LocalPlaylistEntity(
+                    id = playlist.id,
+                    name = playlist.name,
+                    createdAt = playlist.createdAt,
+                    updatedAt = playlist.updatedAt,
+                ),
+            entries = entries.map { it.toEntity(position = 0) },
+        )
 
     override suspend fun importPlaylist(
         playlist: StoredLocalPlaylist,

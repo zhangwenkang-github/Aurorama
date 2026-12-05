@@ -104,13 +104,43 @@ class LocalPlaylistRepositoryImpl @Inject constructor(private val storage: Local
         return storage.renamePlaylist(playlistId.toString(), normalized, now)
     }
 
-    suspend fun add(playlistId: UUID, track: LocalPlaylistTrack): Boolean =
+    suspend fun add(playlistId: UUID, track: LocalPlaylistTrack): Int =
         addAll(playlistId, listOf(track))
 
-    suspend fun addAll(playlistId: UUID, tracks: List<LocalPlaylistTrack>): Boolean {
-        if (tracks.isEmpty()) return true
+    /** 追加条目并返回实际写入数；-1 = 歌单已不存在。重复曲目按输入顺序逐条保留。 */
+    suspend fun addAll(playlistId: UUID, tracks: List<LocalPlaylistTrack>): Int {
+        if (tracks.isEmpty()) return 0
         val rows = tracks.map { track -> track.toStored(playlistId) }
         return storage.addEntries(rows)
+    }
+
+    /**
+     * P01 共用创建入口：歌单行与首批条目同一事务写入。
+     *
+     * 返回实际写入数；名称非法、id 冲突或存储失败返回 null。
+     */
+    suspend fun createWithTracks(
+        id: UUID,
+        name: String,
+        tracks: List<LocalPlaylistTrack>,
+        now: Long = System.currentTimeMillis(),
+    ): Int? {
+        val normalized = name.trim()
+        if (normalized.isEmpty()) return null
+        val rows = tracks.map { track -> track.toStored(id) }
+        return storage
+            .createPlaylistWithEntries(
+                playlist =
+                    StoredLocalPlaylist(
+                        id = id.toString(),
+                        name = normalized,
+                        createdAt = now,
+                        updatedAt = now,
+                        entryCount = rows.size,
+                    ),
+                entries = rows,
+            )
+            .takeIf { added -> added >= 0 }
     }
 
     suspend fun remove(playlistId: UUID, entryIds: Set<String>): Boolean =

@@ -68,7 +68,7 @@ class MusicServerPlaylistWriteContractTest {
         coEvery { playlistsApi.createPlaylist(any()) } returns
             Response(PlaylistCreationResult(WIRE_PLAYLIST_ID_HEX), 200, emptyMap())
         val dto = slot<CreatePlaylistDto>()
-        val itemIds = listOf(ITEM_ID, OTHER_ITEM_ID)
+        val itemIds = listOf(ITEM_ID, ITEM_ID, OTHER_ITEM_ID)
 
         val outcome = repository.createServerPlaylist(" 通勤歌单 ", itemIds)
 
@@ -148,7 +148,7 @@ class MusicServerPlaylistWriteContractTest {
     fun `加入歌单只打一次 addItemToPlaylist 并清缓存`() = runBlocking {
         coEvery { playlistsApi.addItemToPlaylist(any(), any(), any()) } returns
             Response(Unit, 200, emptyMap())
-        val itemIds = listOf(ITEM_ID, OTHER_ITEM_ID)
+        val itemIds = listOf(ITEM_ID, ITEM_ID, OTHER_ITEM_ID)
 
         val outcome = repository.addToPlaylist(PLAYLIST_ID, itemIds)
 

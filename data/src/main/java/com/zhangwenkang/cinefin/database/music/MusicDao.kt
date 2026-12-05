@@ -149,27 +149,45 @@ interface LocalPlaylistDao {
     )
     suspend fun updatePosition(playlistId: String, entryId: String, position: Int)
 
+    /**
+     * 按输入顺序追加条目并返回实际插入数。
+     *
+     * 同一曲目允许重复出现；[PLAYLIST_MISSING] 表示目标歌单已不存在。
+     */
     @Transaction
-    suspend fun addEntries(entries: List<LocalPlaylistEntryEntity>): Boolean {
-        val playlistId = entries.firstOrNull()?.playlistId ?: return true
-        if (getPlaylist(playlistId) == null) return false
+    suspend fun addEntries(entries: List<LocalPlaylistEntryEntity>): Int {
+        val playlistId = entries.firstOrNull()?.playlistId ?: return 0
+        if (getPlaylist(playlistId) == null) return PLAYLIST_MISSING
         var position = nextPosition(playlistId)
+        var added = 0
         entries.forEach { entry ->
-            val existing =
-                findEntryByIdentity(
-                    playlistId = playlistId,
-                    trackKind = entry.trackKind,
-                    serverId = entry.serverId,
-                    userId = entry.userId,
-                    libraryId = entry.libraryId,
-                    itemId = entry.itemId,
-                )
-            if (existing == null) {
-                val inserted = insertEntry(entry.copy(position = position))
-                if (inserted >= 0L) position++
+            val inserted = insertEntry(entry.copy(position = position))
+            if (inserted >= 0L) {
+                position++
+                added++
             }
         }
-        return true
+        return added
+    }
+
+    /** P01：新建歌单与首批条目同一事务落库，失败不留下空歌单或半批条目。 */
+    @Transaction
+    suspend fun createPlaylistWithEntries(
+        playlist: LocalPlaylistEntity,
+        entries: List<LocalPlaylistEntryEntity>,
+    ): Int {
+        if (getPlaylist(playlist.id) != null) return PLAYLIST_MISSING
+        if (insertPlaylist(playlist) < 0L) return PLAYLIST_MISSING
+        var added = 0
+        entries.forEachIndexed { index, entry ->
+            require(entry.playlistId == playlist.id) { "加入条目属于其他歌单" }
+            if (insertEntry(entry.copy(position = index)) >= 0L) {
+                added++
+            } else {
+                error("加入歌单条目写入失败")
+            }
+        }
+        return added
     }
 
     @Transaction
@@ -197,6 +215,8 @@ interface LocalPlaylistDao {
     }
 
     companion object {
+        const val PLAYLIST_MISSING: Int = -1
+
         /** 两阶段排序的临时偏移。唯一索引 `(playlistId, position)` 会拒绝直接交换；先整体移到无冲突区间，再写入目标序。 */
         private const val POSITION_SHIFT = 1_000_000
     }

@@ -41,6 +41,7 @@ constructor(
                         mediaSourceUri = item.mediaSourceUri,
                         thumbnailUri = item.thumbnailUri,
                         indexNumber = item.indexNumber,
+                        artist = item.artist,
                         kind = item.kind,
                         unavailable = item.unavailable,
                     )
@@ -77,6 +78,7 @@ constructor(
                         mediaSourceUri = item.mediaSourceUri,
                         thumbnailUri = item.thumbnailUri,
                         indexNumber = item.indexNumber,
+                        artist = item.artist,
                         kind = item.kind,
                         unavailable = item.unavailable,
                     )

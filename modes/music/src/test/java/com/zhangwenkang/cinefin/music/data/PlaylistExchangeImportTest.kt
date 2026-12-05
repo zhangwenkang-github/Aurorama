@@ -182,7 +182,12 @@ class PlaylistExchangeImportTest {
         override suspend fun renamePlaylist(id: String, name: String, updatedAt: Long): Boolean =
             false
 
-        override suspend fun addEntries(entries: List<StoredLocalPlaylistEntry>): Boolean = false
+        override suspend fun addEntries(entries: List<StoredLocalPlaylistEntry>): Int = -1
+
+        override suspend fun createPlaylistWithEntries(
+            playlist: StoredLocalPlaylist,
+            entries: List<StoredLocalPlaylistEntry>,
+        ): Int = -1
 
         override suspend fun removeEntries(playlistId: String, entryIds: Set<String>): Boolean =
             false

@@ -24,7 +24,7 @@ class LocalPlaylistRepositoryTest {
     private val itemId = UUID.fromString("00000000-0000-0000-0000-000000000303")
 
     @Test
-    fun repeatedCreateAndAdd_areIdempotentAndKeepInsertionOrder() = runBlocking {
+    fun duplicateTracks_areAppendedInInputOrder() = runBlocking {
         val storage = FakeLocalPlaylistStorage()
         val repository = LocalPlaylistRepositoryImpl(storage)
         val first = serverTrack(itemId)
@@ -32,12 +32,31 @@ class LocalPlaylistRepositoryTest {
 
         assertTrue(repository.create(playlistId, "Road", now = 1))
         assertTrue(repository.create(playlistId, "Road", now = 2))
-        assertTrue(repository.add(playlistId, first))
-        assertTrue(repository.add(playlistId, first))
-        assertTrue(repository.add(playlistId, second))
+        assertEquals(1, repository.add(playlistId, first))
+        assertEquals(1, repository.add(playlistId, first))
+        assertEquals(1, repository.add(playlistId, second))
 
         val entries = repository.entries(playlistId.toString()).firstValue()
-        assertEquals(listOf(first.ref, second.ref), entries.map { it.track.ref })
+        assertEquals(
+            listOf(first.ref, first.ref, second.ref),
+            entries.map { it.track.ref },
+        )
+    }
+
+    @Test
+    fun createWithTracks_isAtomicAndReturnsActualCount() = runBlocking {
+        val storage = FakeLocalPlaylistStorage()
+        val repository = LocalPlaylistRepositoryImpl(storage)
+        val track = serverTrack(itemId)
+
+        assertEquals(
+            2,
+            repository.createWithTracks(playlistId, "Road", listOf(track, track), now = 1),
+        )
+
+        val entries = repository.entries(playlistId.toString()).firstValue()
+        assertEquals(listOf(track.ref, track.ref), entries.map { it.track.ref })
+        assertTrue(storage.createWithEntriesWasTransactional)
     }
 
     @Test
@@ -54,7 +73,7 @@ class LocalPlaylistRepositoryTest {
             )
         repository.create(playlistId, "Isolation", now = 1)
 
-        repository.addAll(playlistId, tracks)
+        assertEquals(5, repository.addAll(playlistId, tracks))
 
         val refs = repository.entries(playlistId.toString()).firstValue().map { it.track.ref }
         assertEquals(5, refs.size)
@@ -196,6 +215,9 @@ class LocalPlaylistRepositoryTest {
         var moveWasTransactional: Boolean = false
             private set
 
+        var createWithEntriesWasTransactional: Boolean = false
+            private set
+
         override fun observePlaylists(): Flow<List<StoredLocalPlaylist>> = playlistRows
 
         override fun observeEntries(playlistId: String): Flow<List<StoredLocalPlaylistEntry>> =
@@ -243,20 +265,34 @@ class LocalPlaylistRepositoryTest {
             return true
         }
 
-        override suspend fun addEntries(entries: List<StoredLocalPlaylistEntry>): Boolean {
-            val playlistId = entries.firstOrNull()?.playlistId ?: return true
-            if (playlistRows.value.none { it.id == playlistId }) return false
+        override suspend fun addEntries(entries: List<StoredLocalPlaylistEntry>): Int {
+            val playlistId = entries.firstOrNull()?.playlistId ?: return 0
+            if (playlistRows.value.none { it.id == playlistId }) return -1
             entryRows.update { current ->
                 val result = current.toMutableList()
                 entries.forEach { entry ->
-                    if (result.none { it.identityKey == entry.identityKey }) {
-                        val position = result.count { it.playlistId == entry.playlistId }
-                        result += entry.copy(position = position)
-                    }
+                    val position = result.count { it.playlistId == entry.playlistId }
+                    result += entry.copy(position = position)
                 }
                 result
             }
-            return true
+            return entries.size
+        }
+
+        override suspend fun createPlaylistWithEntries(
+            playlist: StoredLocalPlaylist,
+            entries: List<StoredLocalPlaylistEntry>,
+        ): Int {
+            if (playlistRows.value.any { it.id == playlist.id }) return -1
+            playlistRows.update { it + playlist.copy(entryCount = entries.size) }
+            entryRows.update { current ->
+                current +
+                    entries.mapIndexed { index, entry ->
+                        entry.copy(playlistId = playlist.id, position = index)
+                    }
+            }
+            createWithEntriesWasTransactional = true
+            return entries.size
         }
 
         override suspend fun importPlaylist(

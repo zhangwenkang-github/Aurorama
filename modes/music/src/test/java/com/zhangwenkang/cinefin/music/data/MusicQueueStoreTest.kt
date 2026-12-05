@@ -24,6 +24,7 @@ class MusicQueueStoreTest {
             playbackPosition = 1_000L * index,
             mediaSourceUri = uri,
             indexNumber = index + 1,
+            artist = "歌手$index",
             thumbnailUri = "https://example.test/$index.jpg",
         )
 
@@ -58,6 +59,7 @@ class MusicQueueStoreTest {
         // 非当前曲目的续播位置保持各自原值（切到该曲目时仍按 MU-9 续播）
         assertEquals(2_000L, snapshot.queue.items[2].playbackPosition)
         assertEquals(3, snapshot.queue.items[2].indexNumber)
+        assertEquals(items.map { it.artist }, snapshot.queue.items.map { it.artist })
     }
 
     @Test

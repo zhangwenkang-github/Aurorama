@@ -94,6 +94,7 @@ import com.zhangwenkang.cinefin.player.local.domain.SleepTimerController
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.repository.UserDataWriteFailure
 import com.zhangwenkang.cinefin.repository.UserDataWriteOutcome
+import com.zhangwenkang.cinefin.repository.UserPolicyStore
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.utils.DownloadCanonicalIdentity
 import com.zhangwenkang.cinefin.utils.DownloadMediaKind
@@ -182,6 +183,7 @@ constructor(
     private val playbackStateSource: MusicPlaybackStateSource,
     private val appPreferences: AppPreferences,
     private val audioEffects: MusicAudioEffectsController,
+    private val userPolicyStore: UserPolicyStore,
     /** W5-T12（MUSIC-14）：队列播完自动续播；刹车计数由页内传输 / 队列操作清零。 */
     private val autoDjController: MusicAutoDjController,
     /** W5-T6：音频输出信息面板的 Exo `Format` 运行时读数入口。 */
@@ -251,6 +253,9 @@ constructor(
 
     private val playlistExportReadyChannel = Channel<PlaylistExportReady>(Channel.BUFFERED)
     val playlistExportReady = playlistExportReadyChannel.receiveAsFlow()
+
+    private val playlistWriteFeedbackChannel = Channel<PlaylistWriteFeedback>(Channel.BUFFERED)
+    internal val playlistWriteFeedback = playlistWriteFeedbackChannel.receiveAsFlow()
 
     /** W5-T8（MUSIC-48）：播放失败（重试仍失败 / 本地文件不可用）→ 音乐页非阻塞 snackbar。 */
     private val playbackFailureChannel = Channel<MusicPlaybackFailure>(Channel.BUFFERED)
@@ -466,6 +471,13 @@ constructor(
             }
             .stateIn(viewModelScope, SharingStarted.Eagerly, MusicPlayMode.SEQUENTIAL)
 
+    /** P01：Jellyfin 没有单独的歌单权限位；可用策略且非 disabled 时交给服务器最终裁决。 */
+    val canWriteServerPlaylists: StateFlow<Boolean> =
+        userPolicyStore.access
+            .map { access -> access.policy?.isDisabled == false }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     /** 当前播放位置（毫秒）：底栏时间与全屏进度条共用；恢复态没有会话时为 0（由 UI 回落到快照位置）。 */
     val positionMs: StateFlow<Long> = playbackController.positionMs
 
@@ -508,6 +520,62 @@ constructor(
                 .asSequence()
                 .flatMap { artist -> artist.songs.asSequence() }
                 .firstOrNull { it.itemId == itemId }
+    }
+
+    /**
+     * “将队列加入歌单”的点击时快照。
+     *
+     * 顺序来自 [MusicQueue.playbackItems]，因此包含主队列已播前缀、当前曲、接下来播放与剩余队列； 完全按下标映射，不调用 `distinct`，重复曲目各保留一次。
+     */
+    fun queueSongsForPlaylist(queue: MusicQueue): List<MusicSong> {
+        val serverId = appPreferences.getValue(appPreferences.currentServer)
+        val userId = runCatching { jellyfinRepository.getUserId() }.getOrNull()?.toString()
+        return queuePlaylistItemsAtClick(queue).map { item ->
+            val preferredSource =
+                if (
+                    item.trackSource?.sourceType == TrackSourceType.LOCAL ||
+                        isLocalPlaybackUri(item.mediaSourceUri)
+                ) {
+                    MusicItemSource.LOCAL
+                } else {
+                    MusicItemSource.SERVER
+                }
+            val metadata =
+                queueItemMetadata(item.itemId, preferredSource)
+                    ?: queueItemMetadata(item.itemId, source = null)
+            val source = metadata?.source ?: preferredSource
+            metadata
+                ?: MusicSong(
+                    itemId = item.itemId,
+                    name = item.name,
+                    albumName = "",
+                    artist = item.artist,
+                    indexNumber = item.indexNumber,
+                    runtimeTicks = 0L,
+                    imageUri = item.thumbnailUri,
+                    source = source,
+                    localUri = item.mediaSourceUri.takeIf { source == MusicItemSource.LOCAL },
+                    localLibraryId =
+                        localLibrary.songs
+                            .firstOrNull { song ->
+                                song.itemId == item.itemId && song.source == MusicItemSource.LOCAL
+                            }
+                            ?.localLibraryId,
+                    serverId = serverId.takeIf { source == MusicItemSource.SERVER },
+                    userId = userId.takeIf { source == MusicItemSource.SERVER },
+                )
+        }
+    }
+
+    private fun queueItemMetadata(itemId: UUID, source: MusicItemSource?): MusicSong? {
+        val state = _uiState.value
+        return (state.songs + state.detail?.songs.orEmpty())
+            .asSequence()
+            .plus(state.albums.asSequence().flatMap { it.songs.asSequence() })
+            .plus(state.artists.asSequence().flatMap { it.songs.asSequence() })
+            .firstOrNull { song ->
+                song.itemId == itemId && (source == null || song.source == source)
+            }
     }
 
     /** W82 #25：搜索结果打开曲目。直接从服务器 / 本地曲库快照起播，不受当前来源筛选影响； 曲库尚未加载时记下 id，等 [publishLibraries] 后补播一次。 */
@@ -675,6 +743,15 @@ constructor(
         persister.start()
         historyTracker.start()
         lyricsOverlay.start()
+        viewModelScope.launch {
+            try {
+                userPolicyStore.ensureLoaded()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 权限拉取失败时 UI fail-closed，隐藏服务器创建入口。
+            }
+        }
         // W5-T12：Auto DJ 进程级单例启动（幂等；离开音乐页后队列播完仍可续播）。
         autoDjController.start()
         // W37：来源筛选 / 来源徽标从偏好恢复。
@@ -2779,36 +2856,63 @@ constructor(
     }
 
     fun addSongsToLocalPlaylist(playlistId: UUID, songs: List<MusicSong>) {
-        if (songs.isEmpty()) return
-        val serverId = appPreferences.getValue(appPreferences.currentServer)
-        val userId = runCatching { jellyfinRepository.getUserId() }.getOrNull()
-        val tracks = runCatching {
-            songs
-                .map { song -> song.toLocalPlaylistTrack(serverId = serverId, userId = userId) }
-                .distinctBy { track -> track.ref }
-        }
-            .getOrElse { error ->
-                showLocalPlaylistFailure(
-                    "加入歌单失败",
-                    error.message ?: "曲目缺少稳定身份，无法加入本地歌单",
-                )
-                return
-            }
         viewModelScope.launch {
-            runCatching { localPlaylistRepository.addAll(playlistId, tracks) }
-                .onSuccess { added ->
-                    if (added) {
-                        clearBatchSelection()
-                    } else {
-                        showLocalPlaylistFailure("加入歌单失败", "本地歌单已不存在")
-                    }
+            val playlistName = playlistDisplayName(playlistId)
+            try {
+                val tracks = localPlaylistTracks(songs)
+                val added = localPlaylistRepository.addAll(playlistId, tracks)
+                if (added < 0) {
+                    playlistWriteFeedbackChannel.send(PlaylistWriteFeedback.Failure("本地歌单已不存在"))
+                    return@launch
                 }
-                .onFailure { error ->
-                    showLocalPlaylistFailure(
-                        "加入歌单失败",
-                        error.message ?: "本地歌单写入失败，请稍后重试",
+                clearBatchSelection()
+                playlistWriteFeedbackChannel.send(
+                    PlaylistWriteFeedback.Success(playlistName, added)
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                playlistWriteFeedbackChannel.send(
+                    PlaylistWriteFeedback.Failure(
+                        error.message?.takeIf { it.isNotBlank() } ?: "本地歌单写入失败，请稍后重试"
                     )
+                )
+            }
+        }
+    }
+
+    /** P01：从共用选择页新建本地歌单，并原子加入点击时曲目快照。 */
+    fun createAndAddToLocalPlaylist(
+        name: String,
+        playlistId: UUID,
+        songs: List<MusicSong>,
+    ) {
+        viewModelScope.launch {
+            try {
+                val tracks = localPlaylistTracks(songs)
+                val added =
+                    localPlaylistRepository.createWithTracks(
+                        id = playlistId,
+                        name = name,
+                        tracks = tracks,
+                    )
+                if (added == null) {
+                    playlistWriteFeedbackChannel.send(
+                        PlaylistWriteFeedback.Failure("歌单名无效、歌单已存在或本地写入失败")
+                    )
+                    return@launch
                 }
+                clearBatchSelection()
+                playlistWriteFeedbackChannel.send(PlaylistWriteFeedback.Success(name.trim(), added))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                playlistWriteFeedbackChannel.send(
+                    PlaylistWriteFeedback.Failure(
+                        error.message?.takeIf { it.isNotBlank() } ?: "新建并加入本地歌单失败"
+                    )
+                )
+            }
         }
     }
 
@@ -2843,35 +2947,100 @@ constructor(
 
     /** W8-T4：把选中曲目加入服务器歌单（只取服务器来源曲目，一次批量请求）。 */
     fun addSongsToServerPlaylist(playlistId: UUID, songs: List<MusicSong>) {
-        val itemIds = serverPlaylistItemIds(songs)
-        if (itemIds.isEmpty()) return
         viewModelScope.launch {
-            val outcome = runCatching { repository.addToPlaylist(playlistId, itemIds) }.getOrNull()
-            if (outcome is UserDataWriteOutcome.Failed) {
-                val failure = outcome.failure
-                _uiState.update {
-                    it.copy(
-                        errorTitle = "加入歌单失败",
-                        errorMessage = failure.writeErrorMessage("无法写入服务器歌单"),
-                    )
-                }
+            val playlistName = playlistDisplayName(playlistId)
+            if (
+                !canCreateServerPlaylistForSongs(
+                    songs = songs,
+                    canWrite = canWriteServerPlaylists.value,
+                    offline = _uiState.value.offline,
+                )
+            ) {
+                playlistWriteFeedbackChannel.send(
+                    PlaylistWriteFeedback.Failure("当前账户、网络或曲目来源不能写入服务器歌单")
+                )
                 return@launch
             }
-            if (outcome == null) {
-                _uiState.update {
-                    it.copy(
-                        errorTitle = "加入歌单失败",
-                        errorMessage = "无法写入服务器歌单",
+            val itemIds = serverPlaylistItemIds(songs)
+            when (
+                val outcome = runCatching {
+                    repository.addToPlaylist(playlistId, itemIds)
+                }
+                    .getOrNull()
+            ) {
+                UserDataWriteOutcome.Confirmed -> {
+                    val detail = _uiState.value.detail as? MusicDetail.Playlist
+                    clearBatchSelection()
+                    refresh(forceServerPlaylistRefresh = true)
+                    if (detail?.playlist?.id == playlistId) reloadServerPlaylistDetail(playlistId)
+                    playlistWriteFeedbackChannel.send(
+                        PlaylistWriteFeedback.Success(playlistName, itemIds.size)
                     )
                 }
-                return@launch
+                is UserDataWriteOutcome.Failed ->
+                    playlistWriteFeedbackChannel.send(
+                        PlaylistWriteFeedback.Failure(
+                            outcome.failure.writeErrorMessage("无法写入服务器歌单")
+                        )
+                    )
+                else ->
+                    playlistWriteFeedbackChannel.send(PlaylistWriteFeedback.Failure("服务器未确认写入歌单"))
             }
-            val detail = _uiState.value.detail as? MusicDetail.Playlist
-            clearBatchSelection()
-            refresh(forceServerPlaylistRefresh = true)
-            if (detail?.playlist?.id == playlistId) reloadServerPlaylistDetail(playlistId)
         }
     }
+
+    /** P01：新建服务器歌单时把整批 ids 随创建请求一次提交；成功后才报实际确认条数。 */
+    fun createAndAddToServerPlaylist(name: String, songs: List<MusicSong>) {
+        viewModelScope.launch {
+            val normalized = normalizedServerPlaylistName(name)
+            if (
+                normalized == null ||
+                    !canCreateServerPlaylistForSongs(
+                        songs = songs,
+                        canWrite = canWriteServerPlaylists.value,
+                        offline = _uiState.value.offline,
+                    )
+            ) {
+                playlistWriteFeedbackChannel.send(
+                    PlaylistWriteFeedback.Failure("歌单名无效或当前账户不能创建服务器歌单")
+                )
+                return@launch
+            }
+            val itemIds = serverPlaylistItemIds(songs)
+            when (
+                val outcome = runCatching {
+                    repository.createServerPlaylist(normalized, itemIds)
+                }
+                    .getOrNull()
+            ) {
+                is ServerPlaylistCreateOutcome.Created -> {
+                    clearBatchSelection()
+                    refresh(forceServerPlaylistRefresh = true)
+                    playlistWriteFeedbackChannel.send(
+                        PlaylistWriteFeedback.Success(normalized, itemIds.size)
+                    )
+                }
+                is ServerPlaylistCreateOutcome.Failed ->
+                    playlistWriteFeedbackChannel.send(
+                        PlaylistWriteFeedback.Failure(
+                            outcome.failure.writeErrorMessage("无法创建服务器歌单")
+                        )
+                    )
+                null ->
+                    playlistWriteFeedbackChannel.send(PlaylistWriteFeedback.Failure("服务器未确认创建歌单"))
+            }
+        }
+    }
+
+    private fun localPlaylistTracks(songs: List<MusicSong>) = songs.map { song ->
+        song.toLocalPlaylistTrack(
+            serverId = appPreferences.getValue(appPreferences.currentServer),
+            userId = jellyfinRepository.getUserId(),
+        )
+    }
+
+    private fun playlistDisplayName(playlistId: UUID): String =
+        _uiState.value.playlists.firstOrNull { it.id == playlistId }?.name ?: "歌单"
 
     /** W8-T4：写成功后按服务端回读当前打开的服务器歌单。 */
     private fun reloadServerPlaylistDetail(playlistId: UUID) {
@@ -3189,6 +3358,46 @@ constructor(
             source = QueueSource.MANUAL,
             sourceId = null,
             playMode = if (shuffle) MusicPlayMode.SHUFFLE else null,
+        )
+    }
+
+    /** P01：详情页“全部播放”，直接使用当前已展示的歌单顺序（含重复项）。 */
+    fun playCurrentPlaylist() {
+        val detail = _uiState.value.detail as? MusicDetail.Playlist ?: return
+        startPlaylistPlayback(detail.playlist, detail.songs)
+    }
+
+    /** P01：歌单列表菜单“全部播放”，无需先打开详情；本地/服务器都按各自持久顺序。 */
+    fun playPlaylist(playlist: MusicPlaylist) {
+        viewModelScope.launch {
+            val songs =
+                if (playlist.kind == MusicPlaylistKind.LOCAL) {
+                    val availableRefs = availablePlaylistTrackRefs()
+                    localPlaylistRepository.entries(playlist.id.toString()).first().map { entry ->
+                        entry.toMusicSong(availableRefs)
+                    }
+                } else {
+                    val snapshot = latestQueueSnapshot()
+                    runCatching { repository.getPlaylistSongs(playlist.id) }
+                        .getOrElse { error ->
+                            if (error is CancellationException) throw error
+                            playlistSnapshotSongs(playlist, snapshot)
+                        }
+                }
+            startPlaylistPlayback(playlist, songs)
+        }
+    }
+
+    private fun startPlaylistPlayback(playlist: MusicPlaylist, songs: List<MusicSong>) {
+        val playable = songs.filterNot { song -> song.isPlaylistPlaceholder }
+        if (playable.isEmpty()) return
+        startQueuePlayback(
+            song = playable.first(),
+            songs = playable,
+            startIndex = 0,
+            source = QueueSource.PLAYLIST,
+            sourceId = playlist.id.toString(),
+            snapshotItems = playlistSnapshotPlaybackItems(playlist, latestQueueSnapshot()),
         )
     }
 
