@@ -330,11 +330,18 @@ class PlayerSubtitleController(
         }
         val source = sources.firstOrNull { it.index == index } ?: return
         if (primaryIndex == index) {
-            primaryLoadJob?.cancel()
-            primaryLoadJob = null
-            primaryLoadStartedForIndex = null
-            pendingPrimarySwitchIndex = null
-            primaryLoading = false
+            // A default or restored primary can still be loading when import selects it again.
+            // Only a pending switch to another track should be cancelled by reselecting this one.
+            if (pendingPrimarySwitchIndex != null) {
+                primaryLoadJob?.cancel()
+                primaryLoadJob = null
+                primaryLoadStartedForIndex = null
+                pendingPrimarySwitchIndex = null
+                primaryLoading = false
+            }
+            if (source.isTextBased && !primaryManaged && primaryLoadJob?.isActive != true) {
+                applyPrimary(index, persist = false)
+            }
             primarySwitchFailure = null
             publish()
             return

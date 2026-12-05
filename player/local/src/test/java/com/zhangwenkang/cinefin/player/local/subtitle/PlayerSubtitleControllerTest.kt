@@ -118,6 +118,36 @@ class PlayerSubtitleControllerTest {
     )
 
     @Test
+    fun `reselecting the imported default primary lets its pending cues reach the overlay`() =
+        runBlocking {
+            val sidecar = sideloadSources.first()
+            val release = CompletableDeferred<Unit>()
+            val scope = CoroutineScope(coroutineContext + Job())
+            val controller =
+                PlayerSubtitleController(scope, AppPreferences(FakeSharedPreferences())) {
+                    release.await()
+                    "1\n00:00:00,100 --> 01:46:29,000\nB-EXTERNAL-SRT-7319\n"
+                }
+            try {
+                controller.reset(
+                    "movie",
+                    listOf(sidecar),
+                    defaultPrimaryIndex = sidecar.index,
+                    autoSecondary = false,
+                )
+                controller.selectPrimaryPreservingCurrent(sidecar.index)
+                assertTrue(controller.overlayState.value.primaryLoading)
+                release.complete(Unit)
+                val ready =
+                    withTimeout(5_000) { controller.overlayState.first { it.primaryManaged } }
+                assertEquals(sidecar.index, ready.primaryIndex)
+                assertEquals("B-EXTERNAL-SRT-7319", ready.primaryCues.single().text)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
     fun `removing a preceding sidecar preserves the remaining selection and its cues`() =
         runBlocking {
             val scope = CoroutineScope(coroutineContext + Job())
