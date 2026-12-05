@@ -182,8 +182,7 @@ class EmbeddedAudioArtworkLoaderTest {
             (1..3)
                 .map { index ->
                     async {
-                        val itemId =
-                            UUID.fromString("00000000-0000-4000-8000-00000000000$index")
+                        val itemId = UUID.fromString("00000000-0000-4000-8000-00000000000$index")
                         loader.load(
                             EmbeddedAudioArtworkUri.build(
                                 SERVER_ID,

@@ -102,5 +102,6 @@ object EmbeddedAudioArtworkUri {
 
     private fun decode(value: String): String = runCatching {
         URLDecoder.decode(value, Charsets.UTF_8.name())
-    }.getOrDefault("")
+    }
+        .getOrDefault("")
 }

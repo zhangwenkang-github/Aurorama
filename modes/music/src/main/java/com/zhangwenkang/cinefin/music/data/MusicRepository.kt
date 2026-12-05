@@ -303,14 +303,13 @@ internal fun BaseItemDto.musicArtworkUri(
     sourceContainer: String?,
 ): String? {
     val itemImage =
-        imageTags
-        ?.get(ImageType.PRIMARY)
-        ?.let { tag -> ImageCacheRules.primaryImageUrl(baseUrl, id, tag) }
-    if (itemImage != null) return itemImage
-    val albumImage =
-        albumId?.let { imageId ->
-            ImageCacheRules.primaryImageUrl(baseUrl, imageId, albumPrimaryImageTag)
+        imageTags?.get(ImageType.PRIMARY)?.let { tag ->
+            ImageCacheRules.primaryImageUrl(baseUrl, id, tag)
         }
+    if (itemImage != null) return itemImage
+    val albumImage = albumId?.let { imageId ->
+        ImageCacheRules.primaryImageUrl(baseUrl, imageId, albumPrimaryImageTag)
+    }
     if (albumImage != null) return albumImage
     if (mediaStreams?.any { it.type == MediaStreamType.EMBEDDED_IMAGE } != true) return null
     return EmbeddedAudioArtworkUri.build(

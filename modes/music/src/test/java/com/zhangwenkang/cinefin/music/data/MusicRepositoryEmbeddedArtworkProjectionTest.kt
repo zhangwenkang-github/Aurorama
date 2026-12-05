@@ -18,10 +18,11 @@ class MusicRepositoryEmbeddedArtworkProjectionTest {
     fun `existing primary image always wins over album and embedded artwork`() {
         val imageUri =
             songDto(
-                imageTag = "primary-tag",
-                albumImageTag = "album-tag",
-                embeddedImage = true,
-            ).musicArtworkUri(BASE_URL, NAMESPACE, "flac")!!
+                    imageTag = "primary-tag",
+                    albumImageTag = "album-tag",
+                    embeddedImage = true,
+                )
+                .musicArtworkUri(BASE_URL, NAMESPACE, "flac")!!
 
         assertTrue(imageUri.startsWith("$BASE_URL/Items/$ITEM_ID/Images/Primary"))
         assertFalse(imageUri.startsWith(EmbeddedAudioArtworkUri.PREFIX))
@@ -31,10 +32,11 @@ class MusicRepositoryEmbeddedArtworkProjectionTest {
     fun `valid album image wins over embedded artwork`() {
         val imageUri =
             songDto(
-                imageTag = null,
-                albumImageTag = "album-tag",
-                embeddedImage = true,
-            ).musicArtworkUri(BASE_URL, NAMESPACE, "flac")!!
+                    imageTag = null,
+                    albumImageTag = "album-tag",
+                    embeddedImage = true,
+                )
+                .musicArtworkUri(BASE_URL, NAMESPACE, "flac")!!
 
         assertTrue(imageUri.contains("/Items/$ALBUM_ID/Images/Primary"))
         assertFalse(imageUri.startsWith(EmbeddedAudioArtworkUri.PREFIX))
@@ -44,10 +46,11 @@ class MusicRepositoryEmbeddedArtworkProjectionTest {
     fun `declared embedded stream projects token-free identity bound artwork URI`() {
         val uri =
             songDto(
-                imageTag = null,
-                albumImageTag = null,
-                embeddedImage = true,
-            ).musicArtworkUri(BASE_URL, NAMESPACE, "flac")!!
+                    imageTag = null,
+                    albumImageTag = null,
+                    embeddedImage = true,
+                )
+                .musicArtworkUri(BASE_URL, NAMESPACE, "flac")!!
         val parsed = EmbeddedAudioArtworkUri.parse(uri)!!
 
         assertTrue(EmbeddedAudioArtworkUri.isEmbedded(uri))
@@ -62,10 +65,11 @@ class MusicRepositoryEmbeddedArtworkProjectionTest {
     fun `song without declared embedded image remains placeholder eligible`() {
         assertNull(
             songDto(
-                imageTag = null,
-                albumImageTag = null,
-                embeddedImage = false,
-            ).musicArtworkUri(BASE_URL, NAMESPACE, "flac")
+                    imageTag = null,
+                    albumImageTag = null,
+                    embeddedImage = false,
+                )
+                .musicArtworkUri(BASE_URL, NAMESPACE, "flac")
         )
     }
 
@@ -73,10 +77,11 @@ class MusicRepositoryEmbeddedArtworkProjectionTest {
     fun `missing library identity fails closed instead of creating cross account URI`() {
         assertNull(
             songDto(
-                imageTag = null,
-                albumImageTag = null,
-                embeddedImage = true,
-            ).musicArtworkUri(BASE_URL, namespace = null, sourceContainer = "flac")
+                    imageTag = null,
+                    albumImageTag = null,
+                    embeddedImage = true,
+                )
+                .musicArtworkUri(BASE_URL, namespace = null, sourceContainer = "flac")
         )
     }
 
@@ -84,10 +89,11 @@ class MusicRepositoryEmbeddedArtworkProjectionTest {
     fun `embedded stream without a usable container remains placeholder eligible`() {
         assertNull(
             songDto(
-                imageTag = null,
-                albumImageTag = null,
-                embeddedImage = true,
-            ).musicArtworkUri(BASE_URL, NAMESPACE, sourceContainer = null)
+                    imageTag = null,
+                    albumImageTag = null,
+                    embeddedImage = true,
+                )
+                .musicArtworkUri(BASE_URL, NAMESPACE, sourceContainer = null)
         )
     }
 

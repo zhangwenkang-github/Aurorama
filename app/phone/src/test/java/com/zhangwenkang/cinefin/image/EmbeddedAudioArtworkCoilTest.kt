@@ -1,8 +1,10 @@
 package com.zhangwenkang.cinefin.image
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
+import coil3.decode.BitmapFactoryDecoder
 import coil3.decode.DataSource
 import coil3.disk.DiskCache
 import coil3.request.CachePolicy
@@ -32,7 +34,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class EmbeddedAudioArtworkCoilTest {
     @get:Rule val temp = TemporaryFolder()
@@ -73,6 +75,8 @@ class EmbeddedAudioArtworkCoilTest {
             val loader =
                 ImageLoader.Builder(context)
                     .components {
+                        // Robolectric lacks the Android ImageDecoder file binding.
+                        add(BitmapFactoryDecoder.Factory())
                         add(EmbeddedAudioArtworkKeyer(artwork))
                         add(EmbeddedAudioArtworkFetcherFactory(artwork))
                     }
