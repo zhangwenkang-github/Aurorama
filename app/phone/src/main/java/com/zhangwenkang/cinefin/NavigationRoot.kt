@@ -489,7 +489,7 @@ fun NavigationRoot(
         mainNavigationVisible(
             page = mainNavigationPage,
             fullscreenMusicPlayerOpen = fullscreenMusicPlayerOpen,
-        )
+        ) && (mainNavigationPage != MainNavigationPage.Music || !musicInnerPageOpen)
     val context = LocalContext.current
     val settingsRoute = remember {
         SettingsRoute(indexes = intArrayOf(CoreR.string.title_settings))
@@ -562,7 +562,7 @@ fun NavigationRoot(
         }
     }
     LaunchedEffect(compactNavigation) {
-        // W46：平板形态没有抽屉入口（顶栏不再给键、边缘手势停用），窗口从手机切过去时别把已拉开的抽屉留在屏幕上。
+        // 跨窗口形态时先收起旧覆盖层。
         if (!compactNavigation && drawerState.isOpen) {
             drawerState.close()
         }
@@ -617,14 +617,9 @@ fun NavigationRoot(
             temporaryLibrary?.kind == TemporaryLibraryKind.Books
     val favoritesSelected = currentDestination.isRoute<FavoritesRoute>()
 
-    // 手机（Compact）恢复抽屉入口（W7-R3 用户反馈 1）：顶栏 app 图标可拉出，边缘手势也可用。
-    // W46（用户确认）：展开形态取消抽屉——顶栏不再给入口（null），导航入口只剩常显侧轨（收 / 展开由侧轨自身按钮完成）。
-    val openDrawer: (() -> Unit)? =
-        if (compactNavigation) {
-            { scope.launch { drawerState.open() } }
-        } else {
-            null
-        }
+    // 四主页面的顶栏按钮在手机和平板上打开同一抽屉。
+    val openPrimaryDrawer: () -> Unit = { scope.launch { drawerState.open() } }
+    val openDrawer = openPrimaryDrawer.takeIf { compactNavigation }
     val closeDrawer: () -> Unit = { scope.launch { drawerState.close() } }
     // 顶层入口（底栏 / 侧轨 / 抽屉）：**落点 = 该入口的根页**（W53 Bug A 修复）。
     // `saveState + restoreState` 会按目的地 id 把「离开时整栈」恢复回来（例如 视频 → 某个库内容页），
@@ -741,9 +736,9 @@ fun NavigationRoot(
         navController.safeNavigate(LocalLibraryRoute(library.id)) { launchSingleTop = true }
     }
     // 离线视频唯一落点：底栏 Video（经 VideoRoute）、恢复的 VideoRoute 与临时视频库都复用 D21 目录。
-    val offlineVideoDirectory: @Composable () -> Unit = {
+    val offlineVideoDirectory: @Composable ((() -> Unit)?) -> Unit = { onOpenDrawer ->
         OfflineLibraryScreen(
-            onOpenDrawer = openDrawer,
+            onOpenDrawer = onOpenDrawer,
             onPlayVideo = { itemId, isEpisode ->
                 val intent = Intent(context, PlayerActivity::class.java)
                 intent.putExtra("itemId", itemId.toString())
@@ -1199,7 +1194,7 @@ fun NavigationRoot(
                 if (isOfflineMode) {
                     // W36 离线首页：已下载内容入口 + 空态 + 网络恢复提示（W37 本地文件库入口占位）。
                     OfflineHomeScreen(
-                        onOpenDrawer = openDrawer,
+                        onOpenDrawer = openPrimaryDrawer,
                         onOpenVideos = { navigateTopLevel(MediaRoute) },
                         onOpenMusic = { navigateTopLevel(MusicModeRoute) },
                         onOpenBooks = { navigateTopLevel(BookshelfRoute) },
@@ -1222,7 +1217,7 @@ fun NavigationRoot(
                     )
                 } else {
                     HomeScreen(
-                        onOpenDrawer = openDrawer,
+                        onOpenDrawer = openPrimaryDrawer,
                         onSearchClick = openHomeSearch,
                         onItemClick = { item ->
                             navigateToItem(
@@ -1258,11 +1253,11 @@ fun NavigationRoot(
                         isOfflineMode,
                     )
                 ) {
-                    VideoLibrarySurface.OfflineDownloads -> offlineVideoDirectory()
+                    VideoLibrarySurface.OfflineDownloads -> offlineVideoDirectory(openPrimaryDrawer)
                     // 视频模式页（W53）：影视域页面，条目点击复用统一详情分发。
                     VideoLibrarySurface.OnlineLibraries ->
                         VideoScreen(
-                            onOpenDrawer = openDrawer,
+                            onOpenDrawer = openPrimaryDrawer,
                             onItemClick = { item ->
                                 navigateToItem(
                                     navController = navController,
@@ -1287,7 +1282,7 @@ fun NavigationRoot(
             composable<MediaRoute> {
                 if (isOfflineMode) {
                     // W36 离线媒体库：只展示已下载媒体，点条目直接走本地文件。
-                    offlineVideoDirectory()
+                    offlineVideoDirectory(openDrawer)
                 } else {
 
                     MediaScreen(
@@ -1384,7 +1379,7 @@ fun NavigationRoot(
                     )
                 } else {
                     BookshelfScreen(
-                        onOpenDrawer = openDrawer,
+                        onOpenDrawer = openPrimaryDrawer,
                         onItemClick = { item ->
                             navigateToItem(
                                 navController = navController,
@@ -1431,7 +1426,7 @@ fun NavigationRoot(
             composable<MusicModeRoute> {
                 MusicModeScreen(
                     theme = musicTheme,
-                    onOpenDrawer = openDrawer,
+                    onOpenDrawer = openPrimaryDrawer,
                     // W56：顶层「音乐」图标再点 = 回音乐主页（先收起全屏播放 / 歌词覆盖层，再退页内详情）。
                     reselectSignal = musicOverlayReselectSignal,
                     // W68：锁屏 / 通知点击音乐条目 → 直接展开全屏播放覆盖层（与点迷你条一致）。
@@ -1470,7 +1465,8 @@ fun NavigationRoot(
                                 isOfflineMode,
                             )
                         ) {
-                            VideoLibrarySurface.OfflineDownloads -> offlineVideoDirectory()
+                            VideoLibrarySurface.OfflineDownloads ->
+                                offlineVideoDirectory(openDrawer)
                             VideoLibrarySurface.OnlineLibraries ->
                                 VideoScreen(
                                     onOpenDrawer = openDrawer,
@@ -1792,8 +1788,7 @@ fun NavigationRoot(
 
     CinefinModalDrawer(
         drawerState = drawerState,
-        // 手机可从边缘滑出抽屉（W7-R3 用户反馈 1 恢复）；控制台类页面让位给 WebView；
-        // W46（用户确认）：平板展开形态禁用边缘手势——抽屉整体停用，导航走常显侧轨。
+        // 手机主页面还可用边缘手势，平板可用主页面顶栏按钮。
         gesturesEnabled = showNavigation && compactNavigation,
         header = {
             CinefinDrawerHeader(
@@ -1806,7 +1801,6 @@ fun NavigationRoot(
         groups = drawerGroups,
         selectedIndex = drawerSelectedIndex,
         onSelect = { index -> drawerEntries.getOrNull(index)?.onClick?.invoke() },
-        // W65：手机抽屉宽自适应（clamp(55%, 208, 280)dp；K60 ≈ 216dp），平板形态不渲染抽屉。
         drawerWidth = adaptiveDrawerWidthDp.dp,
         modifier = Modifier.localLibraryQaTestTagsAsResourceId(qaSemantics != null),
     ) {

@@ -36,8 +36,7 @@ import com.zhangwenkang.cinefin.core.presentation.utils.cinefinSafeTop
  * 顶层页面共用顶栏（W8-R3 用户反馈 1）：媒体库 / 音乐 / 书架三页共用同一套尺寸与排版。
  *
  * 统一项：**56dp 内容高 + `cinefinSafeTop()` + `cinefinSafeHorizontal()`**、44dp 图标键（图标 24dp，与首页
- * `HomeTopBar` 同一语言）、页边距随窗口分级 20 / 24 / 32 / 48dp、**一级页面左侧入口 = `ic_logo` app 图标 +
- * `content-desc="打开侧栏"`** （W46：与首页 / 音乐 / 书架 / 媒体库四页统一；二级页面仍用返回键）、标题排版 = 主标题（`TitleLarge`）+
+ * `HomeTopBar` 一致）、页边距随窗口分级 20 / 24 / 32 / 48dp。左侧使用抽屉三横线或当前页返回键，标题排版 = 主标题（`TitleLarge`）+
  * 计数副标题（`BodySmall`）。 顶栏不画分隔线，保持干净层次。
  *
  * 2.0.2 D1：安全区由 `statusBarsPadding()` 改为 `safeDrawing` 口径——顶部 = 状态栏 ∪ 挖孔（音乐页原先 72dp 且不带状态栏内边距，
@@ -48,7 +47,7 @@ fun CinefinPageTopBar(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    /** 侧栏入口（一级页面）：app 图标（`ic_logo`）+ 「打开侧栏」；null = 不显示入口（平板形态 / 控制台页）。 */
+    /** 侧栏入口使用三横线图标；null 时隐藏。 */
     onOpenDrawer: (() -> Unit)? = null,
     /** 返回键（二级页面：专辑详情 / 库内容页）：优先于侧栏入口。 */
     onBack: (() -> Unit)? = null,
@@ -78,10 +77,9 @@ fun CinefinPageTopBar(
                 )
             onOpenDrawer != null ->
                 CinefinTopBarIcon(
-                    res = R.drawable.ic_logo,
+                    res = R.drawable.ic_menu,
                     contentDescription = stringResource(R.string.nav_open_drawer),
-                    // 品牌图标自带极光青渐变，不能按次级灰着色。
-                    tint = Color.Unspecified,
+                    tint = colors.onSurfaceVariant,
                     onClick = onOpenDrawer,
                 )
             else -> Unit
@@ -114,7 +112,7 @@ fun CinefinPageTopBar(
 private fun CinefinTopBarIcon(
     @DrawableRes res: Int,
     contentDescription: String,
-    tint: androidx.compose.ui.graphics.Color,
+    tint: Color,
     onClick: () -> Unit,
 ) {
     Box(

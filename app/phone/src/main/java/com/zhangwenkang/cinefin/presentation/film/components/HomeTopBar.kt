@@ -33,7 +33,7 @@ import com.zhangwenkang.cinefin.film.R as FilmR
 import com.zhangwenkang.cinefin.presentation.components.TopBarAction
 
 /**
- * 首页顶栏：品牌标题 + 状态动作 + 三横线抽屉入口；下一行是整宽搜索入口。
+ * 首页顶栏：左侧抽屉入口、品牌标题和状态动作，下一行是整宽搜索入口。
  *
  * 搜索入口本身只导航到独立搜索目的地；搜索页进入后负责聚焦输入框并打开键盘，避免首页与搜索结果共用两套输入状态。
  */
@@ -54,15 +54,22 @@ fun HomeTopBar(
             modifier = Modifier.fillMaxWidth().height(56.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (onOpenDrawer != null) {
+                TopBarAction(
+                    icon = CoreR.drawable.ic_menu,
+                    onClick = onOpenDrawer,
+                    contentDescription = stringResource(CoreR.string.nav_open_drawer),
+                )
+                Spacer(Modifier.width(CinefinSpacing.Space2))
+            }
             Text(
                 text = stringResource(CoreR.string.app_name),
+                modifier = Modifier.weight(1f),
                 style = CinefinType.HeadlineMedium,
                 color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-
-            Spacer(modifier = Modifier.weight(1f))
 
             AnimatedVisibility(visible = isError, enter = fadeIn(), exit = fadeOut()) {
                 TopBarAction(
@@ -81,14 +88,6 @@ fun HomeTopBar(
                         )
                     }
                 }
-            }
-
-            if (onOpenDrawer != null) {
-                TopBarAction(
-                    icon = CoreR.drawable.ic_menu,
-                    onClick = onOpenDrawer,
-                    contentDescription = stringResource(CoreR.string.nav_open_drawer),
-                )
             }
         }
 

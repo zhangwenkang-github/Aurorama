@@ -1,5 +1,6 @@
 package com.zhangwenkang.cinefin.music.presentation
 
+import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.ui.unit.dp
 import com.zhangwenkang.cinefin.core.R as CoreR
 import org.junit.Assert.assertEquals
@@ -36,8 +37,8 @@ class MusicCategoryBrowseTest {
         val phone = musicCoverGridSpec(screenWidthDp = 393)
         val pad = musicCoverGridSpec(screenWidthDp = 800)
 
-        assertEquals(3, phone.columns)
-        assertEquals(5, pad.columns)
+        assertEquals(GridCells.Fixed(3), phone.columns)
+        assertEquals(GridCells.Adaptive(104.dp), pad.columns)
         assertEquals(16.dp, phone.horizontalPadding)
         assertEquals(12.dp, phone.horizontalGap)
         assertEquals(24.dp, phone.verticalGap)

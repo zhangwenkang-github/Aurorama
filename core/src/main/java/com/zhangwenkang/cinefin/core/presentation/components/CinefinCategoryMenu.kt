@@ -2,6 +2,7 @@ package com.zhangwenkang.cinefin.core.presentation.components
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -43,6 +44,7 @@ fun CinefinCategoryMenu(
     options: List<CinefinCategoryMenuOption>,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    triggerLabel: String? = null,
 ) {
     if (options.isEmpty()) return
     val colors = LocalCinefinColors.current
@@ -52,16 +54,34 @@ fun CinefinCategoryMenu(
     var expanded by remember { mutableStateOf(false) }
 
     Box(modifier = modifier) {
-        CinefinIconButton(onClick = { expanded = true }) { tint ->
-            Icon(
-                painter = painterResource(current.iconRes),
-                contentDescription =
-                    stringResource(
-                        CoreR.string.category_menu_current_description,
-                        categoryLabel,
-                        current.label,
-                    ),
-                tint = tint,
+        if (triggerLabel == null) {
+            CinefinIconButton(onClick = { expanded = true }) { tint ->
+                Icon(
+                    painter = painterResource(current.iconRes),
+                    contentDescription =
+                        stringResource(
+                            CoreR.string.category_menu_current_description,
+                            categoryLabel,
+                            current.label,
+                        ),
+                    tint = tint,
+                )
+            }
+        } else {
+            CinefinButton(
+                text = triggerLabel,
+                onClick = { expanded = true },
+                modifier = Modifier.semantics { stateDescription = current.label },
+                variant = CinefinButtonVariant.Text,
+                size = CinefinButtonSize.Medium,
+                icon = { tint ->
+                    Icon(
+                        painter = painterResource(CoreR.drawable.ic_view_grid),
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
             )
         }
         DropdownMenu(

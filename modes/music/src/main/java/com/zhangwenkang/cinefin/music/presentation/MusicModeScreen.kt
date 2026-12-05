@@ -8,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
@@ -30,9 +29,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -115,10 +111,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick as semanticsOnClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -146,9 +144,7 @@ import com.zhangwenkang.cinefin.core.presentation.components.CinefinSleepTimerOp
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinSnackbarHost
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinSourceBadge
 import com.zhangwenkang.cinefin.core.presentation.components.DownloadSnackbarDuration
-import com.zhangwenkang.cinefin.core.presentation.components.LibrarySelectorChip
 import com.zhangwenkang.cinefin.core.presentation.components.LibrarySelectorOption
-import com.zhangwenkang.cinefin.core.presentation.components.cinefinLibraryGutter
 import com.zhangwenkang.cinefin.core.presentation.components.cinefinSelectable
 import com.zhangwenkang.cinefin.core.presentation.components.navSelectedContent
 import com.zhangwenkang.cinefin.core.presentation.downloader.DownloadPrecheckContent
@@ -163,7 +159,6 @@ import com.zhangwenkang.cinefin.core.presentation.theme.CinefinType
 import com.zhangwenkang.cinefin.core.presentation.theme.ContentDomain
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalCinefinColors
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalMediaColors
-import com.zhangwenkang.cinefin.core.presentation.theme.auroraGradient
 import com.zhangwenkang.cinefin.core.presentation.utils.cinefinSafeHorizontal
 import com.zhangwenkang.cinefin.core.selection.MultiSelectState
 import com.zhangwenkang.cinefin.music.R
@@ -209,7 +204,7 @@ internal fun musicCategoryMenuEntries(): List<MusicCategoryMenuEntry> =
     )
 
 internal data class MusicCoverGridSpec(
-    val columns: Int,
+    val columns: GridCells,
     val horizontalPadding: Dp = CinefinSpacing.Space4,
     val horizontalGap: Dp = CinefinSpacing.Space3,
     val verticalGap: Dp = CinefinSpacing.Space6,
@@ -217,7 +212,9 @@ internal data class MusicCoverGridSpec(
 )
 
 internal fun musicCoverGridSpec(screenWidthDp: Int): MusicCoverGridSpec =
-    MusicCoverGridSpec(columns = if (screenWidthDp < 600) 3 else 5)
+    MusicCoverGridSpec(
+        columns = if (screenWidthDp < 600) GridCells.Fixed(3) else GridCells.Adaptive(104.dp)
+    )
 
 /** 队列行高（拖动换算基准）：面板内所有行等高，拖动位移才能按整数行对齐。 */
 private val QueueRowHeight = 72.dp
@@ -609,6 +606,15 @@ fun MusicModeScreen(
                             sortAscending = state.songSortAscending,
                             favoritesOnly = state.songsFavoritesOnly,
                             pageSize = state.songPageSize,
+                            libraryOptions =
+                                state.musicLibraries
+                                    .takeIf {
+                                        state.detail == null &&
+                                            onExitTemporaryLibrary == null &&
+                                            it.size >= 3
+                                    }
+                                    .orEmpty(),
+                            selectedLibraryId = state.selectedMusicLibraryId,
                             onOpenFavorites = viewModel::openFavorites,
                             onOpenRecent = viewModel::openRecent,
                             onOpenSleep = { sleepSheetOpen = true },
@@ -618,6 +624,7 @@ fun MusicModeScreen(
                             onSetSortAscending = viewModel::setSongSortAscending,
                             onToggleFavoritesOnly = viewModel::setSongsFavoritesOnly,
                             onSelectPageSize = viewModel::setSongPageSize,
+                            onSelectMusicLibrary = viewModel::selectMusicLibrary,
                         )
                     },
                 )
@@ -626,8 +633,6 @@ fun MusicModeScreen(
                     OfflineMusicNotice(songCount = state.songs.size)
                 }
                 if (state.detail == null) {
-                    // 2.0.2 D2：头部收敛为两行——①56dp 顶栏（搜索 + ⋮）②标签行（轻量文本标签 + 库选择 chip）。
-                    // 2.0.3 D Bug 7：标签行的第二个 ⋮ 已并入顶栏 ⋮（单入口），标签行只留 tabs + 库选择 chip。
                     val toolbarVisibility =
                         MusicPrimaryToolbarVisibility.forState(
                             tab = state.tab,
@@ -636,26 +641,12 @@ fun MusicModeScreen(
                             detailPresent = false,
                             batchMode = batchSelection.selectionMode,
                         )
-                    MusicTabsRow(
+                    MusicBrowseControls(
                         selected = state.tab,
                         onSelect = viewModel::selectTab,
-                        libraryLabel = state.selectedMusicLibraryName,
-                        libraryOptions = state.musicLibraries,
-                        librarySelectedId = state.selectedMusicLibraryId,
-                        showLibrarySelector =
-                            onExitTemporaryLibrary == null && state.musicLibraries.size >= 3,
-                        onSelectMusicLibrary = viewModel::selectMusicLibrary,
+                        onPlayAll =
+                            if (toolbarVisibility.showsPlayAll) ({ viewModel.playAll() }) else null,
                     )
-                    // 2.0.2 D2：头部与内容区间距统一 Space5。
-                    Spacer(modifier = Modifier.height(CinefinSpacing.Space5))
-                    if (toolbarVisibility.showsPlayAll) {
-                        // 「播放全部 + 随机」：内容区上方 36dp 紧凑工具行（仅歌曲 / 专辑 tab）。
-                        MusicPlayAllRow(
-                            onPlayAll = { viewModel.playAll() },
-                            onShuffleAll = { viewModel.playAll(shuffle = true) },
-                        )
-                        Spacer(modifier = Modifier.height(CinefinSpacing.Space3))
-                    }
                 }
 
                 val loadErrorMessage = state.loadErrorMessage
@@ -1558,6 +1549,8 @@ private fun MusicPageOverflowMenu(
     sortAscending: Boolean,
     favoritesOnly: Boolean,
     pageSize: Int,
+    libraryOptions: List<LibrarySelectorOption>,
+    selectedLibraryId: UUID?,
     onOpenFavorites: () -> Unit,
     onOpenRecent: () -> Unit,
     onOpenSleep: () -> Unit,
@@ -1567,12 +1560,14 @@ private fun MusicPageOverflowMenu(
     onSetSortAscending: (Boolean) -> Unit,
     onToggleFavoritesOnly: (Boolean) -> Unit,
     onSelectPageSize: (Int) -> Unit,
+    onSelectMusicLibrary: (UUID?) -> Unit,
 ) {
     val colors = LocalCinefinColors.current
     var expanded by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(MusicToolbarMenuPage.ROOT) }
     val closeMenu: () -> Unit = { expanded = false }
-    val showsListGroup = visibility.showsSource || visibility.showsSongOptions
+    val showsListGroup =
+        libraryOptions.isNotEmpty() || visibility.showsSource || visibility.showsSongOptions
     Box {
         CinefinIconButton(
             onClick = {
@@ -1622,7 +1617,15 @@ private fun MusicPageOverflowMenu(
                     if (showsListGroup) {
                         HorizontalDivider(color = colors.outline)
                     }
-                    // 列表组（原标签行 ⋮）。
+                    if (libraryOptions.isNotEmpty()) {
+                        MusicToolbarMenuItem(
+                            text = "音乐库",
+                            trailingText =
+                                libraryOptions.firstOrNull { it.id == selectedLibraryId }?.label,
+                            iconRes = CoreR.drawable.ic_library,
+                            onClick = { page = MusicToolbarMenuPage.LIBRARY },
+                        )
+                    }
                     if (visibility.showsSource) {
                         MusicToolbarMenuItem(
                             text = stringResource(R.string.music_menu_source_filter),
@@ -1657,6 +1660,23 @@ private fun MusicPageOverflowMenu(
                             text = stringResource(R.string.music_menu_page_size),
                             trailingText = "$pageSize",
                             onClick = { page = MusicToolbarMenuPage.PAGE_SIZE },
+                        )
+                    }
+                }
+                MusicToolbarMenuPage.LIBRARY -> {
+                    MusicToolbarMenuItem(
+                        text = stringResource(R.string.music_menu_back_to, "音乐库"),
+                        onClick = { page = MusicToolbarMenuPage.ROOT },
+                    )
+                    libraryOptions.forEach { option ->
+                        MusicToolbarMenuItem(
+                            text = option.label,
+                            checked = option.id == selectedLibraryId,
+                            trailingText = option.detail,
+                            onClick = {
+                                closeMenu()
+                                onSelectMusicLibrary(option.id)
+                            },
                         )
                     }
                 }
@@ -1754,29 +1774,38 @@ private fun MusicPageOverflowMenu(
     }
 }
 
-/**
- * 音乐页第二行 = 当前分类图标 + 库选择 chip。分类图标打开完整五类菜单，选择仍走原有 [MusicModeViewModel.selectTab]，因此既有分类持久化与加载逻辑不变。
- */
 @Composable
-private fun MusicTabsRow(
+private fun MusicBrowseControls(
     selected: MusicTab,
     onSelect: (MusicTab) -> Unit,
-    libraryLabel: String?,
-    libraryOptions: List<LibrarySelectorOption>,
-    librarySelectedId: UUID?,
-    showLibrarySelector: Boolean,
-    onSelectMusicLibrary: (UUID?) -> Unit,
+    onPlayAll: (() -> Unit)?,
 ) {
+    val colors = LocalCinefinColors.current
     val entries = musicCategoryMenuEntries()
-    val currentEntry = entries.firstOrNull { it.tab == selected } ?: entries.first()
     Row(
-        modifier = Modifier.fillMaxWidth().height(44.dp).padding(end = cinefinLibraryGutter()),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = CinefinSpacing.Space4),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
     ) {
+        if (onPlayAll != null) {
+            CinefinButton(
+                text = "全部播放",
+                onClick = onPlayAll,
+                variant = CinefinButtonVariant.Outlined,
+                size = CinefinButtonSize.Medium,
+                icon = { tint ->
+                    Icon(
+                        painter = painterResource(CoreR.drawable.ic_play),
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+            )
+        }
+        Spacer(Modifier.weight(1f))
         CinefinCategoryMenu(
             categoryLabel = "音乐",
-            selectedId = currentEntry.tab.name,
+            selectedId = selected.name,
             options =
                 entries.map { entry ->
                     CinefinCategoryMenuOption(
@@ -1792,109 +1821,28 @@ private fun MusicTabsRow(
                     ?.takeIf { it != selected }
                     ?.let(onSelect)
             },
-            modifier = Modifier.weight(1f),
+            triggerLabel = "分类",
         )
-        // W66b：库选择 chip 放标签行右侧（紧凑、只显示当前库名、超长省略）；单库 / 临时库视图隐藏。
-        if (showLibrarySelector) {
-            LibrarySelectorChip(
-                label = libraryLabel ?: ALL_MUSIC_LIBRARIES_LABEL,
-                options = libraryOptions,
-                selectedId = librarySelectedId,
-                onSelect = onSelectMusicLibrary,
-                maxWidth = 132.dp,
-            )
-        }
     }
-}
-
-/** 2.0.2 D2：紧凑工具行行高（「播放全部」38 → 36dp）。 */
-private val PlayAllRowHeight = 36.dp
-
-/**
- * 2.0.2 D2：内容区上方的 36dp 紧凑工具行——右对齐「播放全部」（极光渐变、去投影）+「随机」图标键。
- *
- * 仅歌曲 / 专辑 Tab 显示（见 [MusicPrimaryToolbarVisibility.forState]）；排序 / 来源 / 每页数量在顶栏「⋮」菜单里（2.0.3 D
- * 起单入口）。
- */
-@Composable
-private fun MusicPlayAllRow(
-    onPlayAll: () -> Unit,
-    onShuffleAll: () -> Unit,
-) {
-    Row(
+    Text(
+        text = entries.first { it.tab == selected }.label,
         modifier =
-            Modifier.fillMaxWidth()
-                .height(PlayAllRowHeight)
-                .padding(horizontal = CinefinSpacing.Space4),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
-    ) {
-        Spacer(modifier = Modifier.weight(1f))
-        MusicPlayAllCta(text = "播放全部", onClick = onPlayAll)
-        CinefinIconButton(
-            onClick = onShuffleAll,
-            modifier = Modifier.size(PlayAllRowHeight),
-        ) { tint ->
-            Icon(
-                painter = painterResource(R.drawable.ic_music_shuffle),
-                contentDescription = "随机播放",
-                tint = tint,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-/**
- * 紧凑工具行的一级 CTA「播放全部」（2.0.2 D2）：36dp 高、100° 极光渐变实底 + `onAurora` 内容。
- *
- * 与 `CinefinButton`（Aurora tone）同源取色与状态层，但**去投影**、压低到 36dp——共享按钮最小 38dp 且带 `auroraGlow`
- * 投影，表达不了紧凑工具行。
- */
-@Composable
-private fun MusicPlayAllCta(text: String, onClick: () -> Unit) {
-    val colors = LocalCinefinColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val hovered by interactionSource.collectIsHoveredAsState()
-    val stateLayer by
-        animateColorAsState(
-            targetValue =
-                when {
-                    pressed -> colors.statePressed
-                    hovered -> colors.stateHover
-                    else -> Color.Transparent
-                },
-            animationSpec =
-                tween(durationMillis = CinefinMotion.Fast, easing = CinefinMotion.Standard),
-            label = "playAllState",
-        )
-    Row(
-        modifier =
-            Modifier.height(PlayAllRowHeight)
-                .clip(CinefinShapes.Button)
-                .auroraGradient(colors)
-                .background(stateLayer)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick,
+            Modifier.padding(
+                    start = CinefinSpacing.Space4,
+                    end = CinefinSpacing.Space4,
+                    top = CinefinSpacing.Space2,
+                    bottom = CinefinSpacing.Space3,
                 )
-                .padding(horizontal = CinefinSpacing.Space4),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = text,
-            style = CinefinType.LabelMedium,
-            color = colors.onAurora,
-            maxLines = 1,
-        )
-    }
+                .semantics { heading() },
+        style = CinefinType.TitleLarge,
+        color = colors.onSurface,
+    )
 }
 
 /** W3-T14 工具行溢出菜单的分页层级（单层菜单里放不下全部条目，用子页代替嵌套菜单）。 */
 private enum class MusicToolbarMenuPage {
     ROOT,
+    LIBRARY,
     SOURCE,
     SORT,
     FILTER,
@@ -2187,7 +2135,7 @@ private fun SongGrid(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Fixed(spec.columns),
+        columns = spec.columns,
         modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection),
         state = gridState,
         contentPadding =
@@ -2290,8 +2238,9 @@ private fun SongGridCard(
                 Text(
                     text = song.name,
                     style = CinefinType.TitleSmall,
+                    fontWeight = FontWeight.Bold,
                     color = if (isCurrent) colors.aurora1 else colors.onSurface,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -2458,7 +2407,7 @@ private fun AlbumGrid(
     }
     val spec = musicCoverGridSpec(LocalConfiguration.current.screenWidthDp)
     LazyVerticalGrid(
-        columns = GridCells.Fixed(spec.columns),
+        columns = spec.columns,
         modifier = Modifier.fillMaxSize(),
         contentPadding =
             PaddingValues(
@@ -2494,20 +2443,18 @@ private fun AlbumGridCard(
     onLongClick: () -> Unit,
 ) {
     val colors = LocalCinefinColors.current
-    Column(
-        modifier =
-            Modifier.fillMaxWidth()
-                .cinefinSelectable(
-                    selected = selected,
-                    onClick = onClick,
-                    onLongPress = onLongClick,
-                )
-    ) {
+    Column {
         Box(modifier = Modifier.fillMaxWidth().aspectRatio(artworkAspectRatio)) {
             MusicArtwork(
                 imageUri = album.imageUri,
                 title = album.name,
-                modifier = Modifier.fillMaxSize(),
+                modifier =
+                    Modifier.fillMaxSize()
+                        .cinefinSelectable(
+                            selected = selected,
+                            onClick = onClick,
+                            onLongPress = onLongClick,
+                        ),
             )
             if (selectionMode) {
                 CinefinSelectIndicator(
@@ -2517,23 +2464,42 @@ private fun AlbumGridCard(
             }
         }
         Spacer(Modifier.height(CinefinSpacing.Space2))
-        Text(
-            text = album.name,
-            style = CinefinType.TitleSmall,
-            color = colors.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text =
-                listOfNotNull(album.artist, "${album.songs.size} 首")
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · "),
-            style = CinefinType.BodySmall,
-            color = colors.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = album.name,
+                    style = CinefinType.TitleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = album.artist?.takeIf { it.isNotBlank() } ?: "未知艺术家",
+                    style = CinefinType.BodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!selectionMode) {
+                var expanded by remember { mutableStateOf(false) }
+                Box {
+                    CinefinIconButton(onClick = { expanded = true }) { tint ->
+                        CinefinMoreVertIcon(contentDescription = "专辑操作", tint = tint)
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        MusicToolbarMenuItem(
+                            text = "多选",
+                            onClick = {
+                                expanded = false
+                                onLongClick()
+                            },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
