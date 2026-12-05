@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-**发布阻断（2026-12-05）。** 正式候选 `35e645cf` 已修复 PC-08 已保存账号切换时的旧首页。Pad 同进程 90 帧未见 A，第 25 帧首次读到 B。K60 新发现 PC-06 侧载 SRT 选为主字幕后画面无字，改作次字幕同片实显。Pad 同片原始 MKV 首轮推进，另一次进入全屏后仍停在 00:00。先查字幕主轨渲染，再核失败时的设备供流。[本轮实证与逐项发布门](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/35e645cf/发布接续.md) · [七段提示词](#下会话开工提示词)。
+**发布阻断（2026-12-06）。** `2f6373ad` 已修 K60 首次导入侧载主字幕被重复选轨取消加载，正式包全屏录像可读到标记。播放器 784 项、双包签名、格式及 JNI 通过。Pad 的旧失败确认已打开原始 MKV；设备另次全屏到 02:07，首尾 Range 实读成功。新首差是 mpv 系统会话缺时长和定位动作，须继续 PC-03/04 及原矩阵余门。[当前发布交接](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/2f6373ad/发布接续.md) · [七段提示词](#下会话开工提示词)。
 
 **2026-12-05 · 2.0.5（12）合并新增需求，尚未发布。** 工作树为 `F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama`，分支 `codex/v2.0.5`。N02 已实现并完成双机主链路抽验。M03 封面、M04 双页播放器与歌词已在同一 ARM64 候选双机验收。调试候选 `317373c1` 已集成 P01、V03、V04、V05，完成构建、全仓格式和相关模块回归。连播字幕的最新修复及进度见上方。见[本轮反馈索引](#本轮反馈索引)，后续保留 P02、Q02。[产品定稿](V205_DESIGN.md) · [音乐页参考图](design/v205-music-library-reference.png)
 
@@ -18,6 +18,7 @@
 
 ### 发布工作交接
 
+- **签名候选 2f6373ad。** PC-06 首次导入侧载主字幕已在 K60 正式包实显。双机正式包、Pad 原始流与系统媒体会话首差见[当前候选验收](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/2f6373ad/发布接续.md)。
 - **签名候选 35e645cf。** 双机 ARM64 SHA-256 为 `F579D9803A4EDD6F2CB17954B2193B9CA2942F5CFC486DB0D22756ECA705690E`。签名双包、格式、JNI、3546 项分组回归、双机 Q02 与页面巡查已执行。PC-08 修后录像、PC-06 主次同源对照、Pad 两次实际结果、剩余门禁和设备归还见[候选交接](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/35e645cf/发布接续.md)。
 - **签名候选 fc19b7d3。** 双机 ARM64 同为 `74B2C7672BE92F19D93EC7856234BEA88E6B4E4FACF03F89FA28D750D53C6A62`。音乐模块 575 项通过。同账号切库、Q02、V02、V01 时序、Pad 真实片源起播失败与 PC-08 录屏见[本轮接续](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/fc19b7d3/发布接续.md)。完整 3,546 项回归来自 `5f8a52e2`。
 - **上一签名候选 5f8a52e2。** 两机 ARM64 SHA-256 为 `448A450102A161081395A71438F3BA2348C91E38A1B6AE314AD1B1E26C8BA5C1`，universal 为 `9E74B34A020EB03E561DF3B5733639F2A6F09F7B9251DB360660723205F8C0ED`。应用 733 项中 6 项历史网格合跑超时，6+727 分跑集合一致。K60 走通新包 Q02 音乐链并清理临时副本。Pad 新包补了 mpv 暂停及详情宿主进程重建。Pad 耳机 A2DP、音频焦点竞争、锁屏暂停继续和音乐主链均在 53bc0f55 上实测。K60 冷启原录屏首次可辨计数为 349，混合剧集下载 4/4 已清理。详见[该候选交接](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/5f8a52e2/发布接续.md)。以下各项记录 53bc0f55 及以前的原始证据。
@@ -105,13 +106,13 @@
 ### 下会话开工提示词
 
 ```text
-1. 接任 Aurorama 2.0.5 发布负责人。工作树 F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama，分支 codex/v2.0.5。侧栏指向另一目录，项目命令须显式指定本工作树。
-2. 读 AGENTS.md、PROJECT_PLAN 当前焦点、V205_TASKS 顶部、共享 Engramory 索引和 QA 根 final-20261205/35e645cf/发布接续.md。
-3. 35e645cf 正式双包、格式、JNI、3546 项分组回归、双机包身份、Q02 音乐链与主要页面巡查已完成。PC-08 修后 Pad PID 8772，90 帧首个库名 B，A 命中 0；修前命中 15–17。避免重复采样。
-4. 新首差在 PC-06。K60 正式包 Exo，《被狙击的学园》，同一个本地 SRT 选主时面板确认已选，画面没有标记；选次后在 04:53 UI 树与画面均出现 B-EXTERNAL-SRT-7319。有效窗为 00:00:00.100 至 01:46:29。先区分主轨 cue、libass 脚本、渲染矩形和非空气字形；用可区分原因的测试或 Debug 诊断，保留签名包修前录像。同身份影视库、已有原始 ASS 与 mpv 渲染要保留。修后验证主字幕实际上屏。
-5. Pad 同片在正式包首轮原始 MKV /Videos/{id}/stream 推进 00:05→01:11，第二轮进全屏遇失败卡停 00:00。第二轮失败请求尚无实读。对照独立测试服与设备请求/Range，核对失败时所选路径及实际供流。该样本不能用 K60 的 HLS 结果替代。按 QA 逐行矩阵补适用余门。
-6. 双机原测试账号正式首页，媒体状态 0。K60 原主 Chs&Jap、次未分配已恢复，临时 SRT、歌单与夹具已清。两机无 reverse。DeepSeek 之前多次 402，没有恢复证据由负责人接手。生产永久只读。
-7. 继续至原目标。适用门通过后先对齐 master，再推送、打 v2.0.5、Release 双 APK 并下载验 SHA。收口更新活动台账和项目焦点，上下文对后续帮助变小时按用户要求主动接续。
+1. 接任 Aurorama 2.0.5 发布负责人。所有项目命令显式指定工作树 F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama，分支 codex/v2.0.5。侧栏目录不同。
+2. 读 AGENTS.md、docs/PROJECT_PLAN.md 当前焦点、docs/V205_TASKS.md 顶部、共享 Engramory 索引及 F:\Develop\code_data\qa\aurorama-v205-release\final-20261205\2f6373ad\发布接续.md。HEAD 以 git log 为准。
+3. 源码 2f6373ad 已修 K60 Exo 播放中导入首条侧载 SRT 被重复选轨取消加载。正式包主轨标记上屏有录像，双机同包、双 APK 签名、格式、JNI、播放器 784 项通过。35e645cf 的 3546 项、双机 Q02 与 PC-08 首帧可复用。候选归属分别记录。
+4. 先处理新增 PC-03/04。Pad 正式包 35e645cf 原始 MKV、mpv，UI 已到 01:58，系统会话仍报 duration=-1、未知位置或 0、speed=0、actions=4199130，无 ACTION_SEEK_TO。诊断目录 pc06-investigation 内有 ReleaseSessionSeek.java、seek.jar 与实测证据。核对时间线、可用命令及 MediaSession 的通知时序，先做可区分原因的红测。修后验证同一真实会话能定位并在目标附近继续；按原矩阵补后台切集等余门。
+5. 同片先前失败确实请求 /Videos/{id}/stream，FFmpeg 收到 video/x-matroska 后进入解复用探测。原时段无 Range 回执或明确错误码。后来 Pad 同片全屏推进 02:07，Pad 上独立首尾 Range 均为 206 并各实读 65536 字节。若再遇失败卡，取本次 mpv 标签与供流后只点一次重试，保留同片恢复结果；勿用独立探针或 K60 HLS 替代。
+6. K60、Pad 都已覆盖安装 2f6373ad 正式包。设备末态和清理见候选交接。DeepSeek 前序多次 402，没有恢复证据则由负责人接手。生产服永久只读，使用指定测试服，遵守设备红线。
+7. 继续实施至原发布目标。按原 QA 矩阵逐行核对剩余适用门，过门后先对齐 master，再推送、打 v2.0.5、Release 双 APK 并下载验 SHA。收口更新入口，适合时主动接续。
 ```
 
 ### 旧签名候选的功能验收
