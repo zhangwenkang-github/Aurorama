@@ -62,6 +62,26 @@ class LocalPlaylistDaoTest {
     }
 
     @Test
+    fun failedBatchAppend_rollsBackEarlierRows() = runBlocking {
+        withDatabase { database ->
+            val dao = database.localPlaylistDao()
+            dao.insertPlaylist(playlist(PLAYLIST_ID))
+            val first = entry(id = "entry-a", itemId = SAME_ITEM)
+            val duplicatePrimaryKey = first.copy(itemId = "00000000-0000-0000-0000-000000000406")
+
+            var failed = false
+            try {
+                dao.addEntries(listOf(first, duplicatePrimaryKey))
+            } catch (_: IllegalStateException) {
+                failed = true
+            }
+
+            assertTrue(failed)
+            assertTrue(dao.getEntries(PLAYLIST_ID).isEmpty())
+        }
+    }
+
+    @Test
     fun createPlaylistWithEntries_isAtomicAndPreservesDuplicateOrder() = runBlocking {
         withDatabase { database ->
             val dao = database.localPlaylistDao()

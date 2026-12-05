@@ -162,10 +162,9 @@ interface LocalPlaylistDao {
         var added = 0
         entries.forEach { entry ->
             val inserted = insertEntry(entry.copy(position = position))
-            if (inserted >= 0L) {
-                position++
-                added++
-            }
+            if (inserted < 0L) error("加入歌单条目写入失败")
+            position++
+            added++
         }
         return added
     }
