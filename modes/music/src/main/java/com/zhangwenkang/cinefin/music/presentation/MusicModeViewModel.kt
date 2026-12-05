@@ -764,15 +764,19 @@ constructor(
         )
     }
 
-    /** 离线开关、服务器或账户提交变化时重载；请求门会丢弃旧作用域的晚到结果。 */
-    private val offlineModeListener =
+    /** 设置页可在此 ViewModel 存活期间修改曲库；按当前路由解析实际生效的库。 */
+    private val libraryScopeListener =
         android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (
-                key == appPreferences.offlineMode.backendName ||
-                    key == appPreferences.currentServer.backendName ||
-                    key == appPreferences.mediaCatalogScopeRevision.backendName
-            ) {
-                refresh()
+            when (key) {
+                appPreferences.uiMusicLibraryId.backendName -> {
+                    if (selectedMusicLibraryId() != activeLibraryScope?.libraryId) {
+                        clearBatchSelection()
+                        refresh()
+                    }
+                }
+                appPreferences.offlineMode.backendName,
+                appPreferences.currentServer.backendName,
+                appPreferences.mediaCatalogScopeRevision.backendName -> refresh()
             }
         }
 
@@ -826,13 +830,13 @@ constructor(
         viewModelScope.launch { downloader.queueChanges.collect { refreshDownloadState() } }
         // W36：进入页面后切离线 / 回在线也要立刻重载曲库（VM 复用同一实例）。
         appPreferences.sharedPreferences.registerOnSharedPreferenceChangeListener(
-            offlineModeListener
+            libraryScopeListener
         )
     }
 
     override fun onCleared() {
         appPreferences.sharedPreferences.unregisterOnSharedPreferenceChangeListener(
-            offlineModeListener
+            libraryScopeListener
         )
         super.onCleared()
     }
@@ -1554,7 +1558,7 @@ constructor(
                     if (onlineLibrary != null) {
                         resolveSelectedMusicLibrary(
                             musicLibraries,
-                            appPreferences.getValue(appPreferences.uiMusicLibraryId),
+                            libraryId?.toString(),
                         )
                     } else {
                         null
@@ -1745,23 +1749,6 @@ constructor(
     fun selectMusicLibrary(libraryId: UUID?) {
         if (_uiState.value.selectedMusicLibraryId == libraryId) return
         appPreferences.setValue(appPreferences.uiMusicLibraryId, libraryId?.toString())
-        clearBatchSelection()
-        activeLibraryScope = null
-        serverLibrary = MusicLibrary(emptyList(), emptyList(), emptyList())
-        serverPlaylists = emptyList()
-        _uiState.update {
-            it.copy(
-                detail = null,
-                loading = true,
-                libraryLoaded = false,
-                playlistsLoaded = false,
-                selectedMusicLibraryId = libraryId,
-                selectedMusicLibraryName = null,
-            )
-        }
-        publishLibraries()
-        publishPlaylists()
-        refresh()
     }
 
     /** 当前筛选下的曲库视图（专辑 / 艺术家 / 歌曲三个维度同源重建）。 */
