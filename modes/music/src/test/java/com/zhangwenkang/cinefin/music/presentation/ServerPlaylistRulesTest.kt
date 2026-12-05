@@ -5,6 +5,7 @@ import com.zhangwenkang.cinefin.music.data.MusicPlaylist
 import com.zhangwenkang.cinefin.music.data.MusicPlaylistKind
 import com.zhangwenkang.cinefin.music.data.MusicSong
 import java.util.UUID
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,7 +15,14 @@ import org.junit.Test
 /** W8-T4：服务器歌单新建 / 加入的纯规则（名称校验、服务器曲目过滤、行可用性）。 */
 class ServerPlaylistRulesTest {
 
-    private fun song(id: String, source: MusicItemSource): MusicSong =
+    private fun song(
+        id: String,
+        source: MusicItemSource,
+        entryId: String? = null,
+        rowKey: String? = null,
+        serverId: String? = null,
+        userId: String? = null,
+    ): MusicSong =
         MusicSong(
             itemId = UUID.fromString("00000000-0000-0000-0000-00000000000$id"),
             name = "song-$id",
@@ -25,6 +33,10 @@ class ServerPlaylistRulesTest {
             imageUri = null,
             source = source,
             localUri = "content://local/$id".takeIf { source == MusicItemSource.LOCAL },
+            playlistEntryId = entryId,
+            playlistRowKey = rowKey,
+            serverId = serverId,
+            userId = userId,
         )
 
     private fun playlist(kind: MusicPlaylistKind): MusicPlaylist =
@@ -106,5 +118,112 @@ class ServerPlaylistRulesTest {
                 inPlaylist = true,
             )
         )
+    }
+
+    @Test
+    fun `server write scope accepts missing ordinary identity but rejects cross scope`() {
+        val currentServer = "server-a"
+        val currentUser = "00000000-0000-0000-0000-000000000001"
+        val missingIdentity = song("1", MusicItemSource.SERVER)
+        val sameScope =
+            song(
+                "2",
+                MusicItemSource.SERVER,
+                serverId = currentServer,
+                userId = currentUser,
+            )
+        val requested =
+            serverPlaylistItemIdsForScope(
+                songs = listOf(missingIdentity, sameScope, missingIdentity),
+                currentServerId = currentServer,
+                currentUserId = currentUser,
+            )
+
+        assertEquals(
+            listOf(missingIdentity.itemId, sameScope.itemId, missingIdentity.itemId),
+            requested,
+        )
+        assertNull(
+            serverPlaylistItemIdsForScope(
+                listOf(sameScope.copy(serverId = "server-b")),
+                currentServerId = currentServer,
+                currentUserId = currentUser,
+            )
+        )
+        assertNull(
+            serverPlaylistItemIdsForScope(
+                listOf(sameScope.copy(userId = "00000000-0000-0000-0000-000000000002")),
+                currentServerId = currentServer,
+                currentUserId = currentUser,
+            )
+        )
+        assertNull(
+            serverPlaylistItemIdsForScope(
+                listOf(sameScope.copy(userId = null)),
+                currentServerId = currentServer,
+                currentUserId = currentUser,
+            )
+        )
+        assertNull(
+            serverPlaylistItemIdsForScope(
+                listOf(song("3", MusicItemSource.LOCAL)),
+                currentServerId = currentServer,
+                currentUserId = currentUser,
+            )
+        )
+    }
+
+    @Test
+    fun `server append count is confirmed only by exact ordered readback`() {
+        val a = song("4", MusicItemSource.SERVER)
+        val b = song("5", MusicItemSource.SERVER)
+        val before = listOf(a, b, a)
+        val after = before + listOf(a, b)
+
+        assertEquals(
+            2,
+            confirmedServerPlaylistAppendCount(before, after, listOf(a.itemId, b.itemId)),
+        )
+        assertNull(
+            confirmedServerPlaylistAppendCount(
+                before,
+                before + listOf(b, a),
+                listOf(a.itemId, b.itemId),
+            )
+        )
+        assertNull(
+            confirmedServerPlaylistAppendCount(before, before + a, listOf(a.itemId, b.itemId))
+        )
+        assertNull(
+            confirmedServerPlaylistAppendCount(
+                listOf(a, b),
+                listOf(b, a, a, b),
+                listOf(a.itemId, b.itemId),
+            )
+        )
+    }
+
+    @Test
+    fun `server readback retries only reads until the exact result appears`() = runBlocking {
+        var reads = 0
+        val result =
+            readServerPlaylistUntilConfirmed(
+                attempts = 4,
+                delayMillis = 1L,
+                read = {
+                    reads++
+                    if (reads < 3) null else "confirmed"
+                },
+                isConfirmed = { it == "confirmed" },
+            )
+
+        assertEquals("confirmed", result)
+        assertEquals(3, reads)
+    }
+
+    @Test
+    fun `unconfirmed server write copy never claims a count`() {
+        assertEquals("已提交《通勤》，数量未确认", playlistWriteUnconfirmedMessage("通勤", created = false))
+        assertEquals("已创建《通勤》，数量未确认", playlistWriteUnconfirmedMessage("通勤", created = true))
     }
 }

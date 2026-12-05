@@ -17,7 +17,11 @@ internal fun playlistSnapshotSongs(
     if (queue.source != QueueSource.PLAYLIST || queue.sourceId != playlist.id.toString()) {
         return emptyList()
     }
-    return queue.items.map { item -> item.toSnapshotMusicSong() }
+    return queue.items.mapIndexed { index, item ->
+        item
+            .toSnapshotMusicSong()
+            .copy(playlistRowKey = "playlist-snapshot:${playlist.id}:$index:${item.itemId}")
+    }
 }
 
 /** 点击目标曲时优先复用快照里的可播放地址；没有目标或 URI 为空则返回 null。 */

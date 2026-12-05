@@ -42,6 +42,25 @@ class PlaylistAddRulesTest {
     }
 
     @Test
+    fun `queue snapshot for ABA keeps the played first A through current B`() {
+        val a = UUID.nameUUIDFromBytes("aba-a".toByteArray())
+        val b = UUID.nameUUIDFromBytes("aba-b".toByteArray())
+        val queue =
+            MusicQueue(
+                items = listOf(item(a, "A played"), item(b, "B current"), item(a, "A tail")),
+                currentIndex = 1,
+                source = QueueSource.PLAYLIST,
+                sourceId = "playlist-aba",
+            )
+
+        assertEquals(
+            listOf("A played", "B current", "A tail"),
+            queuePlaylistItemsAtClick(queue).map(PlayerItem::name),
+        )
+        assertEquals(listOf(a, b, a), queuePlaylistItemsAtClick(queue).map(PlayerItem::itemId))
+    }
+
+    @Test
     fun `feedback uses the actual confirmed count`() {
         assertEquals("已将 12 首加入《通勤》", playlistAddFeedbackMessage("通勤", 12))
         assertEquals("已加入《通勤》", playlistAddFeedbackMessage("通勤", 1))
@@ -53,11 +72,12 @@ class PlaylistAddRulesTest {
     @Test
     fun `server creation requires writable online server-only tracks`() {
         val server = song("server", MusicItemSource.SERVER, serverId = "server-a")
+        val identityless = server.copy(serverId = null, userId = null)
         val local = song("local", MusicItemSource.LOCAL)
 
         assertTrue(
             canCreateServerPlaylistForSongs(
-                listOf(server, server),
+                listOf(identityless, identityless),
                 canWrite = true,
                 offline = false,
             )

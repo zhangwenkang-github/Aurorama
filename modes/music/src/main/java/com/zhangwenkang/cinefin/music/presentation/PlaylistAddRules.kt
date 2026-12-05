@@ -11,6 +11,12 @@ import com.zhangwenkang.cinefin.player.core.domain.models.PlayerItem
 internal sealed interface PlaylistWriteFeedback {
     data class Success(val playlistName: String, val addedCount: Int) : PlaylistWriteFeedback
 
+    /** 写请求已被服务端受理，但安全回读无法确认本批完整数量；不得自动重发写请求。 */
+    data class SubmittedUnconfirmed(
+        val playlistName: String,
+        val created: Boolean,
+    ) : PlaylistWriteFeedback
+
     data class Failure(val message: String) : PlaylistWriteFeedback
 }
 
@@ -32,6 +38,13 @@ internal fun playlistAddFeedbackMessage(playlistName: String, addedCount: Int): 
         else -> "已将 $addedCount 首加入《$playlistName》"
     }
 
+internal fun playlistWriteUnconfirmedMessage(playlistName: String, created: Boolean): String =
+    if (created) {
+        "已创建《$playlistName》，数量未确认"
+    } else {
+        "已提交《$playlistName》，数量未确认"
+    }
+
 internal fun queueArtistLabel(artist: String?): String =
     artist?.takeIf { it.isNotBlank() } ?: "未知歌手"
 
@@ -43,11 +56,7 @@ internal fun canCreateServerPlaylistForSongs(
     canWrite &&
         !offline &&
         songs.isNotEmpty() &&
-        songs.all { song ->
-            song.source == MusicItemSource.SERVER &&
-                !song.serverId.isNullOrBlank() &&
-                !song.userId.isNullOrBlank()
-        }
+        songs.all { song -> song.source == MusicItemSource.SERVER }
 
 internal fun playlistPickerRowDetail(playlist: MusicPlaylist): String {
     val source =

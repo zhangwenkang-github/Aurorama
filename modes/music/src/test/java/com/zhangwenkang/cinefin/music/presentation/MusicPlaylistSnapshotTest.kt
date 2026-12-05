@@ -9,6 +9,7 @@ import com.zhangwenkang.cinefin.player.core.domain.models.QueueSource
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MusicPlaylistSnapshotTest {
@@ -62,6 +63,31 @@ class MusicPlaylistSnapshotTest {
         assertEquals(listOf(firstId, secondId), songs.map { it.itemId })
         assertEquals(listOf("First", "Second"), songs.map { it.name })
         assertEquals(listOf(99L, 99L), songs.map { it.resumePositionMs })
+    }
+
+    @Test
+    fun `duplicate snapshot rows keep distinct selection identities`() {
+        val duplicateSnapshot =
+            MusicQueueSnapshot(
+                queue =
+                    MusicQueue(
+                        items =
+                            listOf(
+                                item(firstId, "First", "https://example.test/first-1"),
+                                item(secondId, "Second", "https://example.test/second"),
+                                item(firstId, "First", "https://example.test/first-2"),
+                            ),
+                        currentIndex = 1,
+                        source = QueueSource.PLAYLIST,
+                        sourceId = playlistId.toString(),
+                    ),
+                positionMs = 0L,
+                savedAt = 0L,
+            )
+        val songs = playlistSnapshotSongs(playlist(), duplicateSnapshot)
+
+        assertEquals(3, songs.map { it.playlistSelectionKey() }.toSet().size)
+        assertTrue(songs.all { song -> song.playlistRowKey != null })
     }
 
     @Test

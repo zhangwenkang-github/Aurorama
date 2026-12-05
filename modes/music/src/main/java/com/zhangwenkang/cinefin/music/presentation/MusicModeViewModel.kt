@@ -2076,7 +2076,7 @@ constructor(
 
     private fun selectedSongs(): List<MusicSong> {
         val selection = _batchSelectionState.value.selection.selectedIds
-        return visibleSongs().filter { it.playlistSelectionKey() in selection }
+        return selectedMusicSongs(visibleSongs(), selection)
     }
 
     /** W8-T4：批量「加入歌单」的选中曲目（作用域与批量动作条一致）。 */
@@ -2949,19 +2949,26 @@ constructor(
     fun addSongsToServerPlaylist(playlistId: UUID, songs: List<MusicSong>) {
         viewModelScope.launch {
             val playlistName = playlistDisplayName(playlistId)
-            if (
-                !canCreateServerPlaylistForSongs(
+            val itemIds =
+                validatedServerPlaylistItemIds(
                     songs = songs,
                     canWrite = canWriteServerPlaylists.value,
                     offline = _uiState.value.offline,
                 )
-            ) {
+            if (itemIds == null) {
                 playlistWriteFeedbackChannel.send(
-                    PlaylistWriteFeedback.Failure("当前账户、网络或曲目来源不能写入服务器歌单")
+                    PlaylistWriteFeedback.Failure("曲目不在当前服务器、账号或音乐库，未写入服务器歌单")
                 )
                 return@launch
             }
-            val itemIds = serverPlaylistItemIds(songs)
+            val before =
+                runCatching { repository.getPlaylistSongs(playlistId) }.getOrNull()
+                    ?: run {
+                        playlistWriteFeedbackChannel.send(
+                            PlaylistWriteFeedback.Failure("无法读取歌单当前条目，未写入服务器歌单")
+                        )
+                        return@launch
+                    }
             when (
                 val outcome = runCatching {
                     repository.addToPlaylist(playlistId, itemIds)
@@ -2969,12 +2976,27 @@ constructor(
                     .getOrNull()
             ) {
                 UserDataWriteOutcome.Confirmed -> {
-                    val detail = _uiState.value.detail as? MusicDetail.Playlist
-                    clearBatchSelection()
+                    val readback =
+                        readConfirmedServerPlaylistAppend(
+                            playlistId = playlistId,
+                            before = before,
+                            requestedItemIds = itemIds,
+                        )
                     refresh(forceServerPlaylistRefresh = true)
-                    if (detail?.playlist?.id == playlistId) reloadServerPlaylistDetail(playlistId)
+                    if (readback == null) {
+                        clearBatchSelection()
+                        playlistWriteFeedbackChannel.send(
+                            PlaylistWriteFeedback.SubmittedUnconfirmed(
+                                playlistName = playlistName,
+                                created = false,
+                            )
+                        )
+                        return@launch
+                    }
+                    publishServerPlaylistEntries(playlistId, readback.songs)
+                    clearBatchSelection()
                     playlistWriteFeedbackChannel.send(
-                        PlaylistWriteFeedback.Success(playlistName, itemIds.size)
+                        PlaylistWriteFeedback.Success(playlistName, readback.addedCount)
                     )
                 }
                 is UserDataWriteOutcome.Failed ->
@@ -2993,20 +3015,18 @@ constructor(
     fun createAndAddToServerPlaylist(name: String, songs: List<MusicSong>) {
         viewModelScope.launch {
             val normalized = normalizedServerPlaylistName(name)
-            if (
-                normalized == null ||
-                    !canCreateServerPlaylistForSongs(
-                        songs = songs,
-                        canWrite = canWriteServerPlaylists.value,
-                        offline = _uiState.value.offline,
-                    )
-            ) {
+            val itemIds =
+                validatedServerPlaylistItemIds(
+                    songs = songs,
+                    canWrite = canWriteServerPlaylists.value,
+                    offline = _uiState.value.offline,
+                )
+            if (normalized == null || itemIds == null) {
                 playlistWriteFeedbackChannel.send(
-                    PlaylistWriteFeedback.Failure("歌单名无效或当前账户不能创建服务器歌单")
+                    PlaylistWriteFeedback.Failure("歌单名无效，或曲目不在当前服务器、账号或音乐库，未创建服务器歌单")
                 )
                 return@launch
             }
-            val itemIds = serverPlaylistItemIds(songs)
             when (
                 val outcome = runCatching {
                     repository.createServerPlaylist(normalized, itemIds)
@@ -3014,10 +3034,26 @@ constructor(
                     .getOrNull()
             ) {
                 is ServerPlaylistCreateOutcome.Created -> {
-                    clearBatchSelection()
+                    val readback =
+                        readConfirmedServerPlaylistAppend(
+                            playlistId = outcome.playlistId,
+                            before = emptyList(),
+                            requestedItemIds = itemIds,
+                        )
                     refresh(forceServerPlaylistRefresh = true)
+                    if (readback == null) {
+                        clearBatchSelection()
+                        playlistWriteFeedbackChannel.send(
+                            PlaylistWriteFeedback.SubmittedUnconfirmed(
+                                playlistName = normalized,
+                                created = true,
+                            )
+                        )
+                        return@launch
+                    }
+                    clearBatchSelection()
                     playlistWriteFeedbackChannel.send(
-                        PlaylistWriteFeedback.Success(normalized, itemIds.size)
+                        PlaylistWriteFeedback.Success(normalized, readback.addedCount)
                     )
                 }
                 is ServerPlaylistCreateOutcome.Failed ->
@@ -3031,6 +3067,73 @@ constructor(
             }
         }
     }
+
+    private suspend fun validatedServerPlaylistItemIds(
+        songs: List<MusicSong>,
+        canWrite: Boolean,
+        offline: Boolean,
+    ): List<UUID>? {
+        if (!canCreateServerPlaylistForSongs(songs, canWrite, offline)) return null
+        val scopedItemIds =
+            serverPlaylistItemIdsForScope(
+                songs = songs,
+                currentServerId = appPreferences.getValue(appPreferences.currentServer),
+                currentUserId =
+                    runCatching { jellyfinRepository.getUserId() }.getOrNull()?.toString(),
+            ) ?: return null
+        if (scopedItemIds.isEmpty()) return null
+        val visibleItemIds = runCatching {
+            repository.resolveWritableServerPlaylistItemIds(
+                itemIds = scopedItemIds,
+                libraryId = selectedMusicLibraryId(),
+            )
+        }
+            .getOrNull()
+        return visibleItemIds?.takeIf { resolved -> resolved == scopedItemIds }
+    }
+
+    private suspend fun readConfirmedServerPlaylistAppend(
+        playlistId: UUID,
+        before: List<MusicSong>,
+        requestedItemIds: List<UUID>,
+    ): ConfirmedServerPlaylistReadback? =
+        readServerPlaylistUntilConfirmed(
+            attempts = SERVER_PLAYLIST_READBACK_ATTEMPTS,
+            delayMillis = SERVER_PLAYLIST_READBACK_DELAY_MS,
+            read = {
+                val after = repository.getPlaylistSongs(playlistId)
+                val addedCount =
+                    confirmedServerPlaylistAppendCount(
+                        before = before,
+                        after = after,
+                        requestedItemIds = requestedItemIds,
+                    )
+                addedCount?.let { count ->
+                    ConfirmedServerPlaylistReadback(songs = after, addedCount = count)
+                }
+            },
+            isConfirmed = { true },
+        )
+
+    private fun publishServerPlaylistEntries(playlistId: UUID, songs: List<MusicSong>) {
+        _uiState.update { state ->
+            val detail = state.detail as? MusicDetail.Playlist
+            if (
+                detail != null &&
+                    detail.playlist.id == playlistId &&
+                    detail.playlist.kind == MusicPlaylistKind.SERVER
+            ) {
+                state.copy(detail = detail.copy(songs = songs, loading = false))
+            } else {
+                state
+            }
+        }
+    }
+
+    private data class ConfirmedServerPlaylistReadback(
+        val songs: List<MusicSong>,
+        val addedCount: Int,
+    )
 
     private fun localPlaylistTracks(songs: List<MusicSong>) = songs.map { song ->
         song.toLocalPlaylistTrack(
@@ -4230,6 +4333,10 @@ constructor(
 
         /** W3-T20：手动刷新后等待服务端刷新任务落库再回读（毫秒；刷新接口异步执行）。 */
         const val METADATA_REFRESH_REREAD_DELAY_MS = 800L
+
+        /** 服务器 write 后仅重试安全 GET；4 次回读为 eventually-consistent 服务端留出约 0.75 秒。 */
+        const val SERVER_PLAYLIST_READBACK_ATTEMPTS = 4
+        const val SERVER_PLAYLIST_READBACK_DELAY_MS = 250L
 
         /** Jellyfin runtimeTicks：1 tick = 100 ns → 1 ms = 10_000 ticks。 */
         private const val TICKS_PER_MS = 10_000L

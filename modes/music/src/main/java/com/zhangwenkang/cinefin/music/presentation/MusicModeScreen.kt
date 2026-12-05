@@ -350,21 +350,28 @@ fun MusicModeScreen(
     LaunchedEffect(viewModel) {
         viewModel.playlistWriteFeedback.collect { feedback ->
             playlistWriteInFlight = false
+            fun completeWithNotice(message: String) {
+                pendingPlaylistSongs = null
+                pendingPlaylistCreateKind = null
+                pendingPlaylistCreateRequestId = null
+                playlistAddNotice =
+                    PlaylistAddNoticeUi(id = UUID.randomUUID().toString(), message = message)
+            }
             when (feedback) {
-                is PlaylistWriteFeedback.Success -> {
-                    pendingPlaylistSongs = null
-                    pendingPlaylistCreateKind = null
-                    pendingPlaylistCreateRequestId = null
-                    playlistAddNotice =
-                        PlaylistAddNoticeUi(
-                            id = UUID.randomUUID().toString(),
-                            message =
-                                playlistAddFeedbackMessage(
-                                    feedback.playlistName,
-                                    feedback.addedCount,
-                                ),
+                is PlaylistWriteFeedback.Success ->
+                    completeWithNotice(
+                        playlistAddFeedbackMessage(
+                            feedback.playlistName,
+                            feedback.addedCount,
                         )
-                }
+                    )
+                is PlaylistWriteFeedback.SubmittedUnconfirmed ->
+                    completeWithNotice(
+                        playlistWriteUnconfirmedMessage(
+                            feedback.playlistName,
+                            feedback.created,
+                        )
+                    )
                 is PlaylistWriteFeedback.Failure -> {
                     snackbarHostState.showSnackbar(feedback.message)
                 }

@@ -82,6 +82,33 @@ class MusicMetadataUpdateTest {
     }
 
     @Test
+    fun `playlist metadata refresh preserves each duplicate visible row identity`() {
+        val playlistId = UUID.randomUUID()
+        val first = song(itemId).copy(playlistEntryId = "entry-0", playlistRowKey = "row-0")
+        val last = song(itemId).copy(playlistEntryId = "entry-2", playlistRowKey = "row-2")
+        val detail =
+            MusicDetail.Playlist(
+                playlist =
+                    com.zhangwenkang.cinefin.music.data.MusicPlaylist(
+                        id = playlistId,
+                        name = "重复项",
+                        imageUri = null,
+                        songCount = 2,
+                    ),
+                songs = listOf(first, last),
+            )
+
+        val updated = detail.withUpdatedSong(song(itemId, name = "新")) as MusicDetail.Playlist
+
+        assertEquals(listOf("row-0", "row-2"), updated.songs.map { song -> song.playlistRowKey })
+        assertEquals(
+            listOf("entry-0", "entry-2"),
+            updated.songs.map { song -> song.playlistEntryId },
+        )
+        assertEquals(listOf("新", "新"), updated.songs.map { song -> song.name })
+    }
+
+    @Test
     fun `favorites and recent replace song in place`() {
         val fresh = song(itemId, name = "新")
 

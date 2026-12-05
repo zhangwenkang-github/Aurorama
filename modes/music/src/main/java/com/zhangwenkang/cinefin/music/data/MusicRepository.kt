@@ -72,6 +72,12 @@ data class MusicSong(
     val localLibraryId: Long? = null,
     /** 歌单条目 id：本地歌单投影的持久 entryId；服务器歌单为服务端 `PlaylistItemId`（换位 / 移出必须用它）。 不在歌单中的曲目为 null。 */
     val playlistEntryId: String? = null,
+    /**
+     * 歌单可见行身份，只用于 UI 选择和菜单定位。
+     *
+     * 服务器可能省略 `PlaylistItemId`，重复曲目也会共享媒体 itemId；因此歌单读取按播放列表 id + 可见 行下标生成该键。它不参与任何服务器写请求。
+     */
+    val playlistRowKey: String? = null,
     /** 本地歌单持久身份；标题 / 路径 / URI 不参与该身份。 */
     val trackRef: TrackRef? = null,
     /** 当前曲库无法解析该持久身份时为 true，仍保留数据库行与快照。 */
@@ -182,6 +188,16 @@ interface MusicRepository {
 
     /** 歌单内曲目（按服务器返回顺序）。 */
     suspend fun getPlaylistSongs(playlistId: UUID): List<MusicSong>
+
+    /**
+     * 写入服务器歌单前，按当前用户和所选音乐库确认每个 itemId 仍可见。
+     *
+     * 输入中的重复项按原顺序保留；任一条目不可见、账户/服务器在请求期间变化或身份缺失时返回 null。
+     */
+    suspend fun resolveWritableServerPlaylistItemIds(
+        itemIds: List<UUID>,
+        libraryId: UUID?,
+    ): List<UUID>?
 
     /** 收藏 / 取消收藏（服务端 UserData 白名单）。W8-T1：结果区分权限拒绝与可重试失败。 */
     suspend fun setFavorite(itemId: UUID, favorite: Boolean): UserDataWriteOutcome
@@ -514,7 +530,50 @@ constructor(
                 )
                 .content
                 .items
-                .mapNotNull { item -> item.toMusicSong(baseUrl, namespace) }
+                .mapIndexedNotNull { index, item ->
+                    item
+                        .toMusicSong(baseUrl, namespace)
+                        ?.copy(
+                            playlistRowKey =
+                                serverPlaylistRowKey(
+                                    playlistId = playlistId,
+                                    rowIndex = index,
+                                    entryId = item.playlistItemId,
+                                    itemId = item.id,
+                                )
+                        )
+                }
+        }
+
+    override suspend fun resolveWritableServerPlaylistItemIds(
+        itemIds: List<UUID>,
+        libraryId: UUID?,
+    ): List<UUID>? =
+        withContext(Dispatchers.IO) {
+            if (itemIds.isEmpty()) return@withContext emptyList()
+            val namespace = currentNamespace() ?: return@withContext null
+            val userId =
+                runCatching { UUID.fromString(namespace.userId) }.getOrNull()
+                    ?: return@withContext null
+            val requestedIds = itemIds.distinct()
+            val visibleIds = mutableSetOf<UUID>()
+            for (chunk in requestedIds.chunked(SERVER_PLAYLIST_VALIDATION_CHUNK_SIZE)) {
+                val items =
+                    jellyfinApi.itemsApi
+                        .getItems(
+                            userId,
+                            parentId = libraryId,
+                            ids = chunk,
+                            includeItemTypes = listOf(BaseItemKind.AUDIO),
+                            recursive = true,
+                            limit = chunk.size,
+                        )
+                        .content
+                        .items
+                if (currentNamespace() != namespace) return@withContext null
+                visibleIds += items.map(BaseItemDto::id)
+            }
+            itemIds.takeIf { requested -> requestedIds.all(visibleIds::contains) }
         }
 
     override suspend fun setFavorite(itemId: UUID, favorite: Boolean): UserDataWriteOutcome =
@@ -852,6 +911,16 @@ constructor(
         const val SONG_LIMIT = 1000
         const val PLAYLIST_LIMIT = 200
         const val PLAYLIST_CARD_CACHE_KEY = "music-playlists:card:v1:200"
+        const val SERVER_PLAYLIST_VALIDATION_CHUNK_SIZE = 100
         const val UNKNOWN_ALBUM = "未分类"
     }
 }
+
+internal fun serverPlaylistRowKey(
+    playlistId: UUID,
+    rowIndex: Int,
+    entryId: String?,
+    itemId: UUID,
+): String =
+    "server-playlist:$playlistId:$rowIndex:" +
+        entryId?.takeIf(String::isNotBlank).orEmpty().ifEmpty { itemId.toString() }

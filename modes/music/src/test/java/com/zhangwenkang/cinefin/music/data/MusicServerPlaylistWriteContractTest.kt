@@ -2,6 +2,7 @@ package com.zhangwenkang.cinefin.music.data
 
 import android.content.SharedPreferences
 import com.zhangwenkang.cinefin.api.JellyfinApi
+import com.zhangwenkang.cinefin.music.presentation.playlistSelectionKey
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.repository.MetadataNamespace
 import com.zhangwenkang.cinefin.repository.MetadataSnapshotStore
@@ -19,12 +20,17 @@ import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.jellyfin.sdk.api.client.Response
 import org.jellyfin.sdk.api.client.exception.InvalidStatusException
+import org.jellyfin.sdk.api.operations.ItemsApi
 import org.jellyfin.sdk.api.operations.PlaylistsApi
+import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.BaseItemDtoQueryResult
+import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.CreatePlaylistDto
 import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.PlaylistCreationResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,12 +40,14 @@ import org.junit.Test
  */
 class MusicServerPlaylistWriteContractTest {
     private val playlistsApi = mockk<PlaylistsApi>(relaxed = true)
+    private val itemsApi = mockk<ItemsApi>(relaxed = true)
     private val metadataSnapshotStore = mockk<MetadataSnapshotStore>(relaxed = true)
 
     private val api: JellyfinApi =
         mockk<JellyfinApi>(relaxed = true).also { jellyfinApi ->
             every { jellyfinApi.userId } returns USER_ID
             every { jellyfinApi.playlistsApi } returns playlistsApi
+            every { jellyfinApi.itemsApi } returns itemsApi
         }
 
     private val preferences =
@@ -182,6 +190,118 @@ class MusicServerPlaylistWriteContractTest {
         verify(exactly = 0) { metadataSnapshotStore.delete(any(), any()) }
     }
 
+    @Test
+    fun `服务器歌单读取在 entryId 缺失或重复时仍保留可见行身份和顺序`() = runBlocking {
+        val firstTown = songDto(ITEM_ID, "Town")
+        val tennessee = songDto(OTHER_ITEM_ID, "Tennessee")
+        val secondTown = songDto(ITEM_ID, "Town").copy(playlistItemId = "same-entry")
+        coEvery {
+            playlistsApi.getPlaylistItems(
+                PLAYLIST_ID,
+                USER_ID,
+                limit = any(),
+                fields = any(),
+                enableImages = true,
+                enableUserData = true,
+            )
+        } returns
+            Response(
+                BaseItemDtoQueryResult(
+                    items = listOf(firstTown, tennessee, secondTown),
+                    totalRecordCount = 3,
+                    startIndex = 0,
+                ),
+                200,
+                emptyMap(),
+            )
+
+        val songs = repository.getPlaylistSongs(PLAYLIST_ID)
+
+        assertEquals(listOf(ITEM_ID, OTHER_ITEM_ID, ITEM_ID), songs.map(MusicSong::itemId))
+        assertEquals(3, songs.map { song -> song.playlistSelectionKey() }.toSet().size)
+        assertNull(songs[0].playlistEntryId)
+        assertEquals("same-entry", songs[2].playlistEntryId)
+    }
+
+    @Test
+    fun `写入前按当前用户音乐库校验并保留重复 itemId 顺序`() = runBlocking {
+        val requested = listOf(ITEM_ID, OTHER_ITEM_ID, ITEM_ID)
+        coEvery {
+            itemsApi.getItems(
+                USER_ID,
+                parentId = LIBRARY_ID,
+                ids = any(),
+                includeItemTypes = listOf(BaseItemKind.AUDIO),
+                recursive = true,
+                limit = any(),
+            )
+        } returns
+            Response(
+                BaseItemDtoQueryResult(
+                    items =
+                        listOf(
+                            songDto(ITEM_ID, "first"),
+                            songDto(OTHER_ITEM_ID, "second"),
+                        ),
+                    totalRecordCount = 2,
+                    startIndex = 0,
+                ),
+                200,
+                emptyMap(),
+            )
+
+        val result = repository.resolveWritableServerPlaylistItemIds(requested, LIBRARY_ID)
+
+        assertEquals(requested, result)
+        coVerify(exactly = 1) {
+            itemsApi.getItems(
+                USER_ID,
+                parentId = LIBRARY_ID,
+                ids = match { ids -> ids.toSet() == setOf(ITEM_ID, OTHER_ITEM_ID) },
+                includeItemTypes = listOf(BaseItemKind.AUDIO),
+                recursive = true,
+                limit = 2,
+            )
+        }
+    }
+
+    @Test
+    fun `写入前校验发现任一首不可见时不返回可写批次`() = runBlocking {
+        coEvery {
+            itemsApi.getItems(
+                USER_ID,
+                parentId = LIBRARY_ID,
+                ids = any(),
+                includeItemTypes = listOf(BaseItemKind.AUDIO),
+                recursive = true,
+                limit = any(),
+            )
+        } returns
+            Response(
+                BaseItemDtoQueryResult(
+                    items = listOf(songDto(ITEM_ID, "first")),
+                    totalRecordCount = 1,
+                    startIndex = 0,
+                ),
+                200,
+                emptyMap(),
+            )
+
+        assertNull(
+            repository.resolveWritableServerPlaylistItemIds(
+                listOf(ITEM_ID, OTHER_ITEM_ID),
+                LIBRARY_ID,
+            )
+        )
+    }
+
+    private fun songDto(id: UUID, name: String): BaseItemDto =
+        BaseItemDto(
+            id = id,
+            name = name,
+            type = BaseItemKind.AUDIO,
+        )
+
     private companion object {
         const val SERVER_ID = "server-a"
         const val CURRENT_SERVER_KEY = "pref_current_server"
@@ -190,6 +310,7 @@ class MusicServerPlaylistWriteContractTest {
         val ITEM_ID: UUID = UUID.fromString("22222222-2222-4222-8222-222222222222")
         val OTHER_ITEM_ID: UUID = UUID.fromString("33333333-3333-4333-8333-333333333333")
         val PLAYLIST_ID: UUID = UUID.fromString("44444444-4444-4444-8444-444444444444")
+        val LIBRARY_ID: UUID = UUID.fromString("66666666-6666-4666-8666-666666666666")
         val CREATED_PLAYLIST_ID: UUID = UUID.fromString("55555555-5555-4555-8555-555555555555")
         /** 真实线格式：Jellyfin `POST /Playlists` 返回的 32 位无连字符十六进制 id。 */
         const val WIRE_PLAYLIST_ID_HEX = "8f3d487b0e86f69c0a841aa9aaa157ac"

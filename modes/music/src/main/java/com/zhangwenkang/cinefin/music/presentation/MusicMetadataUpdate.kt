@@ -25,5 +25,16 @@ internal fun MusicDetail.withUpdatedSong(updated: MusicSong): MusicDetail =
     }
 
 private fun List<MusicSong>.replaceSong(updated: MusicSong): List<MusicSong> = map { song ->
-    if (song.itemId == updated.itemId) updated else song
+    if (song.itemId == updated.itemId) {
+        updated.copy(
+            localUri = song.localUri,
+            localLibraryId = song.localLibraryId,
+            playlistEntryId = song.playlistEntryId,
+            playlistRowKey = song.playlistRowKey,
+            trackRef = song.trackRef,
+            isPlaylistPlaceholder = song.isPlaylistPlaceholder,
+        )
+    } else {
+        song
+    }
 }

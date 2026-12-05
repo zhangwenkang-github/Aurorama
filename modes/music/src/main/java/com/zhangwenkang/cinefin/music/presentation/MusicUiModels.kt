@@ -23,15 +23,22 @@ enum class MusicTab {
     }
 }
 
-/** 多选 key：本地歌单条目必须用持久 entryId 区分同 itemId 的不同命名空间。 */
+/** 多选 key：优先使用歌单可见行身份，再使用持久 entryId / 媒体身份。 */
 fun MusicSong.playlistSelectionKey(): String =
-    playlistEntryId
+    playlistRowKey
+        ?: playlistEntryId
         ?: when (val ref = trackRef) {
             is TrackRef.Server -> "server:${ref.serverId}:${ref.userId}:${ref.itemId}"
             is TrackRef.Local -> "local:${ref.libraryId}:${ref.itemId}"
             is TrackRef.Unresolved -> "unresolved:${ref.placeholderKey}"
             null -> itemId.toString()
         }
+
+/** 批量动作与 UI 行共用的选择投影；重复媒体按各自行键只命中一次。 */
+internal fun selectedMusicSongs(
+    songs: List<MusicSong>,
+    selectedKeys: Set<String>,
+): List<MusicSong> = songs.filter { song -> song.playlistSelectionKey() in selectedKeys }
 
 /**
  * W5-T8（MUSIC-48）：播放失败 snackbar 文案。
