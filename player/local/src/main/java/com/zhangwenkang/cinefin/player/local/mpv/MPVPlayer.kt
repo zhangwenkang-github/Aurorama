@@ -2556,6 +2556,12 @@ class MPVPlayer(
                 currentMediaItem != null
         }
 
+    /** Destination of a seek still awaiting a restart on this native source. */
+    internal fun pendingRecoverySeekMs(): Long? {
+        if (currentMediaItem == null || sourcePosition.sourceEpoch != sourceEpoch.get()) return null
+        return sourcePosition.seekTargetMs ?: initialSeekTo.takeIf { !isPlayerReady && it > 0L }
+    }
+
     /** Read the native pause and clock after this source's first confirmed restart. */
     internal fun confirmedPausedPosition(): Long? {
         if (!isPlayerReady || sourcePosition.seekTargetMs != null || confirmedPosition() == null)

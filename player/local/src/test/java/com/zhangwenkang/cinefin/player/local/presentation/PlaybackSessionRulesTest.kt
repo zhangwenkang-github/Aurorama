@@ -907,6 +907,39 @@ class PlaybackSessionRulesTest {
         assertEquals(listOf(0L), run.firstFrames)
     }
 
+    @Test
+    fun `quietly expired seek reopens at its native destination until the same source restarts`() {
+        val run = InitialRestartFixture(0L)
+        run.restartAt(11_000L)
+        val epoch = run.player.currentSourceEpoch()
+        fun stalledRetry(): Long? {
+            val sample =
+                input(enginePositionMs = run.player.confirmedPosition())
+                    .copy(pendingEngineSeekMs = run.player.pendingRecoverySeekMs())
+            val initial = advance(sample, 0L)
+            return advance(sample, PlaybackSessionRules.STALL_TIMEOUT_MS, initial.first)
+                .first
+                .terminal
+                ?.positionMs
+        }
+
+        assertEquals(11_000L, stalledRetry())
+        run.player.seekTo(180_000L)
+        run.nativeSeek()
+        assertEquals(11_000L, run.player.confirmedPosition())
+        assertEquals(180_000L, stalledRetry())
+        run.player.seekTo(120_000L)
+        run.nativeSeek()
+        run.restartAt(180_000L)
+        assertEquals(120_000L, stalledRetry())
+        run.restartAt(120_000L)
+        assertNull(run.player.pendingRecoverySeekMs())
+        assertEquals(epoch, run.player.currentSourceEpoch())
+        run.player.seekTo(60_000L)
+        run.prepare()
+        assertNull(run.player.pendingRecoverySeekMs())
+    }
+
     private inner class InitialRestartFixture(targetMs: Long) {
         val player = allocatedMpvPlayerForStartFile(epoch = 269L)
         private val commands = captureCommands(player)

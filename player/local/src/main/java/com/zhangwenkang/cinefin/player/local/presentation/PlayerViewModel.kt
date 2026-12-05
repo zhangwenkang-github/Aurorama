@@ -423,6 +423,7 @@ constructor(
 
     enum class PlaybackRetryPositionSource {
         ENGINE_POSITION,
+        PENDING_MPV_SEEK,
         USER_SEEK_TARGET_NEW_REQUEST,
         PERSISTED_RESUME,
         START_ZERO,
@@ -780,6 +781,7 @@ constructor(
                 explicitSeekSourceEpoch = explicitSeek?.third,
                 persistedResumeMs = persistedResumePositionMs(mediaItem?.mediaId, currentSourceId),
                 seekOwnsBuffering = seekSink.seekOwnsBuffering,
+                pendingEngineSeekMs = (active as? MPVPlayer)?.pendingRecoverySeekMs(),
             )
         val plan =
             watchdog.evaluate(
@@ -3702,6 +3704,9 @@ constructor(
         if (!playerAccess.isOpen()) return 0L
         refreshPlaybackSession()
         if (!playerAccess.isOpen()) return 0L
+        (activePlayer as? MPVPlayer)?.pendingRecoverySeekMs()?.let {
+            return it
+        }
         val livePosition =
             confirmedPosition(activePlayer)
                 ?: sessionOwner.playbackSessionState.lastEnginePositionMs
@@ -4829,6 +4834,7 @@ internal data class PlaybackSessionInput(
     val explicitSeekSourceEpoch: Long? = null,
     val persistedResumeMs: Long? = null,
     val seekOwnsBuffering: Boolean = false,
+    val pendingEngineSeekMs: Long? = null,
 )
 
 internal data class PlaybackSessionState(
@@ -4943,6 +4949,7 @@ internal object PlaybackSessionRules {
             val (positionMs, source) =
                 retryPosition(
                     next.pendingSeekTargetMs,
+                    input.pendingEngineSeekMs,
                     next.lastEnginePositionMs,
                     input.persistedResumeMs,
                 )
@@ -4999,6 +5006,7 @@ internal object PlaybackSessionRules {
 
     private fun retryPosition(
         pendingSeekTargetMs: Long?,
+        pendingEngineSeekMs: Long?,
         lastConfirmedPositionMs: Long?,
         persistedResumeMs: Long?,
     ): Pair<Long, PlayerViewModel.PlaybackRetryPositionSource> =
@@ -5006,6 +5014,8 @@ internal object PlaybackSessionRules {
             pendingSeekTargetMs != null ->
                 pendingSeekTargetMs.coerceAtLeast(0L) to
                     PlayerViewModel.PlaybackRetryPositionSource.USER_SEEK_TARGET_NEW_REQUEST
+            pendingEngineSeekMs != null ->
+                pendingEngineSeekMs to PlayerViewModel.PlaybackRetryPositionSource.PENDING_MPV_SEEK
             lastConfirmedPositionMs != null ->
                 lastConfirmedPositionMs.coerceAtLeast(0L) to
                     PlayerViewModel.PlaybackRetryPositionSource.ENGINE_POSITION
