@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-**本次发布任务（2026-12-05）。** 用户已授权逐项收口并发布 2.0.5。连播外挂字幕已修于 `9135dca1`。原 mpv 夹具中两种顺序均由漏发改为恰好一次；两种连续入队顺序也通过，track-list 到达后可设置主字幕。播放器 783 项通过。[字幕红绿与回归](F:/Develop/code_data/qa/aurorama-v205-next-subtitle/review-queued-5653fc6c/SUMMARY.md)。`8357e02b` 修正音乐首屏在曲库或歌单尚未读完时过早显示 0。P02 已提交 `53bc0f55`，音乐模块 575 项通过。新签名包 Q02 与旧卡适用发布门待验。
+**发布交接（2026-12-05）。** 签名候选 `53bc0f55` 已完成双包构建、格式、JNI 与 3,545 项回归。Pad 的 mpv 从 A 自然进入 B，负责人在同一次播放中关闭外挂主字幕、重新设主并确认字样上屏。原夹具两种回调与连续入队均通过，源码修复为 `9135dca1`。[原夹具](F:/Develop/code_data/qa/aurorama-v205-next-subtitle/review-queued-5653fc6c/SUMMARY.md) · [签名包当次实测](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/continuous-subtitle/RESULT.md)。用户指定本聊天在字幕与真机现场收口后交接，下一聊天继续已授权发布。设备已归还，尚未推送、打标或发布。
 
 **2026-12-05 · 2.0.5（12）合并新增需求，尚未发布。** 工作树为 `F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama`，分支 `codex/v2.0.5`。N02 已实现并完成双机主链路抽验。M03 封面、M04 双页播放器与歌词已在同一 ARM64 候选双机验收。调试候选 `317373c1` 已集成 P01、V03、V04、V05，完成构建、全仓格式和相关模块回归。连播字幕的最新修复及进度见上方。见[本轮反馈索引](#本轮反馈索引)，后续保留 P02、Q02。[产品定稿](V205_DESIGN.md) · [音乐页参考图](design/v205-music-library-reference.png)
 
@@ -18,8 +18,8 @@
 
 ### 发布工作交接
 
-- **P02 歌单双向复制。** `53bc0f55` 接入列表与详情双向复制。保序、重复、同名、可见性与确认后的回读已纳入验证。负责人复现分页提前结束和空服务器歌单无法另存，补齐修复并核对目标本地歌单的身份、名称、行数及顺序。零首可传仍阻止服务器写入。音乐模块 575 项及格式全过。见[两项修前失败](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/p02-boundary-red.log)和[修后全模块回归](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/p02-final.log)。实际测试服读回由 K60 签名候选验收。
-- **本轮设备分工。** 原 3 号已完成。本聊天 `01a24661-b646-7112-a6f9-d72021ccdc08` 的 1 号准备 M01 断连与隔离夹具，2 号独占 K60；原聊天的 5 号继续独占 Pad。两机按同一份 `active-candidate.json` 安装与核验。证据根 `F:/Develop/code_data/qa/aurorama-v205-release/final-20261205`。
+- **P02 歌单双向复制。** `53bc0f55` 接入列表与详情双向复制。保序、重复、同名、可见性与确认后的回读已纳入验证。负责人复现分页提前结束和空服务器歌单无法另存，补齐修复并核对目标本地歌单的身份、名称、行数及顺序。零首可传仍阻止服务器写入。音乐模块 575 项及格式全过。见[两项修前失败](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/p02-boundary-red.log)和[修后全模块回归](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/p02-final.log)。K60 签名候选的实际回读见下项。
+- **现场已收口。** [候选实测与剩余门禁](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/53bc0f55/发布接续.md)。K60 的 Q02 音乐链与主要页面、P02 双向副本已实测；混合歌单有 App 回读与取消零写，单独 API 快照有缺口。M01 真断连仍保留 3 首，同服不同账号呈现各自的 3/5 首。Pad 上 PGS 已验证，Exo 缓冲暂停、停供重试与 503 后恢复通过。mpv 起播缓冲时点击暂停后仍推进，是否命中控件与启动意图竞争待区分。Pad Q02、耳机/焦点/锁屏及旧卡适用门待补。两机同 SHA、原测试账号正式首页、停播、无 reverse，测试服 4 个登记 id 全部清理。DeepSeek 余额不足返回 HTTP 402，所有涉卡代理已退出，无人持机。
 - **本轮签名候选。** 源码 `53bc0f5558043ca922fa3d82304478bf79d6a445`，正式包 2.0.5（12）。ARM64 SHA-256 为 `C2430493260C34FC3C48E1080E0CA851CCFE1F14C4E33D573AEA0249D07873B1`，universal 为 `B282293BCD684D8A99FAC5144F94355E1F8D5DDE40B628C5045B3D8BE8B92826`。两包签名、ABI、JNI 契约、全仓格式和构建通过，Graphify 已更新。见[签名清单](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/53bc0f55/signed-candidate-manifest.json)。正式双机 Q02、旧卡与[播放器发布门](TEST_PLAN.md#8-播放器核心发布门2026-11-09强制r042)在验。签名包自然连播、PGS 和蓝牙耳机结果以 Pad 矩阵为准。
 - **代理入口。** [本聊天 K60](C:/Users/zhangwenkang/AppData/Local/Codex/deepseek-monitor/01a24661-b646-7112-a6f9-d72021ccdc08/2.html) · [前次聊天 Pad](C:/Users/zhangwenkang/AppData/Local/Codex/deepseek-monitor/01a2463e-eca0-7e41-84f2-d0bb7457d2f9/5.html) · [K60 清单](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/k60/PREP.md) · [Pad 矩阵](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/pad/MATRIX.md) · [M01 夹具](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/m01-fixture/HANDOFF.md)。
 
@@ -101,13 +101,13 @@
 ### 下会话开工提示词
 
 ```text
-1. 接任 Aurorama 2.0.5 发布负责人。所有 Git、源码、构建限定 F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama，分支 codex/v2.0.5，沿用现有工作树。
-2. 依次读 AGENTS.md、docs/PROJECT_PLAN.md 当前焦点、docs/V205_TASKS.md 顶部「发布工作交接」和「本轮反馈索引」、共享 Engramory 索引；查 git status/log。
-3. 9135dca1 的 mpv 原夹具、连续入队两种顺序均已通过，轨道返回后可设主字幕，播放器 783 项全过。8357e02b 修音乐首屏计数，同包冷启动与真实失联仍待验。
-4. P02 已提交 53bc0f55；发布候选以 final-20261205/active-candidate.json 为准。先查本轮 K60 2 号和前次 Pad 5 号状态、矩阵与设备锁，按已有证据继续。
-5. 继续使用 docs/V205_DESIGN.md 的定稿。签名候选由 QA 根 final-20261205/build-candidate.ps1 按已提交的 SHA 生成，双机按 active-candidate.json 的指纹验收。
-6. 按台账逐项处理 Q02 及旧卡、播放器适用发布门，包括签名包自然连播字幕、PGS 和 Pad 耳机实播。只在独立测试服做服务器写验收，遵守 AGENTS.md 的设备、凭据与生产只读边界。
-7. 用户已授权本次 push、tag 和 Release。完成门禁后对齐 master，发布 v2.0.5 的 ARM64 和 universal APK，重新下载核对哈希，回填台账与设备末态。直接执行至发布。
+1. 接任 Aurorama 2.0.5 发布负责人。所有 Git、源码、构建都在 F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama，分支 codex/v2.0.5；侧栏默认目录不同，显式指定工作树。
+2. 读 AGENTS.md、PROJECT_PLAN 当前焦点、本台账发布工作交接与反馈索引，再读共享 Engramory 索引和 QA 根 final-20261205/53bc0f55/发布接续.md。
+3. 签名候选源码 53bc0f55；双包、格式、JNI、综合 3545 项已过；9135dca1 连播字幕原夹具双顺序、Pad 同次 A→B 关闭/重设为主并上屏都已通过。K60/Pad 已归还。
+4. 首步复核 PC-02。查 Pad 执行摘录与 PlayerControlOverlay.requestPlayPause、PlayerViewModel.refreshPlaybackSession、onPlayWhenReadyChanged 及异步 prepare 后的 player.play()。先证实用户点击的时序与实际暂停意图，再决定修复；4 号未产出红测。DeepSeek HTTP 402，负责人可直接处理。
+5. 沿用 V205_DESIGN.md。按候选发布接续及两机矩阵补 Pad Q02、耳机/焦点/锁屏、其余播放器适用门和旧卡；保留不同 SHA 的证据归属。M01 失联及 A/B 已实测，冷启 349 录屏待逐帧核对。用户允许耳机连 Pad。
+6. 遵守 AGENTS.md 质量门、生产永久只读、测试服与设备约束。更新源码后签名重建，核对双机同包；现有证据根 F:\Develop\code_data\qa\aurorama-v205-release\final-20261205。
+7. 用户已授权完成适用门后对齐 master、push、打 v2.0.5、Release ARM64/universal、回下载验哈希；更新台账及焦点。
 ```
 
 ### 旧签名候选的功能验收
