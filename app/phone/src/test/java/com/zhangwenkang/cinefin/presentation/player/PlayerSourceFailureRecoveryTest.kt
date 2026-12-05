@@ -31,6 +31,7 @@ import com.zhangwenkang.cinefin.player.local.domain.SeekState
 import com.zhangwenkang.cinefin.player.local.domain.SleepTimerController
 import com.zhangwenkang.cinefin.player.local.mpv.MPVPlayer
 import com.zhangwenkang.cinefin.player.local.presentation.PlaybackSeekSink
+import com.zhangwenkang.cinefin.player.local.presentation.PlayerEvents
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerHolder
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerViewModel
 import com.zhangwenkang.cinefin.player.local.subtitle.SideloadedSubtitleStore
@@ -57,6 +58,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +71,7 @@ import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -717,6 +720,92 @@ class PlayerSourceFailureRecoveryTest {
             verify(exactly = 3) { mpv.seekTo(1, target) }
         } finally {
             viewModel.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `stale ended callback while current player is ready does not navigate back`() =
+        runBlocking {
+            val harness =
+                harness(mediaItem = stalledEpisode()) { player ->
+                    every { player.playWhenReady } returns true
+                    every { player.playbackState } returns Player.STATE_READY
+                    every { player.repeatMode } returns Player.REPEAT_MODE_OFF
+                    every { player.currentMediaItemIndex } returns 0
+                    every { player.mediaItemCount } returns 1
+                    every { player.hasNextMediaItem() } returns false
+                }
+            try {
+                val event =
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        withTimeoutOrNull(100) { harness.viewModel.eventsChannelFlow.first() }
+                    }
+
+                harness.viewModel.onPlaybackStateChanged(Player.STATE_ENDED)
+
+                assertNull(
+                    "A stale ENDED callback must not close the player while the active player is READY",
+                    event.await(),
+                )
+            } finally {
+                harness.viewModel.viewModelScope.coroutineContext.job.cancel()
+            }
+        }
+
+    @Test
+    fun `authoritative ended callback still runs the queue tail policy`() = runBlocking {
+        val harness =
+            harness(mediaItem = stalledEpisode()) { player ->
+                every { player.playWhenReady } returns false
+                every { player.playbackState } returns Player.STATE_ENDED
+                every { player.repeatMode } returns Player.REPEAT_MODE_OFF
+                every { player.currentMediaItemIndex } returns 0
+                every { player.mediaItemCount } returns 1
+                every { player.hasNextMediaItem() } returns false
+            }
+        try {
+            val event =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(1_000) { harness.viewModel.eventsChannelFlow.first() }
+                }
+
+            harness.viewModel.onPlaybackStateChanged(Player.STATE_ENDED)
+
+            assertEquals(
+                "A genuinely ended single-item queue must retain the normal close policy",
+                PlayerEvents.NavigateBack,
+                event.await(),
+            )
+        } finally {
+            harness.viewModel.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `stale end intent while current player is playing keeps the play intent`() = runBlocking {
+        val harness =
+            harness(mediaItem = stalledEpisode()) { player ->
+                every { player.playWhenReady } returns true
+                every { player.playbackState } returns Player.STATE_READY
+                every { player.repeatMode } returns Player.REPEAT_MODE_OFF
+                every { player.currentMediaItemIndex } returns 0
+                every { player.mediaItemCount } returns 1
+                every { player.hasNextMediaItem() } returns false
+            }
+        try {
+            assertTrue(harness.viewModel.uiState.value.playbackSession.pauseWhenReady)
+
+            harness.viewModel.onPlayWhenReadyChanged(
+                false,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM,
+            )
+
+            assertTrue(
+                "A stale end callback must not overwrite the active play intent",
+                harness.viewModel.uiState.value.playbackSession.pauseWhenReady,
+            )
+        } finally {
+            harness.viewModel.viewModelScope.coroutineContext.job.cancel()
         }
     }
 

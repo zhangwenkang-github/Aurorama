@@ -1702,6 +1702,14 @@ constructor(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (!playerAccess.isOpen()) return
         val activePlayer = playerAccess.existingPlayer() ?: return
+        if (activePlayer.currentMediaItem?.mediaId != mediaItem?.mediaId) {
+            Timber.d(
+                "ignore stale media item transition: callback=%s active=%s",
+                mediaItem?.mediaId,
+                activePlayer.currentMediaItem?.mediaId,
+            )
+            return
+        }
         Timber.d("Playing MediaItem: ${mediaItem?.mediaId}")
         // 条目 / 媒体源一变化先清空旧快照；后续只有同一 identity 的结果能重新填入。
         refreshUiStateFromPlayer()
@@ -1881,6 +1889,15 @@ constructor(
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         if (!playerAccess.isOpen()) return
         val activePlayer = playerAccess.existingPlayer() ?: return
+        if (activePlayer.playWhenReady != playWhenReady) {
+            Timber.d(
+                "ignore stale playWhenReady callback: callback=%s active=%s reason=%d",
+                playWhenReady,
+                activePlayer.playWhenReady,
+                reason,
+            )
+            return
+        }
         val startupInProgress = startupStateMachine.startupInProgress
         if (!startupInProgress) this.playWhenReady = playWhenReady
         refreshPlaybackSession()
@@ -1897,9 +1914,11 @@ constructor(
                 "shuffle=${activePlayer.shuffleModeEnabled} index=${activePlayer.currentMediaItemIndex}/" +
                 "${activePlayer.mediaItemCount} hasNext=${activePlayer.hasNextMediaItem()}"
         )
+        val endOwnership = capturePlayerEndOwnership(activePlayer)
         viewModelScope.launch {
             if (!playerAccess.isOpen()) return@launch
             val callbackPlayer = playerAccess.existingPlayer() ?: return@launch
+            if (!playerEndOwnershipMatches(endOwnership, callbackPlayer)) return@launch
             val mediaId = callbackPlayer.currentMediaItem?.mediaId
             val position = sessionOwner.playbackSessionState.lastEnginePositionMs
             val duration = callbackPlayer.duration
@@ -1925,7 +1944,7 @@ constructor(
             if (
                 !postSuspendCallbackCoordinator.run(
                     suspendWork = reportPlaybackStop,
-                    continuation = { advanceAfterItemEnd(callbackPlayer) },
+                    continuation = { advanceAfterItemEnd(endOwnership) },
                 )
             ) {
                 return@launch
@@ -1934,7 +1953,20 @@ constructor(
     }
 
     // Apply loop, shuffle, auto-next and stay-at-end policy after an authoritative end.
-    private fun advanceAfterItemEnd(activePlayer: Player) {
+    private fun advanceAfterItemEnd(ownership: PlayerEndOwnership) {
+        val activePlayer = playerAccess.existingPlayer() ?: return
+        if (!playerEndOwnershipMatches(ownership, activePlayer)) {
+            Timber.d(
+                "ignore stale end continuation: expected=%s/%d callbackPlaying=%s active=%s/%d activePlaying=%s",
+                ownership.mediaId,
+                ownership.mediaItemIndex,
+                ownership.playWhenReady,
+                activePlayer.currentMediaItem?.mediaId,
+                activePlayer.currentMediaItemIndex,
+                activePlayer.playWhenReady,
+            )
+            return
+        }
         val from = activePlayer.currentMediaItemIndex
         val repeatMode = activePlayer.repeatMode
         val autoNext = appPreferences.getValue(PlayerExtraPreferences.autoNextEpisode)
@@ -2011,6 +2043,14 @@ constructor(
     override fun onPlaybackStateChanged(state: Int) {
         if (!playerAccess.isOpen()) return
         val activePlayer = playerAccess.existingPlayer() ?: return
+        if (activePlayer.playbackState != state) {
+            Timber.d(
+                "ignore stale playback state callback: callback=%d active=%d",
+                state,
+                activePlayer.playbackState,
+            )
+            return
+        }
         var stateString = "UNKNOWN_STATE             -"
         when (state) {
             ExoPlayer.STATE_IDLE -> {
@@ -4448,6 +4488,32 @@ constructor(
         eventsChannel.trySend(PlayerEvents.IsPlayingChanged(isPlaying))
         refreshPlaybackSession()
     }
+}
+
+internal data class PlayerEndOwnership(
+    val player: Player,
+    val mediaId: String?,
+    val mediaItemIndex: Int,
+    val playWhenReady: Boolean,
+    val mpvSourceEpoch: Long?,
+)
+
+internal fun capturePlayerEndOwnership(player: Player) =
+    PlayerEndOwnership(
+        player = player,
+        mediaId = player.currentMediaItem?.mediaId,
+        mediaItemIndex = player.currentMediaItemIndex,
+        playWhenReady = player.playWhenReady,
+        mpvSourceEpoch = (player as? MPVPlayer)?.currentSourceEpoch(),
+    )
+
+internal fun playerEndOwnershipMatches(ownership: PlayerEndOwnership, current: Player): Boolean {
+    if (ownership.player !== current) return false
+    if (ownership.mediaId != current.currentMediaItem?.mediaId) return false
+    if (ownership.mediaItemIndex != current.currentMediaItemIndex) return false
+    if (ownership.playWhenReady != current.playWhenReady) return false
+    val currentEpoch = (current as? MPVPlayer)?.currentSourceEpoch()
+    return ownership.mpvSourceEpoch == null || ownership.mpvSourceEpoch == currentEpoch
 }
 
 internal fun SeekState.explicitSeekFields() =
