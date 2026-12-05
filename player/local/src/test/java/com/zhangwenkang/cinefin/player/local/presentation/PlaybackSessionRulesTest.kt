@@ -6,6 +6,7 @@ import android.os.Handler
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
@@ -961,6 +962,23 @@ class PlaybackSessionRulesTest {
         assertNull(run.player.pendingRecoverySeekMs())
     }
 
+    @Test
+    fun `truncated open cannot publish file duration as the first frame or natural completion`() {
+        val run = InitialRestartFixture(0L)
+        val errors = mutableListOf<Int>()
+        run.player.addListener(
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    errors += error.errorCode
+                }
+            }
+        )
+        run.eofWithoutOutput = true
+        repeat(2) { run.restartAt(245_046L) }
+        run.assertBuffering()
+        assertEquals(listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED), errors)
+    }
+
     private inner class InitialRestartFixture(targetMs: Long) {
         val player = allocatedMpvPlayerForStartFile(epoch = 269L)
         private val commands = captureCommands(player)
@@ -969,6 +987,7 @@ class PlaybackSessionRulesTest {
         val discontinuities = mutableListOf<Long>()
         val restarts = mutableListOf<Long>()
         var nativePositionMs: Long? = null
+        var eofWithoutOutput = false
         var nativePaused: Boolean? = false
         val nativePauseWrites = mutableListOf<Boolean>()
         val pauseAtFirstFrame = mutableListOf<Boolean?>()
@@ -977,6 +996,9 @@ class PlaybackSessionRulesTest {
             val mpv = mockk<MPVLib>()
             every { mpv.getPropertyDouble("time-pos") } answers { nativePositionMs?.div(1_000.0) }
             every { mpv.getPropertyBoolean("pause") } answers { nativePaused }
+            every { mpv.getPropertyBoolean("eof-reached") } answers { eofWithoutOutput }
+            every { mpv.getPropertyBoolean("video-frame-info/interlaced") } returns null
+            every { mpv.getPropertyDouble("audio-pts") } returns null
             every { mpv.setPropertyBoolean("pause", any()) } answers
                 {
                     val paused = secondArg<Boolean>()
