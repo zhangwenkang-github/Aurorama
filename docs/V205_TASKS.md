@@ -2,9 +2,19 @@
 
 ## 当前状态
 
-**发布等待测试服恢复（2026-12-06）。** 签名候选 `46c25169`。Pad 受控原片遇 503 后点一次「重试」，8.37 秒后已实播，并从 5.121 秒定位至 03:00，两个 PLAYING 点及画面均推进。修复直接作用于失败条目的下一次打开，消除了前候选首次有效 206 后从零重开的问题。实际直连在 17,071,746 字节处中断，Pad 单击后仍连接超时，工作机亦无法连接测试服 443。[候选、逐行矩阵与实机证据](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/46c25169/发布接续.md) · [接续提示词](#下会话开工提示词)。
+**2.0.5（12）已发布，2026-12-06 11:53（上海时间）。** 远端 `master` 与 `v2.0.5` 均指向 `4ad980d2`。ARM64 和通用签名包已从正式 Release 重新下载，与本地签名包 SHA-256 一致。Libre Debug、全仓格式、JNI、Graphify、播放器本地模块 798 项和核心模块 112 项通过。[GitHub Release](https://github.com/zhangwenkang-github/Aurorama/releases/tag/v2.0.5) · [发布双包复核](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/4ad980d2/release-download-verified.json) · [远端分支与标签](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/4ad980d2/remote-refs-after-release.json) · [签名清单](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/4ad980d2/signed-candidate-manifest.json) · [测试清单](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/4ad980d2/player-unit-summary.json)。
 
-**2026-12-05 · 2.0.5（12）合并新增需求，尚未发布。** 工作树为 `F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama`，分支 `codex/v2.0.5`。N02 已实现并完成双机主链路抽验。M03 封面、M04 双页播放器与歌词已在同一 ARM64 候选双机验收。调试候选 `317373c1` 已集成 P01、V03、V04、V05，完成构建、全仓格式和相关模块回归。连播字幕的最新修复及进度见上方。见[本轮反馈索引](#本轮反馈索引)，后续保留 P02、Q02。[产品定稿](V205_DESIGN.md) · [音乐页参考图](design/v205-music-library-reference.png)
+**最终候选 Pad 实播通过。** 原测试服同片系统单次定位到 03:00，原生到达 180.013 秒。一次自动同位重开后，取得 181.166 和 229.494–232.169 秒两个有不同画面的点，随后继续到 286.781 秒。自动截图辅助因选错 SurfaceFlinger 图层未给出有效时钟，已用同轮两张目检画面、媒体会话时钟和原生重启日志交叉核对。受控持续少量供流中，初次打开加两次自动重开后约 102 秒显示「播放失败」「重试」「返回」。Pad 已停播回原账号首页，反向转发、合成服务器及临时探针均已清理。[Pad 终验](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/4ad980d2/pad-final/SUMMARY.md) · [设备归还](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/4ad980d2/pad-final/controlled/final/device-return-final.json)。
+
+**本轮修复。** `fe73ce24` 给 mpv 原生打开和恢复阶段增加有界等待，保留受控慢附件可以出画。最终候选 `4ad980d2` 统一看门狗和网络错误的两次自动重开预算，按源身份和用户定位代次归属。[修前失败](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/native-read-bounded-20261206/red.xml) · [原生信号审计](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/native-read-bounded-20261206/native-probe/SIGNAL_AUDIT.md) · [预算复核](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/native-read-bounded-20261206/retry-budget/SUMMARY.md)。
+
+**前候选 `fe73ce24` 的直连结果。** 签名候选从原测试服实际起播，系统单次定位获得 180.013 秒的原生重启和目标帧，之后无第二个实际推进点。出现四次原生重开，未见自然错误卡。首个 EOF code 3 对应 App 主动切换当前条目，随后的 TLS I/O 不能确认原始断流原因。复验结束后，工作机同片定位偏移 58.2 秒仅取到 4.31 MiB，片头 54.3 秒仅取到 3.19 MiB。[Pad 样本](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/native-read-bounded-20261206/pad-direct/SUMMARY.md) · [首差复核](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/native-read-bounded-20261206/pad-direct/main-review.md) · [工作机 Range](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/native-read-bounded-20261206/upstream-after-pad.json)。
+
+受控夹具使用 `fe73ce24`。慢附件实际传输约 25.1 秒，只发一次流请求，随后画面变化且时钟 1.901 → 5.193 秒。每次起播只供少量正文时，初次打开加两次重试后，约 102 秒出现原页错误和重试入口。普通 503 也显示该入口。小合成片被提前缓存，目标段 hold 未命中有效 Range。[候选夹具证据](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/native-read-bounded-20261206/controlled/SUMMARY.md)。
+
+基线 `46c25169` 同片已有直连起播，后续一轮收到响应头后 121.3 秒仍未起播。工作机定位段在 2.47–3.64 秒收到 8 MiB，片头在 65 秒仅约 4.1 MiB。Pad 已回原账号首页。[基线 Pad 复验](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/46c25169/pad-direct-transport-20261206-03/pad/SUMMARY.md) · [持续 Range](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/46c25169/pad-direct-transport-20261206-03/sustained-range.json)。
+
+**2026-12-05 · 2.0.5（12）新增需求集成阶段。** 工作树为 `F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama`，分支 `codex/v2.0.5`。N02 已实现并完成双机主链路抽验。M03 封面、M04 双页播放器与歌词已在同一 ARM64 候选双机验收。调试候选 `317373c1` 已集成 P01、V03、V04、V05，完成构建、全仓格式和相关模块回归。连播字幕的最新修复及进度见上方。见[本轮反馈索引](#本轮反馈索引)，后续保留 P02、Q02。[产品定稿](V205_DESIGN.md) · [音乐页参考图](design/v205-music-library-reference.png)
 
 旧签名候选 `a51b36c3` 的 ARM64 指纹为 `9915EFE224CA737EA31E0FC2E77C51DD5B5F7A13A14BA2A38EF9B954AF52E6E3`。原证据根为 `F:\Develop\code_data\qa\aurorama-v205-release\a51b36c3`，先读 `MATRIX.md` 与后续 `followup-20261205-01\SUMMARY.md`。下方保留各卡按候选区分的已验、待验与设备末态。原授权条件为本版全部要求和适用发布门满足后发布。
 
@@ -17,6 +27,8 @@
 **上一轮调试候选 `317373c1` 归还时的设备状态。** K60 完成 P01 最终回读；Pad 在同包完成 V03/V04 实播返回及 V05 普通拖动复验。超时遮挡用控制时钟和全屏控件测试覆盖。两机均已停播、回正式包首页，无 adb reverse。临时歌单已回收，测试服恢复原有 1 个，K60 本地恢复 0 个。测试矩阵及设备末态见候选目录下 `devices/MATRIX.md`、`device/RESULT.md`。未执行新签名发布门。
 
 ### 发布工作交接
+
+- **签名候选 fe73ce24。** [签名和 ABI 清单](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/fe73ce24/signed-candidate-manifest.json) · [构建与播放器单测](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/native-read-bounded-20261206/player-build-and-tests.log) · [Graphify](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/native-read-bounded-20261206/graphify.log)。已完成旧候选与本候选断续供流对照，正查四次重开的触发路径。
 
 - **签名候选 46c25169。** mpv 原生慢读取、提前 EOF 和失败条目重试已做红绿对照。播放器 793 项、Libre Debug、签名双包、JNI、全仓格式通过。PC-09 在前候选补到四个同片请求与消费页面。[当前证据](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/46c25169/发布接续.md) · [7d6a786c 的断供与请求时序](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/7d6a786c/发布接续.md)。
 - **签名候选 e66171a6。** 已实测 PC-03 目标处推进、V01 宿主重建首帧及 PC-06 拒绝后的受限行，分别沿用表内对应源码。慢读阶段实收 4,210,298 字节仍被重开，PC-05、PC-12 待修。[签名包、修前修后实证与双机归还](F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/e66171a6/发布接续.md)。
@@ -112,13 +124,11 @@
 ### 下会话开工提示词
 
 ```text
-1. 角色与工作区：接任 Aurorama 2.0.5 发布负责人。显式使用 F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama，分支 codex/v2.0.5。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → 本台账顶部 → 共享 Engramory 索引。必读 F:\Develop\code_data\qa\aurorama-v205-release\final-20261205\46c25169\发布接续.md。
-3. 现状：候选源码 46c25169，版本 2.0.5（12）。双包签名、JNI、格式和 793 项播放器测试通过；HEAD 另含文档，以 git log 为准。
-4. 先核独立测试服可认证、原片 Range 返回 206 及正文。上轮 Pad 直连从 offset 17071746 续读时 443 超时，错误卡仅点一次仍失败，工作机也 ConnectTimeout。测试服仍不可达时保留本候选。
-5. 测试服恢复后，只补 Pad 原测试账号《被狙击的学园》正式包起播及系统 03:00 定位的画面和两点时钟。已有同包 503 单击 8.37 秒恢复及目标推进、原生断供夹具、四次 PC-09 消费者和原候选矩阵均可复用。
-6. 设备及服务器纪律见 AGENTS.md。双机 ARM64 指纹以候选清单为准，Pad 定位探针已移除，必要时取前轮 QA 的 seek.jar。新一轮使用新证据目录。
-7. 按原条件授权，仅在全部适用门达成后先对齐 master，再推送、打 v2.0.5、发布双 APK 并重新下载核对 SHA。更新台账、设备末态与交接。
+1. 2.0.5 已发布，项目工作树 F:\Develop\code_data\work_tree\Aurorama\v2.0.5\Aurorama（codex/v2.0.5）。
+2. 新反馈先读 AGENTS.md、docs/PROJECT_PLAN.md 当前焦点及本台账当前状态，再核对实际安装包与源码。
+3. 发布源码为 4ad980d2，远端 master 与 v2.0.5 一致。证据根 F:/Develop/code_data/qa/aurorama-v205-release/final-20261205/4ad980d2。
+4. 有播放反馈时先区分同一次源代次、定位目标及连接供给，复用该目录的 Pad 直连、持续停供、签名与 SHA 记录。
+5. Pad 末态为已停播、原测试服原账号首页，机内正式 2.0.5（12）。后续改动另建独立证据目录。
 ```
 
 ### 旧签名候选的功能验收
