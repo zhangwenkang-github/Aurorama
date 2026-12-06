@@ -2629,13 +2629,17 @@ class MPVPlayer(
     private var loadedReadEpoch: Long? = null
     private var failedReadEpoch: Long? = null
 
+    internal fun usesNativeReadDeadline(): Boolean {
+        val item = currentMediaItem ?: return false
+        return MpvPrepareCommands.usesNativeReadDeadline(mediaUri(item).toString())
+    }
+
     internal fun nativeReadPhase(): MpvNativeReadPhase? {
         val epoch = sourceEpoch.get()
         if (failedReadEpoch == epoch || (isPlayerReady && pendingRecoverySeekMs() == null)) {
             return null
         }
-        val item = currentMediaItem ?: return null
-        if (!MpvPrepareCommands.usesNativeReadDeadline(mediaUri(item).toString())) return null
+        if (!usesNativeReadDeadline()) return null
         if (loadedReadEpoch == epoch) return MpvNativeReadPhase.AWAITING_RESTART
 
         val opening =

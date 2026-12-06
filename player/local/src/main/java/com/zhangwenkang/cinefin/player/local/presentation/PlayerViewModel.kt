@@ -326,13 +326,7 @@ constructor(
             scope = viewModelScope,
             currentSeekBinding = { seekSink.state.progressRecoverySeekBinding() },
             requestIsCurrent = ::progressRecoveryRequestIsCurrent,
-            executeRetry = { request, terminal ->
-                retryPlaybackAt(
-                    position = request.targetPositionMs,
-                    positionSource = terminal.positionSource,
-                    progressRequest = request,
-                )
-            },
+            executeRetry = ::executeProgressRecoveryRetry,
             observeWindowMs = PROGRESS_RECOVERY_OBSERVE_WINDOW_MS,
             nativeReadPhase = { (playerHolder.existingPlayer as? MPVPlayer)?.nativeReadPhase() },
             onExhausted = ::publishExhaustedPlaybackFailure,
@@ -570,6 +564,7 @@ constructor(
     private var lastNetworkErrorAtMs = 0L
     private var networkRetryAttempts = 0
     private var networkSeekFailure: Pair<PlayerErrorInfo, SeekState.Failed>? = null
+    private val automaticSourceReopenBudget = AutomaticSourceReopenBudget()
 
     /** 字幕/音轨的智能选择引擎：按语言优先级自动选轨，并记住用户的手动选择 */
     private val trackSelectionEngine = TrackSelectionEngine(appPreferences)
@@ -755,6 +750,15 @@ constructor(
         val explicitSeek = seekState.explicitSeekFields()
         val enginePositionMs = confirmedPosition(active)
         val sessionKey = currentPlaybackSessionKey(active, mediaItem)
+        if (
+            active?.isPlaying == true &&
+                active.playbackState == Player.STATE_READY &&
+                enginePositionMs != null
+        ) {
+            automaticSourceReopenKey(active, mediaItem)?.let { sourceKey ->
+                automaticSourceReopenBudget.noteHealthyProgress(sourceKey, enginePositionMs)
+            }
+        }
         val sourceResolutionFailed =
             errorPolicy.current?.codeName == PLAYER_ERROR_SOURCE_RESOLUTION_FAILED
         val playWhenReadyIntent =
@@ -820,6 +824,26 @@ constructor(
         terminal: PlaybackRecovery,
     ) {
         progressRecoveryOwnership.start(firstRequest, terminal)
+    }
+
+    private fun executeProgressRecoveryRetry(
+        request: PlayerProgressRecoveryRequest,
+        terminal: PlaybackRecovery,
+    ): Boolean {
+        val active = playerAccess.existingPlayer() ?: return false
+        val sourceKey = automaticSourceReopenKey(active, active.currentMediaItem)
+        if (
+            sourceKey != null &&
+                !automaticSourceReopenBudget.claim(sourceKey, request.targetPositionMs)
+        ) {
+            return false
+        }
+        retryPlaybackAt(
+            position = request.targetPositionMs,
+            positionSource = terminal.positionSource,
+            progressRequest = request,
+        )
+        return true
     }
 
     /** 只释放恢复协程；恢复状态已由 [watchdog] 按计划清掉。 */
@@ -916,6 +940,14 @@ constructor(
             ?.recoverySessionKey ?: engineSessionKey
     }
 
+    private fun automaticSourceReopenKey(player: Player, mediaItem: MediaItem?): String? {
+        if (player !is MPVPlayer || !player.usesNativeReadDeadline()) return null
+        val identity = mediaItem?.let(::seekMediaIdentityFromItem) ?: return null
+        val session = playbackSessionKeyFor(identity, sessionOwner.playbackSnapshots.generation)
+        // Recovery reopens change mpv's epoch. Only a new user seek gets another budget.
+        return "$session|${seekSink.userSeekGeneration}"
+    }
+
     private fun persistedResumePositionMs(
         itemId: String?,
         mediaSourceId: String?,
@@ -978,6 +1010,7 @@ constructor(
     ) {
         if (explicitExitController.isExited) return
         lastNetworkErrorMediaId = null
+        automaticSourceReopenBudget.reset()
         automaticDecodeFallbackGate.resetForNewPlayback()
         activeAutomaticRecovery = null
         activeAutomaticSourceBackend = null
@@ -2151,7 +2184,9 @@ constructor(
         if (!isNetworkOrSourceError(error)) return false
         if (!playerAccess.isOpen()) return false
         val activePlayer = playerAccess.existingPlayer() ?: return false
-        val mediaId = activePlayer.currentMediaItem?.mediaId ?: return false
+        val currentMediaItem = activePlayer.currentMediaItem ?: return false
+        val mediaId = currentMediaItem.mediaId.takeIf(String::isNotBlank) ?: return false
+        val sourceKey = automaticSourceReopenKey(activePlayer, currentMediaItem)
         val nowMs = SystemClock.elapsedRealtime()
         val ownedTarget = seekSink.ownedSeekTargetMs(activePlayer)
         val startupSourcePhase = !_uiState.value.fileLoaded && ownedTarget == null
@@ -2202,8 +2237,16 @@ constructor(
         val retryAttempt =
             if (startupSourcePhase) errorPolicy.startupSourceAttempts else networkRetryAttempts
         if (!playerAccess.isOpen()) return false
-        if (seekSink.retryOwnedFailedSeek(activePlayer)) return true
         val position = ownedTarget ?: currentResumePositionMs(activePlayer)
+        if (sourceKey != null) {
+            if (!automaticSourceReopenBudget.claim(sourceKey, position)) {
+                Timber.w("mpv 自动重开源预算已耗尽（media=%s），交给错误卡片", mediaId)
+                return false
+            }
+            // The source error now owns recovery. Retire the previous watchdog deadline.
+            cancelProgressRecoveryOwnership()
+        }
+        if (seekSink.retryOwnedFailedSeek(activePlayer)) return true
         val item = items.firstOrNull { it.itemId.toString() == mediaId }
         val isTranscode = item != null && isTranscodeStreamUri(item.mediaSourceUri)
         val restartTranscodeSession =
@@ -3585,6 +3628,7 @@ constructor(
             PlaybackSessionRules.consumeRetry(sessionOwner.playbackSessionState, terminalToken)
                 ?: return
         sessionOwner.updatePlaybackSessionState(consumed)
+        automaticSourceReopenBudget.reset()
         Timber.d(
             "Retrying playback terminal=%s backend=$playerBackend from position=%d",
             terminalToken,
@@ -3595,6 +3639,7 @@ constructor(
 
     fun retryPlayerError() {
         lastNetworkErrorMediaId = null
+        automaticSourceReopenBudget.reset()
         // 2.0.3-A Bug 11：用户显式重试 = 重新给内核切换兜底一次机会
         playerHolder.backendSwitchCircuitBreaker.reset()
         val playerError = errorPolicy.current
@@ -3669,7 +3714,7 @@ constructor(
             active.prepare()
             if (position > 0L) {
                 if (positionSource == PlaybackRetryPositionSource.USER_SEEK_TARGET_NEW_REQUEST) {
-                    seekSink.requestSeek(position, "progress-recovery-user-target")
+                    seekSink.requestProgressRecoverySeek(position)
                 } else {
                     active.seekTo(mediaItemIndex, position)
                 }
@@ -4351,6 +4396,7 @@ constructor(
 
     fun retrySeek() {
         if (!playerAccess.isOpen()) return
+        automaticSourceReopenBudget.reset()
         val boundError = networkSeekFailure
         if (
             boundError != null &&
@@ -4716,7 +4762,7 @@ internal class ProgressRecoveryJobOwner(
     private val requestIsCurrent:
         (PlayerProgressRecoveryRequest, ProgressRecoverySeekBinding?) -> Boolean,
     private val executeRetry:
-        (PlayerProgressRecoveryRequest, PlayerViewModel.PlaybackRecovery) -> Unit,
+        (PlayerProgressRecoveryRequest, PlayerViewModel.PlaybackRecovery) -> Boolean,
     private val observeWindowMs: Long,
     private val nativeReadPhase: () -> MpvNativeReadPhase? = { null },
     private val nowElapsedMs: () -> Long = SystemClock::elapsedRealtime,
@@ -4769,7 +4815,11 @@ internal class ProgressRecoveryJobOwner(
                     return@launch
                 }
                 val retryStartedAtMs = nowElapsedMs()
-                executeRetry(currentRequest, recoveryTerminal)
+                if (!executeRetry(currentRequest, recoveryTerminal)) {
+                    releaseRecovery()
+                    onExhausted(recoverySessionKey)
+                    break
+                }
                 expectedSeekBinding = currentSeekBinding()
                 var phase: MpvNativeReadPhase? = null
                 var deadlineMs = retryStartedAtMs

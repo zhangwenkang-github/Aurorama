@@ -887,6 +887,31 @@ class PlayerProgressFallbackTest {
     }
 
     @Test
+    fun `only a user seek replaces the reopen budget generation`() {
+        val seekSink =
+            PlaybackSeekSink(
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                engineProvider = { SeekEngine.MPV },
+                clock = { 1_000L },
+                mediaIdentityProvider = {
+                    SeekMediaIdentity(EPISODE_ID.toString(), SOURCE_ID, "source-fingerprint")
+                },
+                mediaSourceUriProvider = { "https://media.example/stream.mkv" },
+            )
+        seekSink.attach(recoverySeekPlayer(mutableListOf()))
+
+        seekSink.submit(PlayerViewModel.SeekIntent.Absolute(180_000L))
+        val firstUserGeneration = seekSink.userSeekGeneration
+        assertTrue(firstUserGeneration > 0)
+
+        seekSink.requestProgressRecoverySeek(180_000L)
+        assertEquals(firstUserGeneration, seekSink.userSeekGeneration)
+
+        seekSink.submit(PlayerViewModel.SeekIntent.Absolute(180_000L))
+        assertTrue(seekSink.userSeekGeneration > firstUserGeneration)
+    }
+
+    @Test
     fun `stale recovery retry is canceled across newer seek pause and resume`() = runBlocking {
         val seekTargets = mutableListOf<Long>()
         val seekSink =
@@ -955,6 +980,7 @@ class PlayerProgressFallbackTest {
                 executeRetry = { request, _ ->
                     retriedTargets += request.targetPositionMs
                     seekSink.requestSeek(request.targetPositionMs, "progress-recovery")
+                    true
                 },
                 observeWindowMs = 0L,
                 onExhausted = { _ -> },
@@ -1033,6 +1059,7 @@ class PlayerProgressFallbackTest {
                 executeRetry = { _, _ ->
                     retries++
                     reading = true
+                    true
                 },
                 observeWindowMs = 1,
                 nativeReadPhase = {
@@ -1067,7 +1094,10 @@ class PlayerProgressFallbackTest {
                 scope = this,
                 currentSeekBinding = { null },
                 requestIsCurrent = { request, _ -> controller.isCurrent(request) },
-                executeRetry = { _, _ -> startedAt += clockMs },
+                executeRetry = { _, _ ->
+                    startedAt += clockMs
+                    true
+                },
                 observeWindowMs = 1,
                 nativeReadPhase = {
                     clockMs += 5_000L
@@ -1092,6 +1122,62 @@ class PlayerProgressFallbackTest {
     }
 
     @Test
+    fun `progress recovery stops when shared reopen budget rejects next retry`() = runBlocking {
+        val controller = PlayerProgressRecoveryController()
+        val first = present(controller.begin(recoveryInput())).copy(delayMs = 0)
+        var claims = 0
+        var exhaustedCallbacks = 0
+        val owner =
+            ProgressRecoveryJobOwner(
+                scope = this,
+                currentSeekBinding = { null },
+                requestIsCurrent = { _, _ -> true },
+                executeRetry = { _, _ ->
+                    claims++
+                    false
+                },
+                observeWindowMs = 1,
+                nativeReadPhase = { null },
+                nextAttempt = { request -> controller.nextAttempt(request)?.copy(delayMs = 0L) },
+                onExhausted = { exhaustedCallbacks += 1 },
+                recoveryExhausted = {
+                    controller.status()?.phase == PlayerProgressRecoveryPhase.EXHAUSTED
+                },
+                releaseRecovery = controller::cancel,
+            )
+
+        owner.start(first, recoveryTerminal())
+        yield()
+        delay(100)
+
+        assertEquals("shared budget must be claimed once", 1, claims)
+        assertEquals("rejected retry must surface one exhaustion", 1, exhaustedCallbacks)
+        assertFalse(owner.isActive)
+    }
+
+    @Test
+    fun `shared reopen budget ignores brief progress and resets after real playback`() {
+        val budget = AutomaticSourceReopenBudget()
+
+        assertTrue(budget.claim(sourceKey = "item-a", positionMs = 180_013L))
+        assertTrue(budget.claim(sourceKey = "item-a", positionMs = 180_092L))
+        assertFalse(budget.claim(sourceKey = "item-a", positionMs = 181_644L))
+        assertFalse(
+            "less than three seconds of forward playback must not reset the budget",
+            budget.noteHealthyProgress(sourceKey = "item-a", positionMs = 181_600L),
+        )
+        assertFalse("third reopen must remain blocked", budget.claim("item-a", 181_600L))
+        assertTrue(
+            "three seconds of confirmed forward playback starts a fresh budget",
+            budget.noteHealthyProgress(sourceKey = "item-a", positionMs = 183_013L),
+        )
+        assertTrue("healthy playback grants a new reopen budget", budget.claim("item-a", 183_013L))
+        budget.reset()
+        assertTrue("explicit user seek starts a fresh budget", budget.claim("item-a", 183_013L))
+        assertTrue("a different media source owns its own budget", budget.claim("item-b", 0L))
+    }
+
+    @Test
     fun `progress recovery owner reports exhaustion exactly once`() = runBlocking {
         val controller = PlayerProgressRecoveryController()
         val first = present(controller.begin(recoveryInput()))
@@ -1109,7 +1195,7 @@ class PlayerProgressFallbackTest {
                 releaseRecovery = { controller.cancel() },
                 currentSeekBinding = { null },
                 requestIsCurrent = { _, _ -> true },
-                executeRetry = { _, _ -> },
+                executeRetry = { _, _ -> true },
                 observeWindowMs = 0L,
                 onExhausted = { _ -> exhaustedCallbacks += 1 },
             )
@@ -1140,7 +1226,7 @@ class PlayerProgressFallbackTest {
                 releaseRecovery = { controller.cancel() },
                 currentSeekBinding = { null },
                 requestIsCurrent = { _, _ -> true },
-                executeRetry = { _, _ -> },
+                executeRetry = { _, _ -> true },
                 observeWindowMs = 0L,
                 onExhausted = { sessionKey -> exhaustedSessionKeys += sessionKey },
             )
@@ -1169,7 +1255,7 @@ class PlayerProgressFallbackTest {
                 releaseRecovery = { controller.cancel() },
                 currentSeekBinding = { null },
                 requestIsCurrent = { _, _ -> true },
-                executeRetry = { _, _ -> },
+                executeRetry = { _, _ -> true },
                 observeWindowMs = 0L,
                 onExhausted = { _ -> exhaustedCallbacks += 1 },
             )

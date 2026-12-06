@@ -284,7 +284,21 @@ internal constructor(
         }
     }
 
-    fun requestSeek(targetMs: Long, source: String, fraction: Float? = null) {
+    internal var userSeekGeneration = 0L
+        private set
+
+    fun requestSeek(targetMs: Long, source: String, fraction: Float? = null) =
+        requestSeek(targetMs, source, fraction, userRequested = true)
+
+    internal fun requestProgressRecoverySeek(targetMs: Long) =
+        requestSeek(targetMs, "progress-recovery-user-target", null, userRequested = false)
+
+    private fun requestSeek(
+        targetMs: Long,
+        source: String,
+        fraction: Float?,
+        userRequested: Boolean,
+    ) {
         val player = attachedPlayer ?: return failUnsupported()
         val mediaItem = player.currentMediaItem ?: return failUnsupported()
         val identity = mediaIdentity(mediaItem) ?: return failUnsupported()
@@ -305,6 +319,7 @@ internal constructor(
                 engine = engineProvider(),
                 targetSourceUri = mediaSourceUri(mediaItem),
             )
+        if (userRequested) userSeekGeneration = generation
         activeTarget =
             ActiveTarget(
                 requestGeneration = generation,
@@ -555,6 +570,7 @@ internal constructor(
                 engine = engineProvider(),
                 targetSourceUri = targetSourceUri,
             )
+        userSeekGeneration = generation
         activeTarget =
             ActiveTarget(
                 requestGeneration = generation,
