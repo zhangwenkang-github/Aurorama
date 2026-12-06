@@ -133,6 +133,11 @@ internal data class MpvSourcePositionState(
         )
 }
 
+internal enum class MpvNativeReadPhase {
+    OPENING,
+    AWAITING_RESTART,
+}
+
 class MPVPlayer(
     context: Context,
     private val audioAttributes: AudioAttributes = AudioAttributes.DEFAULT,
@@ -2624,30 +2629,23 @@ class MPVPlayer(
     private var loadedReadEpoch: Long? = null
     private var failedReadEpoch: Long? = null
 
-    internal fun awaitingNativeNetworkRead(): Boolean {
-        if (
-            failedReadEpoch == sourceEpoch.get() ||
-                (isPlayerReady && pendingRecoverySeekMs() == null)
-        )
-            return false
-        val item = currentMediaItem ?: return false
-        if (!MpvPrepareCommands.usesNativeReadDeadline(mediaUri(item).toString())) return false
+    internal fun nativeReadPhase(): MpvNativeReadPhase? {
         val epoch = sourceEpoch.get()
+        if (failedReadEpoch == epoch || (isPlayerReady && pendingRecoverySeekMs() == null)) {
+            return null
+        }
+        val item = currentMediaItem ?: return null
+        if (!MpvPrepareCommands.usesNativeReadDeadline(mediaUri(item).toString())) return null
+        if (loadedReadEpoch == epoch) return MpvNativeReadPhase.AWAITING_RESTART
+
         val opening =
             synchronized(initialCommands) {
-                sourceStartInFlight?.let {
-                    it.epoch == epoch &&
-                        it.startObserved &&
-                        !it.drainInFlight &&
-                        !it.bootstrap &&
-                        pendingSourceStart == null &&
-                        attemptMatchesCurrentSourceLocked(it)
+                val attempt = pendingSourceStart ?: sourceStartInFlight
+                attempt?.let {
+                    it.epoch == epoch && !it.bootstrap && attemptMatchesCurrentSourceLocked(it)
                 } == true
             }
-        if (opening) return true
-        return loadedReadEpoch == epoch &&
-            mpvLib.getPropertyBoolean("demuxer-cache-idle") == false &&
-            mpvLib.getPropertyBoolean("eof-reached") != true
+        return if (opening) MpvNativeReadPhase.OPENING else null
     }
 
     /** Destination of a seek still awaiting a restart on this native source. */

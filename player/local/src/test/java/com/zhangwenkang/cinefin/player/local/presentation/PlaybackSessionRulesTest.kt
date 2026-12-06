@@ -19,6 +19,7 @@ import com.zhangwenkang.cinefin.player.local.domain.SeekFailureReason
 import com.zhangwenkang.cinefin.player.local.domain.SeekState
 import com.zhangwenkang.cinefin.player.local.domain.seekMediaIdentityFor
 import com.zhangwenkang.cinefin.player.local.mpv.MPVPlayer
+import com.zhangwenkang.cinefin.player.local.mpv.MpvNativeReadPhase
 import com.zhangwenkang.cinefin.player.local.mpv.MpvSeekEvent
 import com.zhangwenkang.cinefin.player.local.mpv.MpvSeekEventRelay
 import com.zhangwenkang.cinefin.player.local.mpv.MpvSourcePositionState
@@ -442,24 +443,48 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
-    fun `native read owns startup and pending seek until the input returns`() {
-        for (target in listOf(null, 180_000L)) {
+    fun `pending native read without progress times out for startup and seek`() {
+        val reads =
+            listOf(
+                Triple(MpvNativeReadPhase.OPENING, null, 30_000L),
+                Triple(MpvNativeReadPhase.AWAITING_RESTART, 180_000L, 20_000L),
+            )
+        for ((phase, target, timeout) in reads) {
             val reading =
                 input(enginePositionMs = null, bufferedPositionMs = null)
-                    .copy(nativeReadPending = true, pendingEngineSeekMs = target)
+                    .copy(nativeReadPhase = phase, pendingEngineSeekMs = target)
             val start = advance(reading, 0).first
-            val slow = advance(reading, 25_000, start).first
-            assertNull(slow.terminal)
-            assertNull(slow.lastEnginePositionMs)
-            val stopped = reading.copy(nativeReadPending = false)
-            val deadline = advance(stopped, 45_000, slow).first
+            val waiting = advance(reading, timeout - 1, start).first
+            assertNull(waiting.terminal)
+            assertNull(waiting.lastEnginePositionMs)
+            val deadline = advance(reading, timeout, waiting).first
+            assertEquals("PLAYBACK_PROGRESS_TIMEOUT", deadline.terminal?.kind)
             assertEquals(target ?: 0L, deadline.terminal?.positionMs)
-            assertNull(advance(reading.copy(playWhenReady = false), 60_000, slow).first.terminal)
-            val other = advance(stopped.copy(key = "another source"), 25_001, slow).first
-            assertNotNull(
-                advance(stopped.copy(key = "another source"), 45_001, other).first.terminal
+            assertNull(
+                advance(reading.copy(playWhenReady = false), timeout, waiting).first.terminal
+            )
+            assertNull(
+                advance(reading.copy(key = "another source"), timeout, waiting).first.terminal
             )
         }
+    }
+
+    @Test
+    fun `file loaded after a slow native open grants one restart window`() {
+        val opening =
+            input(enginePositionMs = null, bufferedPositionMs = null)
+                .copy(nativeReadPhase = MpvNativeReadPhase.OPENING)
+        val start = advance(opening, 0).first
+        val slow = advance(opening, 25_000, start).first
+        assertNull(slow.terminal)
+
+        val loaded = opening.copy(nativeReadPhase = MpvNativeReadPhase.AWAITING_RESTART)
+        val atLoaded = advance(loaded, 25_001, slow).first
+        assertNull(advance(loaded, 45_000, atLoaded).first.terminal)
+        assertEquals(
+            "PLAYBACK_PROGRESS_TIMEOUT",
+            advance(loaded, 45_001, atLoaded).first.terminal?.kind,
+        )
     }
 
     @Test
@@ -1029,7 +1054,7 @@ class PlaybackSessionRulesTest {
         )
         deliverSourceEvent(run.player, MpvEvent.MPV_EVENT_START_FILE)
         run.drain()
-        assertTrue(run.player.awaitingNativeNetworkRead())
+        assertEquals(MpvNativeReadPhase.OPENING, run.player.nativeReadPhase())
     }
 
     private inner class InitialRestartFixture(targetMs: Long) {

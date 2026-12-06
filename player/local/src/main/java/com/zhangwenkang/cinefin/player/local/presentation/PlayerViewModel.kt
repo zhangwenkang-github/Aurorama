@@ -86,6 +86,7 @@ import com.zhangwenkang.cinefin.player.local.engine.EngineSwitchOutcome
 import com.zhangwenkang.cinefin.player.local.engine.EngineSwitchSnapshot
 import com.zhangwenkang.cinefin.player.local.engine.exo.ExoSubtitleHooks
 import com.zhangwenkang.cinefin.player.local.mpv.MPVPlayer
+import com.zhangwenkang.cinefin.player.local.mpv.MpvNativeReadPhase
 import com.zhangwenkang.cinefin.player.local.session.ErrorPolicy
 import com.zhangwenkang.cinefin.player.local.session.PLAYER_ERROR_BACKEND_SWITCH_FAILED
 import com.zhangwenkang.cinefin.player.local.session.PLAYER_ERROR_SOURCE_RESOLUTION_FAILED
@@ -333,9 +334,7 @@ constructor(
                 )
             },
             observeWindowMs = PROGRESS_RECOVERY_OBSERVE_WINDOW_MS,
-            nativeReadPending = {
-                (playerHolder.existingPlayer as? MPVPlayer)?.awaitingNativeNetworkRead() == true
-            },
+            nativeReadPhase = { (playerHolder.existingPlayer as? MPVPlayer)?.nativeReadPhase() },
             onExhausted = ::publishExhaustedPlaybackFailure,
             nextAttempt = watchdog::nextRecoveryAttempt,
             recoveryExhausted = {
@@ -785,7 +784,7 @@ constructor(
                 persistedResumeMs = persistedResumePositionMs(mediaItem?.mediaId, currentSourceId),
                 seekOwnsBuffering = seekSink.seekOwnsBuffering,
                 pendingEngineSeekMs = (active as? MPVPlayer)?.pendingRecoverySeekMs(),
-                nativeReadPending = (active as? MPVPlayer)?.awaitingNativeNetworkRead() == true,
+                nativeReadPhase = (active as? MPVPlayer)?.nativeReadPhase(),
             )
         val plan =
             watchdog.evaluate(
@@ -4719,7 +4718,8 @@ internal class ProgressRecoveryJobOwner(
     private val executeRetry:
         (PlayerProgressRecoveryRequest, PlayerViewModel.PlaybackRecovery) -> Unit,
     private val observeWindowMs: Long,
-    private val nativeReadPending: () -> Boolean = { false },
+    private val nativeReadPhase: () -> MpvNativeReadPhase? = { null },
+    private val nowElapsedMs: () -> Long = SystemClock::elapsedRealtime,
     /**
      * 重试预算真正耗尽（不是被取消 / 确认恢复）时回调，并交出本次恢复的会话键。
      *
@@ -4758,11 +4758,6 @@ internal class ProgressRecoveryJobOwner(
             while (isActive && request != null) {
                 val currentRequest = request
                 delay(currentRequest.delayMs)
-                while (
-                    nativeReadPending() && requestIsCurrent(currentRequest, expectedSeekBinding)
-                ) {
-                    delay(observeWindowMs)
-                }
                 if (
                     !isActive ||
                         !requestIsCurrent(
@@ -4773,15 +4768,30 @@ internal class ProgressRecoveryJobOwner(
                     cancel()
                     return@launch
                 }
+                val retryStartedAtMs = nowElapsedMs()
                 executeRetry(currentRequest, recoveryTerminal)
                 expectedSeekBinding = currentSeekBinding()
+                var phase: MpvNativeReadPhase? = null
+                var deadlineMs = retryStartedAtMs
                 do {
                     delay(observeWindowMs)
                     if (!isActive || !requestIsCurrent(currentRequest, expectedSeekBinding)) {
                         cancel()
                         return@launch
                     }
-                } while (nativeReadPending())
+                    val currentPhase = nativeReadPhase() ?: break
+                    val now = nowElapsedMs()
+                    if (
+                        phase == null ||
+                            phase == MpvNativeReadPhase.OPENING &&
+                                currentPhase == MpvNativeReadPhase.AWAITING_RESTART
+                    ) {
+                        val phaseStartMs = if (phase == null) retryStartedAtMs else now
+                        deadlineMs =
+                            phaseStartMs + PlaybackSessionRules.stallTimeoutMs(currentPhase)
+                        phase = currentPhase
+                    }
+                } while (now < deadlineMs)
                 request = nextAttempt(currentRequest)
                 if (request == null && recoveryExhausted()) {
                     onExhausted(recoverySessionKey)
@@ -4849,7 +4859,7 @@ internal data class PlaybackSessionInput(
     val persistedResumeMs: Long? = null,
     val seekOwnsBuffering: Boolean = false,
     val pendingEngineSeekMs: Long? = null,
-    val nativeReadPending: Boolean = false,
+    val nativeReadPhase: MpvNativeReadPhase? = null,
 )
 
 internal data class PlaybackSessionState(
@@ -4858,6 +4868,7 @@ internal data class PlaybackSessionState(
     val lastBufferedPositionMs: Long? = null,
     val lastProgressAtMs: Long? = null,
     val wasLoading: Boolean = false,
+    val nativeReadPhase: MpvNativeReadPhase? = null,
     val terminal: PlayerViewModel.PlaybackRecovery? = null,
     val retryConsumed: Boolean = false,
     val pendingSeekTargetMs: Long? = null,
@@ -4868,6 +4879,11 @@ internal data class PlaybackSessionState(
 
 internal object PlaybackSessionRules {
     const val STALL_TIMEOUT_MS = 20_000L
+    private const val NATIVE_OPEN_TIMEOUT_MS = 30_000L
+
+    // mpv exposes no demuxer progress while opening attachments, including healthy slow reads.
+    fun stallTimeoutMs(phase: MpvNativeReadPhase?): Long =
+        if (phase == MpvNativeReadPhase.OPENING) NATIVE_OPEN_TIMEOUT_MS else STALL_TIMEOUT_MS
 
     fun advance(
         state: PlaybackSessionState,
@@ -4935,6 +4951,7 @@ internal object PlaybackSessionRules {
                 lastBufferedPositionMs = input.bufferedPositionMs ?: next.lastBufferedPositionMs,
                 lastProgressAtMs = null,
                 wasLoading = isLoading(input),
+                nativeReadPhase = null,
                 terminal = null,
                 retryConsumed = false,
             )
@@ -4946,8 +4963,11 @@ internal object PlaybackSessionRules {
             } == true || next.wasLoading && !loading && input.isPlaying && input.isReady
         // Let the seek confirmation deadline run before the general stall watchdog can reopen the
         // source.
+        val nativeOpened =
+            next.nativeReadPhase == MpvNativeReadPhase.OPENING &&
+                input.nativeReadPhase == MpvNativeReadPhase.AWAITING_RESTART
         val progressAtMs =
-            if (progressed || input.seekOwnsBuffering || input.nativeReadPending) nowElapsedMs
+            if (progressed || input.seekOwnsBuffering || nativeOpened) nowElapsedMs
             else next.lastProgressAtMs ?: nowElapsedMs
         next =
             next.copy(
@@ -4955,10 +4975,14 @@ internal object PlaybackSessionRules {
                 lastBufferedPositionMs = input.bufferedPositionMs ?: next.lastBufferedPositionMs,
                 lastProgressAtMs = progressAtMs,
                 wasLoading = loading,
+                nativeReadPhase = input.nativeReadPhase,
                 terminal = if (progressed) null else next.terminal,
                 retryConsumed = if (progressed) false else next.retryConsumed,
             )
-        if (next.terminal == null && nowElapsedMs - progressAtMs >= STALL_TIMEOUT_MS) {
+        if (
+            next.terminal == null &&
+                nowElapsedMs - progressAtMs >= stallTimeoutMs(input.nativeReadPhase)
+        ) {
             val kind =
                 if (input.isBuffering) "PLAYBACK_PROGRESS_TIMEOUT" else "PROGRESS_UNCONFIRMED"
             val (positionMs, source) =

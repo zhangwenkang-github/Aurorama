@@ -15,6 +15,7 @@ import com.zhangwenkang.cinefin.player.local.domain.SeekEngine
 import com.zhangwenkang.cinefin.player.local.domain.SeekMediaIdentity
 import com.zhangwenkang.cinefin.player.local.domain.SeekState
 import com.zhangwenkang.cinefin.player.local.domain.playerProgressFallbackSourceKind
+import com.zhangwenkang.cinefin.player.local.mpv.MpvNativeReadPhase
 import com.zhangwenkang.cinefin.player.local.session.recoveryRetains
 import com.zhangwenkang.cinefin.player.local.subtitle.SubtitleOverlayState
 import java.lang.reflect.Proxy
@@ -1034,10 +1035,10 @@ class PlayerProgressFallbackTest {
                     reading = true
                 },
                 observeWindowMs = 1,
-                nativeReadPending = {
-                    if (reading && ++observations >= 4) reading = false
-                    reading
+                nativeReadPhase = {
+                    if (reading && ++observations < 4) MpvNativeReadPhase.OPENING else null
                 },
+                nowElapsedMs = { observations * 5_000L },
                 nextAttempt = {
                     continued++
                     null
@@ -1051,6 +1052,43 @@ class PlayerProgressFallbackTest {
         assertEquals(1, retries)
         assertEquals(4, observations)
         assertEquals(1, continued)
+    }
+
+    @Test
+    fun `native read that stays pending cannot hold either retry or exhaustion`() = runBlocking {
+        val controller = PlayerProgressRecoveryController()
+        val first = present(controller.begin(recoveryInput())).copy(delayMs = 0)
+        var clockMs = 0L
+        val startedAt = mutableListOf<Long>()
+        val completedAt = mutableListOf<Long>()
+        val exhausted = mutableListOf<String?>()
+        val owner =
+            ProgressRecoveryJobOwner(
+                scope = this,
+                currentSeekBinding = { null },
+                requestIsCurrent = { request, _ -> controller.isCurrent(request) },
+                executeRetry = { _, _ -> startedAt += clockMs },
+                observeWindowMs = 1,
+                nativeReadPhase = {
+                    clockMs += 5_000L
+                    MpvNativeReadPhase.OPENING
+                },
+                nowElapsedMs = { clockMs },
+                nextAttempt = {
+                    completedAt += clockMs
+                    controller.nextAttempt(it)?.copy(delayMs = 0)
+                },
+                onExhausted = { exhausted += it },
+                recoveryExhausted = {
+                    controller.status()?.phase == PlayerProgressRecoveryPhase.EXHAUSTED
+                },
+                releaseRecovery = controller::cancel,
+            )
+        owner.start(first, recoveryTerminal())
+        kotlinx.coroutines.withTimeout(2_000) { while (owner.isActive) delay(1) }
+        assertEquals(listOf(0L, 30_000L), startedAt)
+        assertEquals(listOf(30_000L, 60_000L), completedAt)
+        assertEquals(listOf(first.sessionKey), exhausted)
     }
 
     @Test
