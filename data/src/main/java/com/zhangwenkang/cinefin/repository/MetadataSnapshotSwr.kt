@@ -86,6 +86,8 @@ internal class MetadataSnapshotSwr(
     private val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val diskMutationLock = Any()
+
     suspend fun <P : Any, T> read(
         fence: MetadataFence,
         key: String,
@@ -187,11 +189,49 @@ internal class MetadataSnapshotSwr(
     }
 
     /** Invalidate the explicitly bound fence, never re-reading a potentially newer namespace. */
-    fun invalidateAll(expectedFence: MetadataFence): Boolean {
-        if (!cache.invalidateAll(expectedFence)) return false
-        store.invalidateNamespace(expectedFence.namespace)
-        return true
-    }
+    fun invalidateAll(expectedFence: MetadataFence): Boolean =
+        synchronized(diskMutationLock) {
+            if (!cache.invalidateAll(expectedFence)) return@synchronized false
+            store.invalidateNamespace(expectedFence.namespace)
+            true
+        }
+
+    /** Advances the list generation and keeps the stopped episode's validated static snapshot. */
+    suspend fun invalidateAllPreserving(
+        namespace: MetadataNamespace,
+        key: String,
+        acceptsSnapshot: (Any?) -> Boolean,
+    ): Unit =
+        withContext(ioDispatcher) {
+            synchronized(diskMutationLock) {
+                val fence =
+                    cache.currentFence()?.takeIf { it.namespace == namespace }
+                        ?: return@synchronized
+                val memory = cache.get<Any?>(fence, key)
+                val preserved =
+                    if (memory != null && acceptsSnapshot(memory.value)) {
+                        memory
+                    } else {
+                        val disk =
+                            store.read(
+                                fence = fence,
+                                logicalKey = key,
+                                maxAgeMs = MetadataSnapshotTtlPolicy.forKey(key).readMaxAgeMs,
+                            )
+                        if (disk is MetadataSnapshotReadResult.Hit && acceptsSnapshot(disk.value)) {
+                            MetadataCacheEntry<Any?>(disk.value, disk.savedAtEpochMs)
+                        } else {
+                            null
+                        }
+                    }
+                if (!cache.invalidateAll(fence, key, preserved)) return@synchronized
+                store.invalidateNamespace(namespace)
+                if (preserved?.value != null) {
+                    val successor = fence.copy(contentGeneration = fence.contentGeneration + 1)
+                    store.write(successor, key, preserved.value, preserved.fetchedAtMs)
+                }
+            }
+        }
 
     private suspend fun <P : Any> scheduleRefresh(
         fence: MetadataFence,
@@ -296,7 +336,11 @@ internal class MetadataSnapshotSwr(
         validateFence: (suspend (MetadataFence) -> Boolean)?,
     ): Boolean {
         if (!cache.isCurrent(fence) || validateFence?.invoke(fence) == false) return false
-        withContext(ioDispatcher) { store.write(fence, key, value) }
+        withContext<Unit>(ioDispatcher) {
+            synchronized(diskMutationLock) {
+                if (cache.isCurrent(fence)) store.write(fence, key, value)
+            }
+        }
         if (!cache.isCurrent(fence) || validateFence?.invoke(fence) == false) return false
         return cache.putIfCurrent(fence, key, value)
     }

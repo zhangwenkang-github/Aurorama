@@ -181,6 +181,13 @@ class MetadataCache(
      * closed，绝不清理“新的当前账号”。
      */
     fun invalidateAll(expectedFence: MetadataFence): Boolean =
+        invalidateAll(expectedFence, retainedKey = null, retainedEntry = null)
+
+    internal fun invalidateAll(
+        expectedFence: MetadataFence,
+        retainedKey: String?,
+        retainedEntry: MetadataCacheEntry<Any?>?,
+    ): Boolean =
         synchronized(lock) {
             if (currentFenceLocked() != expectedFence) {
                 return@synchronized false
@@ -189,6 +196,9 @@ class MetadataCache(
             generations[activeNamespace] = expectedFence.contentGeneration + 1L
             entries.keys.removeAll { it.namespace == activeNamespace }
             lastFetchAttemptAt.keys.removeAll { it.namespace == activeNamespace }
+            if (retainedKey != null && retainedEntry != null) {
+                entries[ScopedKey(activeNamespace, retainedKey)] = retainedEntry
+            }
             true
         }
 

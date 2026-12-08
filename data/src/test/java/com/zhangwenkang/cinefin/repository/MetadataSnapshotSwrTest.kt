@@ -2,8 +2,11 @@ package com.zhangwenkang.cinefin.repository
 
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -276,6 +279,52 @@ class MetadataSnapshotSwrTest {
     }
 
     @Test
+    fun `playback invalidation preserves one detail while dynamic lists refresh`() = runBlocking {
+        withSwr { fixture ->
+            fixture.seedSnapshot("episode:current", "same-episode", fixture.now)
+            fixture.seedSnapshot("resume:current", "old-resume", fixture.now)
+
+            fixture.swr.invalidateAllPreserving(fixture.namespace, "episode:current") {
+                it is String
+            }
+
+            assertEquals(
+                "same-episode",
+                fixture.read("episode:current") { error("preserved detail must not refetch") },
+            )
+            assertEquals(
+                "new-resume",
+                fixture.read("resume:current") { "new-resume" },
+            )
+        }
+    }
+
+    @Test
+    fun `playback invalidation never carries snapshots across account namespaces`() = runBlocking {
+        withSwr { fixture ->
+            val namespaceA = MetadataNamespace("server-a", "user-a")
+            val namespaceB = MetadataNamespace("server-b", "user-b")
+            fixture.write(namespaceA, "episode:current", "episode-a")
+            fixture.write(namespaceB, "episode:current", "episode-b")
+            fixture.namespace = namespaceA
+
+            fixture.swr.invalidateAllPreserving(fixture.namespace, "episode:current") {
+                it is String
+            }
+
+            assertEquals(
+                "episode-a",
+                fixture.read("episode:current") { error("current namespace must retain detail") },
+            )
+            fixture.namespace = namespaceB
+            assertEquals(
+                "episode-b",
+                fixture.read("episode:current") { error("other namespace must stay isolated") },
+            )
+        }
+    }
+
+    @Test
     fun `cold start reads the snapshot left by the previous process generation`() = runBlocking {
         withSwr { fixture ->
             val previousSession = MetadataFence(fixture.namespace, contentGeneration = 3L)
@@ -342,8 +391,43 @@ class MetadataSnapshotSwrTest {
         }
     }
 
+    @Test
+    fun `episode is available while its retained snapshot is being persisted`() = runBlocking {
+        val writing = CompletableDeferred<Unit>()
+        val releaseWrite = CountDownLatch(1)
+        val writer = MetadataSnapshotAtomicWriter { part, target, bytes ->
+            if (writing.complete(Unit)) {
+                check(releaseWrite.await(5, TimeUnit.SECONDS))
+            }
+            AtomicSnapshotFileWriter.writeAndReplace(part, target, bytes)
+        }
+        withSwr(writer = writer) { fixture ->
+            val key = "episode:current"
+            assertTrue(fixture.cache.put(key, "cached"))
+            val retaining = async {
+                fixture.swr.invalidateAllPreserving(fixture.namespace, key) { it is String }
+            }
+            try {
+                withTimeout(2_000) { writing.await() }
+                assertEquals(
+                    "cached",
+                    fixture.read(key) {
+                        error("detail must be readable before disk write completes")
+                    },
+                )
+            } finally {
+                releaseWrite.countDown()
+            }
+            retaining.await()
+
+            fixture.swr.invalidateAll()
+            assertEquals("refreshed", fixture.read(key) { "refreshed" })
+        }
+    }
+
     private suspend fun withSwr(
         startNow: Long = 10_000_000L,
+        writer: MetadataSnapshotAtomicWriter = AtomicSnapshotFileWriter,
         block: suspend (Fixture) -> Unit,
     ) {
         val directory = Files.createTempDirectory("metadata-swr-test").toFile()
@@ -352,7 +436,8 @@ class MetadataSnapshotSwrTest {
             var now = startNow
             lateinit var fixture: Fixture
             val cache = MetadataCache(namespace = { fixture.namespace }, clock = { now })
-            val store = MetadataSnapshotStore(directory = directory, clock = { now })
+            val store =
+                MetadataSnapshotStore(directory = directory, clock = { now }, atomicWriter = writer)
             val coordinator = MetadataRequestCoordinator()
             val swr =
                 MetadataSnapshotSwr(

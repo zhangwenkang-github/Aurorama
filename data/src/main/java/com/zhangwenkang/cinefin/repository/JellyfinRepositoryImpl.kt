@@ -609,7 +609,7 @@ class JellyfinRepositoryImpl(
         return cachedDto(
             key = MetadataCacheKeys.episode(itemId),
             // 旧版磁盘快照漏存 SeasonId。拒绝缺少归属的快照，由当前会话回源补齐。
-            acceptSnapshot = { it.seasonId != null && it.seriesId != null },
+            acceptSnapshot = { it.isEpisodeSnapshot(itemId) },
             fetch = {
                 withContext(Dispatchers.IO) {
                     jellyfinApi.userLibraryApi.getItem(itemId, jellyfinApi.userId!!).content.also {
@@ -629,6 +629,9 @@ class JellyfinRepositoryImpl(
             },
         )
     }
+
+    private fun BaseItemDto.isEpisodeSnapshot(itemId: UUID): Boolean =
+        id == itemId && type == BaseItemKind.EPISODE && seasonId != null && seriesId != null
 
     // 详情和普通播放共用这个入口。静态剧集快照不含跨设备更新的用户进度。
     private suspend fun FindroidEpisode.withAccountBookmark(fetchedTicks: Long?): FindroidEpisode {
@@ -2168,6 +2171,7 @@ class JellyfinRepositoryImpl(
             invalidateMetadataCache()
             return
         }
+        val playbackNamespace = metadataCache.currentFence()?.namespace
         withContext(Dispatchers.IO) {
             when {
                 playedPercentage < 10 -> {
@@ -2191,8 +2195,15 @@ class JellyfinRepositoryImpl(
                 database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
             }
         }
-        // 先提交观看状态，再让列表重验缓存，避免新一代缓存可能仍读到旧进度。
-        invalidateMetadataCache()
+        // 观看状态落库后让列表重验缓存，同时保留同集仍有效的静态快照。
+        playbackNamespace?.let { namespace ->
+            metadataSnapshotSwr.invalidateAllPreserving(
+                namespace,
+                MetadataCacheKeys.episode(itemId),
+            ) {
+                (it as? BaseItemDto)?.isEpisodeSnapshot(itemId) == true
+            }
+        }
         UserDataEvents.notifyPlaybackStopped()
     }
 
