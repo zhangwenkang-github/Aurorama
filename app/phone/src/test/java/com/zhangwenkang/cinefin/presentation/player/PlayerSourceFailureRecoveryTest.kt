@@ -717,6 +717,18 @@ class PlayerSourceFailureRecoveryTest {
         every { mpv.playWhenReady } answers { playWhenReady }
         every { mpv.isPlaying } answers { playWhenReady && playbackState == Player.STATE_READY }
         every { mpv.currentSourceEpoch() } answers { sourceEpoch }
+        // This case isolates ownership during prepare callbacks. Native read deadlines are
+        // covered separately with a pending phase in PlayerProgressFallbackTest.
+        val mpvMethods = MPVPlayer::class.java.declaredMethods
+        fun nativeReadMethod(name: String) = mpvMethods.single {
+            it.name.substringBefore('$') == name && it.parameterCount == 0
+        }
+        val usesNativeReadDeadline = nativeReadMethod("usesNativeReadDeadline")
+        val nativeReadPhase = nativeReadMethod("nativeReadPhase")
+        val pendingRecoverySeek = nativeReadMethod("pendingRecoverySeekMs")
+        every { usesNativeReadDeadline.invoke(mpv) } returns true
+        every { nativeReadPhase.invoke(mpv) } returns null
+        every { pendingRecoverySeek.invoke(mpv) } returns null
         every { mpv.confirmedPosition() } answers { confirmedPosition }
         every { mpv.prepare() } answers
             {
