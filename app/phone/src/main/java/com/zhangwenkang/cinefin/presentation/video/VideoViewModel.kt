@@ -171,168 +171,162 @@ private constructor(
         }
         activeTemporaryLibraryId = temporaryLibraryId
         val requestSerial = ++loadSerial
-        viewModelScope
-            .launch {
-                val scope = catalogReadPort.currentScope()
-                if (scope == null) {
-                    if (
-                        requestSerial == loadSerial &&
-                            (loadedMarker == null || !_state.value.loaded)
-                    ) {
-                        clearCatalog()
-                    }
+        val loadJob = viewModelScope.launch {
+            val scope = catalogReadPort.currentScope()
+            if (scope == null) {
+                if (requestSerial == loadSerial && (loadedMarker == null || !_state.value.loaded)) {
+                    clearCatalog()
+                }
+                return@launch
+            }
+            if (requestSerial != loadSerial) return@launch
+            val current = _state.value
+            val source = scope.librarySource()
+            val sameTemporaryLibrary =
+                current.temporaryLibrary?.id?.toString() == temporaryLibraryId
+            val request = VideoLoadRequest(serial = requestSerial, scope = scope)
+            val scopeChanged = loadedMarker?.scope != scope
+            if (scopeChanged) {
+                loadedMarker = null
+                aggregateSource = null
+                retainedContent.clear()
+            }
+            _state.value =
+                current.copy(
+                    source = source,
+                    allLibraries = if (scopeChanged) emptyList() else current.allLibraries,
+                    libraries = if (scopeChanged) emptyList() else current.libraries,
+                    selectedLibraryId = if (scopeChanged) null else current.selectedLibraryId,
+                    temporaryLibrary = if (scopeChanged) null else current.temporaryLibrary,
+                    isLoading = scopeChanged || !current.loaded,
+                    loaded = if (scopeChanged) false else current.loaded,
+                    error = null,
+                    displayMode = readDisplayMode(),
+                    aggregateItems =
+                        if (scopeChanged) flowOf(PagingData.empty()) else current.aggregateItems,
+                    loadedAtMs = if (scopeChanged) 0L else current.loadedAtMs,
+                )
+            try {
+                val outcome =
+                    catalogReadPort.libraries(
+                        CatalogLibrariesQuery(
+                            frozenScope = scope,
+                            forceRefresh = force,
+                        )
+                    )
+                if (!isCurrentVideoLoad(request, loadSerial, catalogReadPort.currentScope())) {
                     return@launch
                 }
-                if (requestSerial != loadSerial) return@launch
-                val current = _state.value
-                val source = scope.librarySource()
-                val sameTemporaryLibrary =
-                    current.temporaryLibrary?.id?.toString() == temporaryLibraryId
-                val request = VideoLoadRequest(serial = requestSerial, scope = scope)
-                val scopeChanged = loadedMarker?.scope != scope
-                if (scopeChanged) {
-                    loadedMarker = null
-                    aggregateSource = null
-                    retainedContent.clear()
-                }
-                _state.value =
-                    current.copy(
-                        source = source,
-                        allLibraries = if (scopeChanged) emptyList() else current.allLibraries,
-                        libraries = if (scopeChanged) emptyList() else current.libraries,
-                        selectedLibraryId = if (scopeChanged) null else current.selectedLibraryId,
-                        temporaryLibrary = if (scopeChanged) null else current.temporaryLibrary,
-                        isLoading = scopeChanged || !current.loaded,
-                        loaded = if (scopeChanged) false else current.loaded,
-                        error = null,
-                        displayMode = readDisplayMode(),
-                        aggregateItems =
-                            if (scopeChanged) flowOf(PagingData.empty())
-                            else current.aggregateItems,
-                        loadedAtMs = if (scopeChanged) 0L else current.loadedAtMs,
-                    )
-                try {
-                    val outcome =
-                        catalogReadPort.libraries(
-                            CatalogLibrariesQuery(
-                                frozenScope = scope,
-                                forceRefresh = force,
+                when (outcome) {
+                    CatalogReadOutcome.IdentityUnavailable -> {
+                        if (requestSerial == loadSerial) {
+                            if (loadedMarker?.scope == scope && _state.value.loaded) {
+                                _state.value =
+                                    _state.value.copy(
+                                        isLoading = false,
+                                        error = IllegalStateException("video identity unavailable"),
+                                    )
+                            } else {
+                                clearCatalog()
+                            }
+                        }
+                    }
+                    is CatalogReadOutcome.Available -> {
+                        if (outcome.snapshot.scope != scope) {
+                            if (requestSerial == loadSerial) clearCatalog()
+                            return@launch
+                        }
+                        val nowMs = System.currentTimeMillis()
+                        if (
+                            shouldReuseVideoCache(
+                                cachedMarker = loadedMarker,
+                                requestedScope = scope,
+                                requestedContentGeneration = outcome.snapshot.contentGeneration,
+                                loaded = _state.value.loaded,
+                                sameTemporaryLibrary = sameTemporaryLibrary,
+                                force = force,
+                                loadedAtMs = _state.value.loadedAtMs,
+                                nowMs = nowMs,
                             )
-                        )
-                    if (!isCurrentVideoLoad(request, loadSerial, catalogReadPort.currentScope())) {
-                        return@launch
-                    }
-                    when (outcome) {
-                        CatalogReadOutcome.IdentityUnavailable -> {
-                            if (requestSerial == loadSerial) {
-                                if (loadedMarker?.scope == scope && _state.value.loaded) {
-                                    _state.value =
-                                        _state.value.copy(
-                                            isLoading = false,
-                                            error =
-                                                IllegalStateException("video identity unavailable"),
-                                        )
-                                } else {
-                                    clearCatalog()
-                                }
-                            }
+                        ) {
+                            _state.value = _state.value.copy(isLoading = false)
+                            return@launch
                         }
-                        is CatalogReadOutcome.Available -> {
-                            if (outcome.snapshot.scope != scope) {
-                                if (requestSerial == loadSerial) clearCatalog()
-                                return@launch
-                            }
-                            val nowMs = System.currentTimeMillis()
+                        val libraries = pickVideoLibraries(outcome.snapshot.value)
+                        val temporaryLibrary = temporaryLibraryId?.let { id ->
+                            libraries.firstOrNull { it.id.toString() == id }
+                        }
+                        val selection =
+                            resolveVideoLibrariesForMode(
+                                readDisplayMode(),
+                                libraries,
+                                readStoredLibraryId(),
+                            )
+                        val visibleLibraries =
+                            temporaryLibrary?.let { listOf(it) } ?: selection.visible
+                        val previous = _state.value
+                        val librariesChanged =
+                            previous.libraries.map { it.id } != visibleLibraries.map { it.id }
+                        if (librariesChanged) retainedContent.clear()
+                        val aggregateItems =
                             if (
-                                shouldReuseVideoCache(
-                                    cachedMarker = loadedMarker,
-                                    requestedScope = scope,
-                                    requestedContentGeneration = outcome.snapshot.contentGeneration,
-                                    loaded = _state.value.loaded,
-                                    sameTemporaryLibrary = sameTemporaryLibrary,
-                                    force = force,
-                                    loadedAtMs = _state.value.loadedAtMs,
-                                    nowMs = nowMs,
-                                )
+                                previous.loaded &&
+                                    sameTemporaryLibrary &&
+                                    previous.libraries.map { it.id } ==
+                                        visibleLibraries.map { it.id }
                             ) {
-                                _state.value = _state.value.copy(isLoading = false)
-                                return@launch
+                                aggregateSource?.invalidate()
+                                previous.aggregateItems
+                            } else {
+                                aggregateFlow(scope, visibleLibraries)
                             }
-                            val libraries = pickVideoLibraries(outcome.snapshot.value)
-                            val temporaryLibrary = temporaryLibraryId?.let { id ->
-                                libraries.firstOrNull { it.id.toString() == id }
-                            }
-                            val selection =
-                                resolveVideoLibrariesForMode(
-                                    readDisplayMode(),
-                                    libraries,
-                                    readStoredLibraryId(),
-                                )
-                            val visibleLibraries =
-                                temporaryLibrary?.let { listOf(it) } ?: selection.visible
-                            val previous = _state.value
-                            val librariesChanged =
-                                previous.libraries.map { it.id } != visibleLibraries.map { it.id }
-                            if (librariesChanged) retainedContent.clear()
-                            val aggregateItems =
-                                if (
-                                    previous.loaded &&
-                                        sameTemporaryLibrary &&
-                                        previous.libraries.map { it.id } ==
-                                            visibleLibraries.map { it.id }
-                                ) {
-                                    aggregateSource?.invalidate()
-                                    previous.aggregateItems
-                                } else {
-                                    aggregateFlow(scope, visibleLibraries)
-                                }
-                            _state.value =
-                                previous.copy(
-                                    allLibraries = libraries,
-                                    libraries = visibleLibraries,
-                                    selectedLibraryId = selection.selectedId,
-                                    temporaryLibrary = temporaryLibrary,
-                                    loaded = true,
-                                    isLoading = false,
-                                    error = null,
-                                    aggregateItems = aggregateItems,
-                                    loadedAtMs = nowMs,
-                                )
-                            loadedMarker =
-                                VideoLoadedMarker(
-                                    scope = scope,
-                                    contentGeneration = outcome.snapshot.contentGeneration,
-                                )
-                        }
+                        _state.value =
+                            previous.copy(
+                                allLibraries = libraries,
+                                libraries = visibleLibraries,
+                                selectedLibraryId = selection.selectedId,
+                                temporaryLibrary = temporaryLibrary,
+                                loaded = true,
+                                isLoading = false,
+                                error = null,
+                                aggregateItems = aggregateItems,
+                                loadedAtMs = nowMs,
+                            )
+                        loadedMarker =
+                            VideoLoadedMarker(
+                                scope = scope,
+                                contentGeneration = outcome.snapshot.contentGeneration,
+                            )
                     }
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (throwable: Exception) {
-                    if (requestSerial == loadSerial) {
-                        Timber.w(throwable, "读取视频库失败")
-                        if (loadedMarker?.scope != scope) {
-                            _state.value =
-                                _state.value.copy(
-                                    allLibraries = emptyList(),
-                                    libraries = emptyList(),
-                                    aggregateItems = flowOf(PagingData.empty()),
-                                    loaded = false,
-                                    loadedAtMs = 0L,
-                                )
-                        }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (throwable: Exception) {
+                if (requestSerial == loadSerial) {
+                    Timber.w(throwable, "读取视频库失败")
+                    if (loadedMarker?.scope != scope) {
                         _state.value =
                             _state.value.copy(
-                                isLoading = false,
-                                error = throwable.toExceptionOrNull(),
+                                allLibraries = emptyList(),
+                                libraries = emptyList(),
+                                aggregateItems = flowOf(PagingData.empty()),
+                                loaded = false,
+                                loadedAtMs = 0L,
                             )
                     }
+                    _state.value =
+                        _state.value.copy(
+                            isLoading = false,
+                            error = throwable.toExceptionOrNull(),
+                        )
                 }
             }
-            .invokeOnCompletion {
-                if (requestSerial == loadSerial) {
-                    _state.value = _state.value.copy(isRefreshing = false)
-                }
+        }
+        loadJob.invokeOnCompletion {
+            if (requestSerial == loadSerial) {
+                _state.value = _state.value.copy(isRefreshing = false)
             }
+        }
     }
 
     fun selectLibrary(libraryId: UUID?) {
