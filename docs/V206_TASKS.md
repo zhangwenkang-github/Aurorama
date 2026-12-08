@@ -6,7 +6,9 @@
 
 同一源码的 Libre Debug、全仓 `ktfmtCheck`、app/phone 定向 114 项、setup 7 项、modes:film 244 项及 player:local 恢复边界 171 项通过。手机全量合跑 747 项，只有历史同一组 6 个网格用例超时。当前候选逐项定向补跑 6/6 通过，按类名和测试名去重合计 747/747，0 跳过。[调试包清单](F:/Develop/code_data/qa/aurorama-v206/bea96494/handoff-20261208/manifest.json) · [定向模块清单](F:/Develop/code_data/qa/aurorama-v206/integration-p02-s02-20261208/serial-rerun/counts.json) · [手机全量与补跑](F:/Develop/code_data/qa/aurorama-v206/bea96494/R01-signed-20261208/phone-full/SUMMARY.md)
 
-用户裁定继续定位 N01，2.0.6 暂停发布。首轮 K60 经季页重进同集出现连接超时，单次重试后恢复。Pad 首轮缓冲在 540 ms，近邻第二轮确认推进至 11,724 ms，重进详情正常。源码把详情错误卡的排查范围缩到静态条目读取，停止上报后的快照失效仍待验证。[N01 脱敏记录](F:/Develop/code_data/qa/aurorama-v206/bea96494/R01-signed-20261208/n01/SUMMARY.md) · [本轮验收与末态](F:/Develop/code_data/qa/aurorama-v206/bea96494/R01-signed-20261208/SUMMARY.md)
+用户裁定继续定位 N01，2.0.6 暂停发布。K60 的停播后详情首差已在原签名包和隔离真实协议夹具复现。修复源码 `233bc5b3` 在观看状态落库后推进列表缓存代次，同时保留同集有效静态详情。修复签名包在 K60 重放同一注入，原详情和季页重进均可用，停播完成后新增静态 GET 为 0。全仓 `ktfmtCheck`、签名构建及 data 556/556 通过。[修前真机](F:/Develop/code_data/qa/aurorama-v206/bea96494/R01-signed-20261208/n01/signed-fixture-20261208/SUMMARY.md) · [修后证据](F:/Develop/code_data/qa/aurorama-v206/bea96494/R01-signed-20261208/n01/verified-fix-20261208/SUMMARY.md)
+
+Pad 同源原文件直放的慢轮在前 30 秒只读到 2.13 MB，健康轮为 43.28 MB。慢轮记录媒体 HTTP 响应体读取异常，后续 Range 恢复供流后位置推进。K60 的对照实跑 HLS，Pad 端源和直放路径已核对，具体故障节点仍缺服务端或中间链路时序。[供流诊断](F:/Develop/code_data/qa/aurorama-v206/bea96494/R01-signed-20261208/n01/pad-http-diagnostics-20261208/SUMMARY.md)
 
 | 卡 | 状态与依赖 | 交付 |
 |---|---|---|
@@ -17,8 +19,8 @@
 | S01 · 后加服务器或地址可回读 | Pad 签名包经冷启动确认两个实例、同实例两地址及当前已选地址 | 两种地址关系均在重启后可识别，当前地址明确 |
 | S02 · 已保存账号重新登录 | Pad 签名包真实 401 后入口可用，预填原账号、空密码夹具重登成功，原生产账号保留 | 区分凭据缺失与被拒绝，按原账号就地重新登录 |
 | V02 · 视频主页下拉刷新 | K60 正确夹具下的库卡和聚合均发起真实 Items 查询，并显示新库名；Pad 原夹具触发查询已验 | 默认库卡和聚合网格下拉实际刷新，旧内容可继续看 |
-| N01 · Pad 间歇超时与速度差 | 首轮 K60 详情超时、Pad 缓冲，Pad 近邻复测同集可持续推进。用户选择继续定位，首因和故障时序待证 | 定向复现、客户端修复或经验证的故障归属 |
-| R01 · 2.0.6 正式发布 | 双包和手机 747 项通过，两机签名包已验；N01 和适用真机矩阵未闭合，暂停发布 | 适用真机矩阵、远端 master、tag、Release 和下载复核 |
+| N01 · Pad 间歇超时与速度差 | 同集详情缓存缺陷已修，K60 签名夹具复验通过。Pad 慢播已确定发生在媒体 HTTP 响应体供流和读取阶段，具体故障节点待证 | 同条件详情回归、Pad 供流时序与剩余故障归属 |
+| R01 · 2.0.6 正式发布 | 原候选双包与手机 747/747 可复用。修复包已通过 N01 单项，适用真机矩阵和发布裁决仍待闭合。发布暂停 | 在修复候选补适用门、远端 master、tag、Release 和下载复核 |
 
 术语见[项目词汇表](../GLOSSARY.md)。同一工作树由当任主会话管理，DeepSeek 按卡和文件所有权办事。P01 与 P02 共同修改播放器主控件，串行合入。出图取设备参照与 N01 使用同一设备时由主会话排程，设备归还后再交给下一卡。
 
@@ -27,11 +29,11 @@
 ```
 1. 角色与工作区：你是 2.0.6 当任主负责人。工作树 F:/Develop/codex_data/work_tree/v2.0.6/Aurorama，分支 codex/v2.0.6。默认目录不同时先附加现有工作树，命令显式指定；不要另建一份工作树。
 2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V206_TASKS.md 顶部 → 共享 Engramory 索引。核对 git HEAD、远端 master/tag 与双机的实际包和占用。
-3. 现状：签名候选 2.0.6(13)，源码 bea96494，构建 HEAD f24b3ee7（差异仅文档）。ARM64 和 universal、签名、JNI、包元数据检查、手机 747/747（全量扣除历史超时 6 项，补跑 6/6）均见顶部证据。复用通过的结果，不重打同一候选。
-4. 首步：用户已答复继续定位 N01。读 N01 的 source-audit.md 与本轮签名证据，先用隔离夹具为同集静态 Items GET、UserData GET 和 Stopped 上报分别造条件，采请求时序与缓存代次，复现有内容返回和从季页重进的首差。生产 Pad 首轮停在 540 ms，复测推进到 11,724 ms，先用现有诊断面板确认内核与流路径；避免重复无区分度的采样。有红测或同条件首差再改客户端。
+3. 现状：详情修复源码 233bc5b3，修复签名包证据在顶部。全仓 ktfmtCheck、data 556/556、签名构建、K60 夹具修后已验。原 bea96494 候选的手机 747 项和两机功能结果按顶部证据复用，任何新候选结果单独标注。
+4. 首步：先读顶部两份 N01 真机证据，按适用发布门在修复候选补关键项。若再追 Pad，优先按供流诊断 23:39:06 至 23:39:45 的时间窗配对生产边缘或服务端只读日志，区分响应体断点所在链路。无需从头重造停播红测。
 5. 设计分权：P02 唯一批准版是 docs/design/v206-player-controls-approved.png。现有音轨、字幕、比例、画中画及左下仪表盘，移除右下倍率，常规、全屏、Pad、折叠按 8dp，自由小窗检查可点击和裁切。V01 只移除四类详情左上两键。
 6. 门禁与纪律：生产服务器只读（App 播放链路按 AGENTS.md），双机不降级、不清数据。适用真机发布门及 N01 所需裁决闭合后才对齐 master、打 tag、发布并下载双包复核。先保留历史 2.0.5 的 QA 作为历史证据。
-7. 交接：两机 2.0.6 ARM64 已回原生产账号首页且停播，reverse 全空，60970、60973、61970 无夹具监听。K60 的新增夹具记录已移除、聚合模式已恢复；Pad 保留原夹具、删除本轮增加的地址。R01 仍暂停，证据见本页顶部。
+7. 交接：两台设备已恢复原 bea96494 的 ARM64 签名包，留在原生产账号首页并停播。本轮夹具记录和单条 reverse 已撤，61971 无监听。Pad 诊断包临时代码已恢复。发布 R01 暂停，适用真机门与 Pad 上游故障节点待收口。
 ```
 
 
@@ -81,6 +83,12 @@ K60 正式包从用户列表切到 Pad 同名账号时提示保存的登录已�
 复用 [本轮本地夹具](F:/Develop/code_data/qa/aurorama-v206/p01-fixture-20261208/)。本轮结束时端口 60970 已关闭。确认设备可用后，从该目录以 `pwsh -NoProfile -File .\start.ps1 -Port 60970` 启动，再对指定 Pad 加同端口单条 `adb reverse`。夹具账号 `fixture`、空密码，重启生成新测试令牌，用已有 Pad 夹具条目复验 S02 的「服务器拒绝旧凭据」和预填用户名。V02 在主导航视频页验证下拉真实重查。视频主页以 `GET /Items` 的 `Fields=ChildCount` 返回媒体库，`UserViews` 属于首页请求。复用本次 [Items 夹具与 K60 证据](F:/Develop/code_data/qa/aurorama-v206/bea96494/R01-signed-20261208/v02-items-fixture/)，修改其 `v206-video-refresh-label.txt` 后核对库卡或聚合筛选库名与真实请求。结束后回到原账户，撤回本次转发并停止夹具。
 
 ## N01 · Pad 间歇超时和双机速度
+
+### 停播后详情修复与生产供流诊断
+
+2026-12-08，K60 原签名候选在隔离真实协议下复现。停止上报延迟 8 秒期间，原详情保留标题和播放入口。上报 204 后再从季页进入 A 集，新增静态 GET，单独注入该请求超时时出现错误卡，恢复供流后单次重试成功。修复候选在同样注入下重进正常，停播后新增静态 GET 为 0。[修前真机](F:/Develop/code_data/qa/aurorama-v206/bea96494/R01-signed-20261208/n01/signed-fixture-20261208/SUMMARY.md) · [JVM 红测](F:/Develop/code_data/qa/aurorama-v206/bea96494/R01-signed-20261208/n01/jvm-red-20261208/SUMMARY.md) · [修后证据](F:/Develop/code_data/qa/aurorama-v206/bea96494/R01-signed-20261208/n01/verified-fix-20261208/SUMMARY.md)
+
+生产 Pad 两次都从零直放同一媒体源并使用 Exo 软解。健康轮与慢轮在前 30 秒分别读取 43.28 MB 和 2.13 MB。慢轮卡在 1,355 ms，出现媒体 HTTP 响应体读取异常，后续 Range 恢复供流后推进。K60 同媒体源样本走 HLS，仅用于线路对照。[脱敏 HTTP 和位置时间轴](F:/Develop/code_data/qa/aurorama-v206/bea96494/R01-signed-20261208/n01/pad-http-diagnostics-20261208/SUMMARY.md)
 
 ### 已核实的现场
 
