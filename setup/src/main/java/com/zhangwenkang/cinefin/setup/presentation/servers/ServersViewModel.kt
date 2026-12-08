@@ -32,7 +32,15 @@ constructor(
 
     fun loadServers() {
         viewModelScope.launch {
-            val servers = repository.getServers()
+            val servers =
+                repository.getServers().map { entry ->
+                    entry.copy(
+                        addresses =
+                            entry.addresses.sortedByDescending { address ->
+                                address.id == entry.server.currentServerAddressId
+                            }
+                    )
+                }
             _state.emit(ServersState(servers = servers))
         }
     }

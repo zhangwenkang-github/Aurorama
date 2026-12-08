@@ -53,6 +53,45 @@ class ServersViewModelIdentityTest {
     }
 
     @Test
+    fun loadServersShowsSavedCurrentAddressBeforeOtherAddresses() =
+        runTest(dispatcher) {
+            val serverId = "same-instance"
+            val original = ServerAddress(UUID.randomUUID(), serverId, "https://first.example")
+            val current = ServerAddress(UUID.randomUUID(), serverId, "https://second.example")
+            val server =
+                ServerWithAddresses(
+                    server =
+                        Server(
+                            id = serverId,
+                            name = "Jellyfin",
+                            currentServerAddressId = current.id,
+                            currentUserId = null,
+                        ),
+                    addresses = listOf(original, current),
+                    user = null,
+                )
+            val repository = RecordingSetupRepository(server)
+            val reader =
+                FixedIdentityReadPort(
+                    IdentitySnapshot(
+                        selection = IdentitySelection(offlineMode = true),
+                        identityGeneration = 4L,
+                        status = IdentityStateStatus.READY,
+                    )
+                )
+            val viewModel =
+                ServersViewModel(repository.repository, reader, RecordingIdentityWriter())
+
+            viewModel.loadServers()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(current, original),
+                viewModel.state.value.servers.single().addresses,
+            )
+        }
+
+    @Test
     fun serverClickCallsIdentityWriterOnceAndOnlyProjectsThroughCallback() =
         runTest(dispatcher) {
             val serverId = "server-a"
