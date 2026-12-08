@@ -1,6 +1,8 @@
 package com.zhangwenkang.cinefin.presentation.player
 
 import androidx.media3.common.Player
+import com.zhangwenkang.cinefin.core.presentation.theme.CinefinMotion
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -469,4 +471,56 @@ class PlayerControlLayoutTest {
         assertFalse("收起态：内容区不占位", collapsed.hasBottomContent)
         assertEquals("收起态画面区铺满整窗", 914, collapsed.videoHeightDp)
     }
+}
+
+/** Robolectric 截图在当前模块返回空画布，因此从动画属性边界钉住回归：过渡里没有位置变换时，所有 alpha 中间帧与完成帧共用同一布局坐标。 */
+class PlayerControlChromeMotionTest {
+    @Test
+    fun chromeLayer_animatesOnlyAlphaWithExistingTiming() {
+        val source =
+            playerControlOverlaySource()
+                .readText(Charsets.UTF_8)
+                .substringAfter("internal fun PlayerControlChromeLayer(")
+                .substringBefore("fun PlayerControlOverlay(")
+
+        assertTrue("主控制层必须存在", source.isNotBlank())
+        assertEquals("入场时长必须保持 200ms", 200, CinefinMotion.Fast)
+        assertTrue(
+            "入场必须保持 200ms Standard 淡入",
+            source.contains("fadeIn(tween(CinefinMotion.Fast, easing = CinefinMotion.Standard))"),
+        )
+        assertTrue(
+            "退场必须保持 150ms Accelerate 淡出",
+            source.contains("fadeOut(tween(150, easing = CinefinMotion.Accelerate))"),
+        )
+        listOf(
+                "slideInVertically",
+                "slideOutVertically",
+                "slideInHorizontally",
+                "slideOutHorizontally",
+                "scaleIn",
+                "scaleOut",
+                "translationX",
+                "translationY",
+            )
+            .forEach { positionAnimation ->
+                assertFalse(
+                    "主控制层只能用 alpha，不能带动画 `$positionAnimation`",
+                    source.contains(positionAnimation),
+                )
+            }
+    }
+
+    private fun playerControlOverlaySource(): File =
+        listOf(
+                File(
+                    "app/phone/src/main/java/com/zhangwenkang/cinefin/presentation/player/" +
+                        "PlayerControlOverlay.kt"
+                ),
+                File(
+                    "src/main/java/com/zhangwenkang/cinefin/presentation/player/" +
+                        "PlayerControlOverlay.kt"
+                ),
+            )
+            .firstOrNull(File::isFile) ?: error("无法定位 PlayerControlOverlay.kt")
 }

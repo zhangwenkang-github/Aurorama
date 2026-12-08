@@ -13,9 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -734,6 +732,24 @@ private fun rememberPlayerRuntime(
     return runtime
 }
 
+/** 主控制层只整体淡入淡出；字幕 / 设置 / 选集抽屉和独立缓冲反馈仍使用各自动效。 */
+@Composable
+internal fun PlayerControlChromeLayer(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(tween(CinefinMotion.Fast, easing = CinefinMotion.Standard)),
+        exit = fadeOut(tween(150, easing = CinefinMotion.Accelerate)),
+        label = "player-control-chrome",
+    ) {
+        content()
+    }
+}
+
 /**
  * 播放页控制层。
  *
@@ -1337,25 +1353,7 @@ fun PlayerControlOverlay(
                     paused = !runtime.isPlaying,
                     modifier = Modifier.fillMaxSize(),
                 )
-                AnimatedVisibility(
-                    visible = chromeVisible,
-                    /*
-                     * 流光：控制层淡入 200ms + 上浮 12dp 走可中断弹簧（VIDEO-28/30）；
-                     * 退场淡出 150ms 快速让位、位移临界阻尼弹簧一次到位。全部走 AnimatedVisibility，
-                     * 连点显隐时新过渡直接接管旧过渡，不会闪跳。
-                     */
-                    enter =
-                        fadeIn(tween(CinefinMotion.Fast, easing = CinefinMotion.Standard)) +
-                            slideInVertically(
-                                animationSpec = CinefinMotion.SpringControlInOffset,
-                                initialOffsetY = { with(density) { 12.dp.roundToPx() } },
-                            ),
-                    exit =
-                        fadeOut(tween(150, easing = CinefinMotion.Accelerate)) +
-                            slideOutVertically(
-                                animationSpec = CinefinMotion.SpringControlOutOffset
-                            ),
-                ) {
+                PlayerControlChromeLayer(visible = chromeVisible) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         PlayerTopBar(
                             title =
