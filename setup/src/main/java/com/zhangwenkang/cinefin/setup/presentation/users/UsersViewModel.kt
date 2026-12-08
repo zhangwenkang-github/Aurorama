@@ -35,12 +35,19 @@ class UsersViewModel @Inject constructor(private val repository: SetupRepository
             val users = repository.getUsers(server.id)
             val userIds = users.map { it.id }
             val currentUser = repository.getCurrentUser()
+            val localMissingTokens =
+                users
+                    .filter { it.accessToken.isNullOrBlank() }
+                    .associate { it.id to SavedUserActivationFailure.ACCESS_TOKEN_MISSING }
+            val retainedReloginRequirements =
+                _state.value.reloginRequirements.filterKeys { it in userIds }
 
             _state.emit(
                 UsersState(
                     users = users,
                     serverName = server.name,
                     currentUserId = currentUser?.id,
+                    reloginRequirements = retainedReloginRequirements + localMissingTokens,
                 )
             )
 
@@ -108,15 +115,23 @@ class UsersViewModel @Inject constructor(private val repository: SetupRepository
                             currentUserId = result.user.id,
                             activatingUserId = null,
                             activationFailure = null,
+                            reloginRequirements = _state.value.reloginRequirements - result.user.id,
                         )
                     )
                     eventsChannel.send(UsersEvent.NavigateToHome)
                 }
                 is SavedUserActivationResult.Rejected -> {
+                    val requiresRelogin = result.failure.requiresRelogin()
                     _state.emit(
                         _state.value.copy(
                             activatingUserId = null,
-                            activationFailure = result.failure,
+                            activationFailure = result.failure.takeUnless { requiresRelogin },
+                            reloginRequirements =
+                                if (requiresRelogin) {
+                                    _state.value.reloginRequirements + (userId to result.failure)
+                                } else {
+                                    _state.value.reloginRequirements
+                                },
                         )
                     )
                 }
@@ -136,3 +151,8 @@ class UsersViewModel @Inject constructor(private val repository: SetupRepository
         }
     }
 }
+
+private fun SavedUserActivationFailure.requiresRelogin(): Boolean =
+    this == SavedUserActivationFailure.TOKEN_EXPIRED ||
+        this == SavedUserActivationFailure.ACCESS_TOKEN_MISSING ||
+        this == SavedUserActivationFailure.SERVER_TOKEN_REJECTED

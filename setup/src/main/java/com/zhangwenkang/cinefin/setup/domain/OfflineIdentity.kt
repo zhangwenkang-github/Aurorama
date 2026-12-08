@@ -67,7 +67,10 @@ fun resolveOfflineExitPlan(
     )
 
 enum class SavedUserActivationFailure {
+    /** 兼容旧调用方；新的 401/403 分类统一返回 [SERVER_TOKEN_REJECTED]。 */
     TOKEN_EXPIRED,
+    ACCESS_TOKEN_MISSING,
+    SERVER_TOKEN_REJECTED,
     SERVER_UNAVAILABLE,
     USER_UNAVAILABLE,
     UNKNOWN,
@@ -89,7 +92,7 @@ class SavedUserAuthenticationException(
 fun classifySavedUserAuthenticationError(error: Throwable): SavedUserActivationFailure =
     when {
         error.hasCauseMatching { it is InvalidStatusException && it.status in setOf(401, 403) } ->
-            SavedUserActivationFailure.TOKEN_EXPIRED
+            SavedUserActivationFailure.SERVER_TOKEN_REJECTED
         error.hasCauseMatching { it is IOException || it is CertificateTrustRequiredException } ->
             SavedUserActivationFailure.SERVER_UNAVAILABLE
         else -> SavedUserActivationFailure.UNKNOWN

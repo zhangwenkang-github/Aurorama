@@ -11,4 +11,5 @@ data class UsersState(
     val currentUserId: UUID? = null,
     val activatingUserId: UUID? = null,
     val activationFailure: SavedUserActivationFailure? = null,
+    val reloginRequirements: Map<UUID, SavedUserActivationFailure> = emptyMap(),
 )

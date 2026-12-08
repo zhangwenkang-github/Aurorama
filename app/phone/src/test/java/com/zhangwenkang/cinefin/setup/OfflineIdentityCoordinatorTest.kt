@@ -141,13 +141,13 @@ class OfflineIdentityCoordinatorTest {
     }
 
     @Test
-    fun `401 与 403 归类为登录失效`() {
+    fun `401 与 403 归类为服务器拒绝旧凭据`() {
         assertEquals(
-            SavedUserActivationFailure.TOKEN_EXPIRED,
+            SavedUserActivationFailure.SERVER_TOKEN_REJECTED,
             classifySavedUserAuthenticationError(InvalidStatusException(401, null)),
         )
         assertEquals(
-            SavedUserActivationFailure.TOKEN_EXPIRED,
+            SavedUserActivationFailure.SERVER_TOKEN_REJECTED,
             classifySavedUserAuthenticationError(InvalidStatusException(403, null)),
         )
     }
@@ -186,18 +186,26 @@ class OfflineIdentityCoordinatorTest {
     }
 
     @Test
-    fun `包装的 401 与 403 仍归类为登录失效`() {
+    fun `包装的 401 与 403 仍归类为服务器拒绝旧凭据`() {
         assertEquals(
-            SavedUserActivationFailure.TOKEN_EXPIRED,
+            SavedUserActivationFailure.SERVER_TOKEN_REJECTED,
             classifySavedUserAuthenticationError(
                 ApiClientException("wrapped 401", InvalidStatusException(401, null))
             ),
         )
         assertEquals(
-            SavedUserActivationFailure.TOKEN_EXPIRED,
+            SavedUserActivationFailure.SERVER_TOKEN_REJECTED,
             classifySavedUserAuthenticationError(
                 ApiClientException("wrapped 403", InvalidStatusException(403, null))
             ),
+        )
+    }
+
+    @Test
+    fun `其他服务器状态不会归类为旧凭据失效`() {
+        assertEquals(
+            SavedUserActivationFailure.UNKNOWN,
+            classifySavedUserAuthenticationError(InvalidStatusException(500, null)),
         )
     }
 

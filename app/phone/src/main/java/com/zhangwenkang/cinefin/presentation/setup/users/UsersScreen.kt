@@ -59,6 +59,7 @@ fun UsersScreen(
     onAddClick: () -> Unit,
     onBackClick: () -> Unit,
     onPublicUserClick: (String) -> Unit,
+    onSavedUserReLoginClick: (String) -> Unit,
     showBack: Boolean = true,
     /** W36：无账号离线模式入口。 */
     onOfflineClick: () -> Unit = {},
@@ -86,6 +87,7 @@ fun UsersScreen(
                 is UsersAction.OnAddClick -> onAddClick()
                 is UsersAction.OnBackClick -> onBackClick()
                 is UsersAction.OnPublicUserClick -> onPublicUserClick(action.username)
+                is UsersAction.OnSavedUserReLoginClick -> onSavedUserReLoginClick(action.username)
                 else -> Unit
             }
             viewModel.onAction(action)
@@ -141,16 +143,49 @@ private fun UsersScreenLayout(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                 ) {
                     items(state.users) { user ->
-                        UserItem(
-                            name = user.name,
-                            isCurrent = !isOfflineMode && user.id == state.currentUserId,
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { onAction(UsersAction.OnUserClick(userId = user.id)) },
-                            onLongClick = {
-                                selectedUser = user
-                                openDeleteDialog = true
-                            },
-                        )
+                        val reloginFailure = state.reloginRequirements[user.id]
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            UserItem(
+                                name = user.name,
+                                isCurrent = !isOfflineMode && user.id == state.currentUserId,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    onAction(
+                                        if (reloginFailure == null) {
+                                            UsersAction.OnUserClick(userId = user.id)
+                                        } else {
+                                            UsersAction.OnSavedUserReLoginClick(
+                                                username = user.name
+                                            )
+                                        }
+                                    )
+                                },
+                                onLongClick = {
+                                    selectedUser = user
+                                    openDeleteDialog = true
+                                },
+                            )
+                            reloginFailure?.let { failure ->
+                                Text(
+                                    text = stringResource(activationFailureStringRes(failure)),
+                                    style = CinefinType.BodySmall,
+                                    color = LocalCinefinColors.current.error,
+                                    modifier = Modifier.padding(horizontal = CinefinSpacing.Space4),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        onAction(
+                                            UsersAction.OnSavedUserReLoginClick(
+                                                username = user.name
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.align(Alignment.End),
+                                ) {
+                                    Text(text = stringResource(SetupR.string.users_btn_relogin))
+                                }
+                            }
+                        }
                     }
                     items(state.publicUsers) { user ->
                         UserItem(
@@ -251,7 +286,11 @@ private fun UsersScreenLayout(
 
 private fun activationFailureStringRes(failure: SavedUserActivationFailure): Int =
     when (failure) {
-        SavedUserActivationFailure.TOKEN_EXPIRED -> SetupR.string.users_activation_token_expired
+        SavedUserActivationFailure.TOKEN_EXPIRED,
+        SavedUserActivationFailure.SERVER_TOKEN_REJECTED ->
+            SetupR.string.users_activation_token_rejected
+        SavedUserActivationFailure.ACCESS_TOKEN_MISSING ->
+            SetupR.string.users_activation_token_missing
         SavedUserActivationFailure.SERVER_UNAVAILABLE ->
             SetupR.string.users_activation_server_unavailable
         SavedUserActivationFailure.USER_UNAVAILABLE ->

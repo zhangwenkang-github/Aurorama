@@ -23,6 +23,8 @@ import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.setup.data.SetupRepositoryImpl
 import com.zhangwenkang.cinefin.setup.domain.IdentityAttemptStaleException
 import com.zhangwenkang.cinefin.setup.domain.IdentityTransitionFailedException
+import com.zhangwenkang.cinefin.setup.domain.SavedUserActivationFailure
+import com.zhangwenkang.cinefin.setup.domain.SavedUserActivationResult
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -39,6 +41,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.Response
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.jellyfin.sdk.api.operations.BrandingApi
 import org.jellyfin.sdk.api.operations.QuickConnectApi
 import org.jellyfin.sdk.api.operations.SystemApi
@@ -58,6 +61,94 @@ import org.junit.BeforeClass
 import org.junit.Test
 
 class IdentityIngressContractTest {
+    @Test
+    fun `saved user without local token is classified before network access`() = runBlocking {
+        val fixture = IngressFixture()
+        fixture.initializeIdentity()
+        val userWithoutToken = fixture.userA.copy(accessToken = null)
+        coEvery { fixture.database.getUser(USER_A) } returns userWithoutToken
+
+        val result = fixture.repository.activateSavedUser(USER_A)
+
+        assertEquals(
+            SavedUserActivationResult.Rejected(SavedUserActivationFailure.ACCESS_TOKEN_MISSING),
+            result,
+        )
+        assertEquals(0, fixture.candidateCreations)
+        coVerify(exactly = 0) {
+            fixture.database.insertUser(any())
+            fixture.database.updateServerCurrentUser(any(), any())
+            fixture.database.deleteUser(any())
+        }
+    }
+
+    @Test
+    fun `saved user rejected with 401 preserves identity for same-user relogin`() = runBlocking {
+        val fixture = IngressFixture()
+        fixture.initializeIdentity()
+        val originalSelection = fixture.coordinator.current().selection
+        val candidate = fixture.addCandidate()
+        coEvery { candidate.userApi.getCurrentUser() } throws InvalidStatusException(401, null)
+
+        val result = fixture.repository.activateSavedUser(USER_A)
+
+        assertEquals(
+            SavedUserActivationResult.Rejected(SavedUserActivationFailure.SERVER_TOKEN_REJECTED),
+            result,
+        )
+        assertEquals(originalSelection, fixture.coordinator.current().selection)
+        coVerify(exactly = 0) {
+            fixture.database.insertUser(any())
+            fixture.database.updateServerCurrentUser(any(), any())
+            fixture.database.deleteUser(any())
+        }
+    }
+
+    @Test
+    fun `successful relogin replaces the same saved user in the identity transaction`() =
+        runBlocking {
+            val fixture = IngressFixture()
+            fixture.initializeIdentity()
+            val candidate = fixture.addCandidate()
+            val refreshedUser = fixture.userA.copy(accessToken = "refreshed-token")
+            coEvery {
+                candidate.userApi.authenticateUserByName(any<AuthenticateUserByName>())
+            } returns response(fixture.authenticationResult(refreshedUser))
+
+            fixture.repository.login(fixture.userA.name, "password")
+
+            coVerify(exactly = 1) {
+                fixture.database.insertUser(
+                    match { it.id == USER_A && it.accessToken == refreshedUser.accessToken }
+                )
+                fixture.database.updateServerCurrentUser(SERVER_A, USER_A)
+            }
+            coVerify(exactly = 0) { fixture.database.deleteUser(any()) }
+        }
+
+    @Test
+    fun `failed relogin leaves the original identity untouched`() = runBlocking {
+        val fixture = IngressFixture()
+        fixture.initializeIdentity()
+        val originalSelection = fixture.coordinator.current().selection
+        val candidate = fixture.addCandidate()
+        coEvery { candidate.userApi.authenticateUserByName(any<AuthenticateUserByName>()) } throws
+            InvalidStatusException(400, null)
+
+        val failure = runCatching {
+            fixture.repository.login(fixture.userA.name, "wrong-password")
+        }
+            .exceptionOrNull()
+
+        assertTrue(failure is InvalidStatusException)
+        assertEquals(originalSelection, fixture.coordinator.current().selection)
+        coVerify(exactly = 0) {
+            fixture.database.insertUser(any())
+            fixture.database.updateServerCurrentUser(any(), any())
+            fixture.database.deleteUser(any())
+        }
+    }
+
     @Test
     fun `permit for selection A cannot project selection B`() = runBlocking {
         val fixture = IngressFixture()

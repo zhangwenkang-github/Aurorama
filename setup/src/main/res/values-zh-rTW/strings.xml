@@ -22,6 +22,7 @@
     <string name="users">使用者</string>
     <string name="users_btn_add_user">添加使用者</string>
     <string name="users_no_users">未找到相應的用戶</string>
+    <string name="users_btn_relogin">重新登入</string>
     <string name="remove_server_dialog">移除伺服器</string>
     <string name="remove_server_dialog_text">您確定要刪除伺服器 %s？</string>
     <string name="addresses">地址</string>
@@ -50,7 +51,9 @@
     <string name="certificate_trust_clear">清除</string>
     <string name="users_current_badge">目前</string>
     <string name="users_verifying">正在驗證使用者…</string>
-    <string name="users_activation_token_expired">儲存的登入已失效，請重新新增此使用者並輸入密碼</string>
+    <string name="users_activation_token_expired">伺服器拒絕舊憑證，請重新登入</string>
+    <string name="users_activation_token_missing">本機未儲存登入憑證，請重新登入</string>
+    <string name="users_activation_token_rejected">伺服器拒絕舊憑證，請重新登入</string>
     <string name="users_activation_server_unavailable">無法連接伺服器，請檢查網路後重試</string>
     <string name="users_activation_user_unavailable">伺服器上找不到此使用者，仍保持離線模式</string>
     <string name="users_activation_unknown">未能啟用此使用者，仍保持離線模式</string>

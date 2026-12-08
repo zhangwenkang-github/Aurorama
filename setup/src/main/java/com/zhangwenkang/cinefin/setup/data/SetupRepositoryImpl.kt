@@ -766,7 +766,9 @@ class SetupRepositoryImpl(
     ) {
         val accessToken =
             user.accessToken?.takeIf { it.isNotBlank() }
-                ?: throw SavedUserAuthenticationException(SavedUserActivationFailure.TOKEN_EXPIRED)
+                ?: throw SavedUserAuthenticationException(
+                    SavedUserActivationFailure.ACCESS_TOKEN_MISSING
+                )
         val candidate =
             apiFactory.create(
                 baseUrl = context.address.address,

@@ -1166,12 +1166,16 @@ fun NavigationRoot(
                         // W85：登录页不预选任何用户；公开用户列表只负责进入登录。
                         navController.safeNavigate(LoginRoute())
                     },
+                    onSavedUserReLoginClick = { username ->
+                        navController.safeNavigate(LoginRoute(username = username))
+                    },
                     showBack = navController.previousBackStackEntry != null,
                     onOfflineClick = enterOfflineMode,
                 )
             }
-            composable<LoginRoute> {
+            composable<LoginRoute> { backStackEntry ->
                 LoginScreen(
+                    prefilledUsername = backStackEntry.toRoute<LoginRoute>().username,
                     onSuccess = {
                         // W36：登录成功自动退出离线模式，回到在线首页。
                         offlineModeViewModel.exitOfflineMode()

@@ -32,6 +32,7 @@
    <string name="users">Users</string>
    <string name="users_no_users">No users found</string>
    <string name="users_btn_add_user">Add user</string>
+   <string name="users_btn_relogin">Sign in again</string>
    <string name="remove_user_dialog">Remove user</string>
    <string name="remove_user_dialog_text">Are you sure you want to remove the user %s?</string>
    <string name="addresses">Addresses</string>
@@ -50,7 +51,9 @@
    <string name="certificate_trust_clear">Remove</string>
    <string name="users_current_badge">Current</string>
    <string name="users_verifying">Verifying user…</string>
-   <string name="users_activation_token_expired">The saved sign-in has expired. Add this user again and enter the password.</string>
+   <string name="users_activation_token_expired">The server rejected the saved credential. Sign in again.</string>
+   <string name="users_activation_token_missing">No saved sign-in credential is available on this device. Sign in again.</string>
+   <string name="users_activation_token_rejected">The server rejected the saved credential. Sign in again.</string>
    <string name="users_activation_server_unavailable">Unable to connect to the server. Check your network and try again.</string>
    <string name="users_activation_user_unavailable">This user is unavailable on the server. Offline mode remains enabled.</string>
    <string name="users_activation_unknown">Could not activate this user. Offline mode remains enabled.</string>

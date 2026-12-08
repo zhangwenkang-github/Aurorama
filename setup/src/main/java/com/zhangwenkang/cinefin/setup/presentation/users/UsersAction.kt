@@ -7,6 +7,8 @@ sealed interface UsersAction {
 
     data class OnPublicUserClick(val username: String) : UsersAction
 
+    data class OnSavedUserReLoginClick(val username: String) : UsersAction
+
     data class OnDeleteUser(val userId: UUID) : UsersAction
 
     data object OnChangeServerClick : UsersAction
