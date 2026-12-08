@@ -59,7 +59,6 @@ import com.zhangwenkang.cinefin.presentation.film.components.EditMetadataDialog
 import com.zhangwenkang.cinefin.presentation.film.components.ExtraInfoText
 import com.zhangwenkang.cinefin.presentation.film.components.ItemButtonsBar
 import com.zhangwenkang.cinefin.presentation.film.components.ItemOverflowAction
-import com.zhangwenkang.cinefin.presentation.film.components.ItemTopBar
 import com.zhangwenkang.cinefin.presentation.film.components.OverviewText
 import com.zhangwenkang.cinefin.presentation.film.components.ProvideItemOverflowActions
 import com.zhangwenkang.cinefin.presentation.film.components.VideoMetadataBar
@@ -81,7 +80,6 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 fun EpisodeScreen(
     episodeId: UUID,
     navigateBack: () -> Unit,
-    navigateHome: () -> Unit,
     navigateToPerson: (personId: UUID) -> Unit,
     navigateToSeason: (seasonId: UUID) -> Unit,
     /** W60b：下载反馈 Snackbar「查看」→ 下载页。 */
@@ -212,8 +210,7 @@ fun EpisodeScreen(
                     intent.putExtra("startFromBeginning", action.startFromBeginning)
                     context.startActivity(intent)
                 }
-                is EpisodeAction.OnBackClick -> navigateBack()
-                is EpisodeAction.OnHomeClick -> navigateHome()
+
                 is EpisodeAction.NavigateToPerson -> navigateToPerson(action.personId)
                 is EpisodeAction.NavigateToSeason -> navigateToSeason(action.seasonId)
                 else -> Unit
@@ -392,13 +389,6 @@ private fun EpisodeScreenLayout(
                     )
                 }
             }
-
-        ItemTopBar(
-            hasBackButton = true,
-            hasHomeButton = true,
-            onBackClick = { onAction(EpisodeAction.OnBackClick) },
-            onHomeClick = { onAction(EpisodeAction.OnHomeClick) },
-        )
 
         if (deleteServerDialogOpen) {
             state.episode?.let { episode ->

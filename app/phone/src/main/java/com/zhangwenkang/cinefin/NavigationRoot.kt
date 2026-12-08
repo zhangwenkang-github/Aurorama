@@ -1625,7 +1625,6 @@ fun NavigationRoot(
                 MovieScreen(
                     movieId = UUID.fromString(route.movieId),
                     navigateBack = { navController.safePopBackStack() },
-                    navigateHome = { navigateHome(navController) },
                     navigateToPerson = { personId ->
                         navController.safeNavigate(PersonRoute(personId.toString()))
                     },
@@ -1637,7 +1636,6 @@ fun NavigationRoot(
                 ShowScreen(
                     showId = UUID.fromString(route.showId),
                     navigateBack = { navController.safePopBackStack() },
-                    navigateHome = { navigateHome(navController) },
                     navigateToItem = { item ->
                         navigateToItem(
                             navController = navController,
@@ -1656,7 +1654,6 @@ fun NavigationRoot(
                 SeasonScreen(
                     seasonId = UUID.fromString(route.seasonId),
                     navigateBack = { navController.safePopBackStack() },
-                    navigateHome = { navigateHome(navController) },
                     navigateToItem = { item ->
                         navigateToItem(
                             navController = navController,
@@ -1678,7 +1675,6 @@ fun NavigationRoot(
                 EpisodeScreen(
                     episodeId = UUID.fromString(route.episodeId),
                     navigateBack = { navController.safePopBackStack() },
-                    navigateHome = { navigateHome(navController) },
                     navigateToPerson = { personId ->
                         navController.safeNavigate(PersonRoute(personId.toString()))
                     },

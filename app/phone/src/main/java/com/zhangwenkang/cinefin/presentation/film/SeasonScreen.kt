@@ -65,7 +65,6 @@ import com.zhangwenkang.cinefin.presentation.film.components.DetailHero
 import com.zhangwenkang.cinefin.presentation.film.components.EpisodeCard
 import com.zhangwenkang.cinefin.presentation.film.components.ItemButtonsBar
 import com.zhangwenkang.cinefin.presentation.film.components.ItemOverflowActionsHost
-import com.zhangwenkang.cinefin.presentation.film.components.ItemTopBar
 import com.zhangwenkang.cinefin.presentation.film.components.batchDownloadConnectionCondition
 import com.zhangwenkang.cinefin.presentation.film.components.detailWriteEventMessage
 import com.zhangwenkang.cinefin.presentation.film.components.downloadEventMessage
@@ -81,7 +80,6 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 fun SeasonScreen(
     seasonId: UUID,
     navigateBack: () -> Unit,
-    navigateHome: () -> Unit,
     navigateToItem: (item: FindroidItem) -> Unit,
     navigateToSeries: (seriesId: UUID) -> Unit,
     /** W60b：下载反馈 Snackbar「查看」→ 下载页。 */
@@ -221,8 +219,7 @@ fun SeasonScreen(
                         intent.putExtra("itemKind", BaseItemKind.SEASON.serialName)
                         context.startActivity(intent)
                     }
-                    is SeasonAction.OnBackClick -> navigateBack()
-                    is SeasonAction.OnHomeClick -> navigateHome()
+
                     is SeasonAction.NavigateToItem -> navigateToItem(action.item)
                     is SeasonAction.NavigateToSeries -> navigateToSeries(action.seriesId)
                     else -> Unit
@@ -407,12 +404,6 @@ private fun SeasonScreenLayout(
                 )
             }
 
-        ItemTopBar(
-            hasBackButton = true,
-            hasHomeButton = true,
-            onBackClick = { onAction(SeasonAction.OnBackClick) },
-            onHomeClick = { onAction(SeasonAction.OnHomeClick) },
-        )
         CinefinSnackbarHost(
             hostState = snackbarHostState,
             modifier =

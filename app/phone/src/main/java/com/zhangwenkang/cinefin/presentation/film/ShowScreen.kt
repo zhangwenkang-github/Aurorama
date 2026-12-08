@@ -78,7 +78,6 @@ import com.zhangwenkang.cinefin.presentation.film.components.ItemButtonsBar
 import com.zhangwenkang.cinefin.presentation.film.components.ItemCard
 import com.zhangwenkang.cinefin.presentation.film.components.ItemOverflowActionsHost
 import com.zhangwenkang.cinefin.presentation.film.components.ItemPoster
-import com.zhangwenkang.cinefin.presentation.film.components.ItemTopBar
 import com.zhangwenkang.cinefin.presentation.film.components.LumenInfoTable
 import com.zhangwenkang.cinefin.presentation.film.components.OverviewText
 import com.zhangwenkang.cinefin.presentation.film.components.SectionHeader
@@ -103,7 +102,6 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 fun ShowScreen(
     showId: UUID,
     navigateBack: () -> Unit,
-    navigateHome: () -> Unit,
     navigateToItem: (item: FindroidItem) -> Unit,
     navigateToPerson: (personId: UUID) -> Unit,
     /** W60b：下载反馈 Snackbar「查看」→ 下载页。 */
@@ -220,8 +218,7 @@ fun ShowScreen(
                             Toast.makeText(context, e.localizedMessage, Toast.LENGTH_SHORT).show()
                         }
                     }
-                    is ShowAction.OnBackClick -> navigateBack()
-                    is ShowAction.OnHomeClick -> navigateHome()
+
                     is ShowAction.NavigateToItem -> navigateToItem(action.item)
                     is ShowAction.NavigateToPerson -> navigateToPerson(action.personId)
                     else -> Unit
@@ -460,12 +457,6 @@ private fun ShowScreenLayout(
                 }
             }
 
-        ItemTopBar(
-            hasBackButton = true,
-            hasHomeButton = true,
-            onBackClick = { onAction(ShowAction.OnBackClick) },
-            onHomeClick = { onAction(ShowAction.OnHomeClick) },
-        )
         CinefinSnackbarHost(
             hostState = snackbarHostState,
             modifier =

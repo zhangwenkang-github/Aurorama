@@ -76,7 +76,6 @@ import com.zhangwenkang.cinefin.presentation.film.components.ExtraInfoText
 import com.zhangwenkang.cinefin.presentation.film.components.InfoText
 import com.zhangwenkang.cinefin.presentation.film.components.ItemButtonsBar
 import com.zhangwenkang.cinefin.presentation.film.components.ItemOverflowAction
-import com.zhangwenkang.cinefin.presentation.film.components.ItemTopBar
 import com.zhangwenkang.cinefin.presentation.film.components.LumenInfoTable
 import com.zhangwenkang.cinefin.presentation.film.components.OverviewText
 import com.zhangwenkang.cinefin.presentation.film.components.ProvideItemOverflowActions
@@ -101,7 +100,6 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 fun MovieScreen(
     movieId: UUID,
     navigateBack: () -> Unit,
-    navigateHome: () -> Unit,
     navigateToPerson: (personId: UUID) -> Unit,
     /** W60b：下载反馈 Snackbar「查看」→ 下载页。 */
     onOpenDownloads: () -> Unit = {},
@@ -241,8 +239,7 @@ fun MovieScreen(
                         Toast.makeText(context, e.localizedMessage, Toast.LENGTH_SHORT).show()
                     }
                 }
-                is MovieAction.OnBackClick -> navigateBack()
-                is MovieAction.OnHomeClick -> navigateHome()
+
                 is MovieAction.NavigateToPerson -> navigateToPerson(action.personId)
                 else -> Unit
             }
@@ -461,13 +458,6 @@ private fun MovieScreenLayout(
                     )
                 }
             }
-
-        ItemTopBar(
-            hasBackButton = true,
-            hasHomeButton = true,
-            onBackClick = { onAction(MovieAction.OnBackClick) },
-            onHomeClick = { onAction(MovieAction.OnHomeClick) },
-        )
 
         if (deleteServerDialogOpen) {
             state.movie?.let { movie ->
