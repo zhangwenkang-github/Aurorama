@@ -41,6 +41,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -301,6 +302,69 @@ class VideoViewModelTest {
             assertEquals(true, catalog.lastLibraryQuery?.forceRefresh)
             assertEquals(selected.id, viewModel.state.value.selectedLibraryId)
             assertEquals(listOf(selected), viewModel.state.value.libraries)
+        }
+
+    @Test
+    fun `pull refresh keeps content visible and coalesces duplicate requests`() =
+        runTest(mainDispatcher.scheduler) {
+            val releaseRefresh = CompletableDeferred<Unit>()
+            val catalog = FakeVideoCatalog(SCOPE)
+            catalog.libraryResult = { query ->
+                if (query.forceRefresh) {
+                    releaseRefresh.await()
+                    availableLibraries(
+                        SCOPE,
+                        listOf(library("A").copy(name = "A refreshed")),
+                    )
+                } else {
+                    availableLibraries(SCOPE, listOf(library("A")))
+                }
+            }
+            val viewModel = installViewModel(newViewModel(catalog))
+            viewModel.load()
+            advanceUntilIdle()
+            val aggregateItems = viewModel.state.value.aggregateItems
+
+            viewModel.refresh()
+            runCurrent()
+            assertTrue(viewModel.state.value.isRefreshing)
+            assertFalse(viewModel.state.value.isLoading)
+            assertEquals(listOf("A"), viewModel.state.value.libraries.map { it.name })
+
+            viewModel.refresh()
+            runCurrent()
+            assertEquals(2, catalog.libraryCalls)
+
+            releaseRefresh.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse(viewModel.state.value.isRefreshing)
+            assertEquals(listOf("A refreshed"), viewModel.state.value.libraries.map { it.name })
+            assertEquals(true, catalog.lastLibraryQuery?.forceRefresh)
+            assertSame(aggregateItems, viewModel.state.value.aggregateItems)
+        }
+
+    @Test
+    fun `failed pull refresh keeps content and clears indicator`() =
+        runTest(mainDispatcher.scheduler) {
+            val catalog = FakeVideoCatalog(SCOPE)
+            catalog.libraryResult = { query ->
+                if (query.forceRefresh) {
+                    error("server unavailable")
+                } else {
+                    availableLibraries(SCOPE, listOf(library("A")))
+                }
+            }
+            val viewModel = installViewModel(newViewModel(catalog))
+            viewModel.load()
+            advanceUntilIdle()
+
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            assertFalse(viewModel.state.value.isRefreshing)
+            assertEquals(listOf("A"), viewModel.state.value.libraries.map { it.name })
+            assertTrue(viewModel.state.value.error != null)
         }
 
     private fun appPreferences(): AppPreferences {

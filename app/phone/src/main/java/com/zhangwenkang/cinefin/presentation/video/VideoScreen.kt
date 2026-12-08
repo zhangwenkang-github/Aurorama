@@ -16,11 +16,13 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -172,6 +174,7 @@ fun VideoScreen(
         onRememberVisibleItems = viewModel::rememberVisibleItems,
         onClearRetainedItems = viewModel::clearRetainedItems,
         onOpenDownloads = onOpenDownloads,
+        onRefresh = viewModel::refresh,
         onRetry = { viewModel.load(temporaryLibraryId, force = true) },
         onExitTemporaryLibrary = onExitTemporaryLibrary,
         // D-F7（用户 2026-10-06 拍板 B）：选中具体库 = 直达该库内容（不再只过滤库卡）；
@@ -190,6 +193,7 @@ fun VideoScreen(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VideoScreenLayout(
     onOpenDrawer: (() -> Unit)?,
@@ -199,6 +203,7 @@ private fun VideoScreenLayout(
     onRememberVisibleItems: (List<FindroidItem>) -> Unit = {},
     onClearRetainedItems: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
+    onRefresh: () -> Unit = {},
     onRetry: () -> Unit,
     onExitTemporaryLibrary: (() -> Unit)? = null,
     onSelectLibrary: (UUID?) -> Unit = {},
@@ -434,7 +439,11 @@ private fun VideoScreenLayout(
             )
             Spacer(Modifier.height(CinefinSpacing.Space2))
 
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            PullToRefreshBox(
+                isRefreshing = state.isRefreshing,
+                onRefresh = onRefresh,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
                 if (
                     temporaryLibrary != null ||
                         (state.displayMode == VideoDisplayMode.Aggregated &&
