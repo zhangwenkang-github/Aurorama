@@ -721,12 +721,14 @@ internal fun PlayerCompactBar(
                     stringResource(PlayerR.string.player_controls_previous_episode),
                 onClick = onPrevious,
                 size = 36.dp,
+                iconOnly = true,
             )
             PlayerIconButton(
                 iconRes = CoreR.drawable.ic_rewind,
                 contentDescription = stringResource(PlayerR.string.player_controls_rewind),
                 onClick = onRewind,
                 size = 36.dp,
+                iconOnly = true,
             )
             PlayerPlayKey(
                 isPlaying = isPlaying,
@@ -739,12 +741,14 @@ internal fun PlayerCompactBar(
                 contentDescription = stringResource(PlayerR.string.player_controls_fast_forward),
                 onClick = onForward,
                 size = 36.dp,
+                iconOnly = true,
             )
             PlayerIconButton(
                 iconRes = CoreR.drawable.ic_skip_forward,
                 contentDescription = stringResource(PlayerR.string.player_controls_next_episode),
                 onClick = onNext,
                 size = 36.dp,
+                iconOnly = true,
             )
             Spacer(Modifier.width(CinefinSpacing.Space2))
             Text(
@@ -778,6 +782,7 @@ internal fun PlayerCompactBar(
                     ),
                 onClick = onToggleFullscreen,
                 size = 40.dp,
+                iconOnly = true,
             )
         }
         Spacer(Modifier.height(CinefinSpacing.Space1))

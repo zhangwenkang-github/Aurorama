@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -273,19 +274,15 @@ private const val PLAYER_PAUSE_EDGE_DIM_ALPHA = 0.35f
 private const val PLAYER_SEEKBAR_SNAP_KNOB_SCALE = 0.9f
 
 /**
- * 「图标 + 小字」工具键在纯图标键框基础上加宽 / 加高的尺寸（W17 反馈⑤）。
+ * 宽窗工具键保留 W17 时代的扩展命中框，但 2.0.6 P02 起不再绘制小字。
  *
- * 加字后键框从 44×44 变成 56×58（窄屏 38×38 不加字），最窄的「画中画」也不挤； 图标缩到 iconSize 的 0.82，给 10sp 小字让出一行高度。
+ * 纯图标视觉不缩窄原触摸区域：底部键从 44×44 扩到 56×58，右上键从 40×40 扩到 52×54；窄屏与 Compact 仍用原尺寸。
  */
-private const val PLAYER_TOOL_KEY_LABEL_WIDTH_EXTRA_DP = 12f
-private const val PLAYER_TOOL_KEY_LABEL_HEIGHT_EXTRA_DP = 14f
-private const val PLAYER_TOOL_KEY_LABEL_FONT_SIZE_SP = 10f
+private const val PLAYER_TOOL_KEY_EXPANDED_WIDTH_EXTRA_DP = 12f
+private const val PLAYER_TOOL_KEY_EXPANDED_HEIGHT_EXTRA_DP = 14f
 
-/**
- * 1× 徽标（W14 起文本自适应）在底栏宽度预算里的最宽估值（dp）：labelSmall 11sp 下最宽档为「0.25×」， 含 Space2 × 2 内边距与 1dp 描边 ≈
- * 48dp。只用于 [PlayerControlSpec.bottomRowWidthDp] 的兜底估算。
- */
-private const val PLAYER_SPEED_BADGE_WIDTH_DP = 48f
+/** 2.0.6 P02：主底栏整体下移 8dp，从原有底部留白回收，不改变画面区或安全区。 */
+private val PLAYER_BOTTOM_CONTROLS_DOWN_SHIFT = 8.dp
 
 /**
  * W67b：预计结束时刻（「18:19 结束」= 13sp MonoDataSmall 的 5 位数字 + 空格 + 2 个中文字，两侧各 8dp 间距）在 底栏宽度预算里的估宽（dp）。只用于
@@ -319,13 +316,13 @@ internal enum class PlayerPanel {
  *
  * 窄屏（<600dp，手机 / 分屏 / 小窗）整体收一档，保证工具行 + 全屏键一行不越界（极窄窗由横向滚动兜底）。
  *
- * W17 起工具行**入口恒定齐全**（见 [playerToolLabelsVisible]）；W4-T23 起「码率」随面板迁到设置页：全屏 / 宽度充足 = 图标下加小字； 窄屏 /
- * Compact = 只留图标。倍率键只显示图标，当前值由 1× 徽标显示。
+ * 2.0.6 P02 起工具行入口恒定齐全，且主控制层一律只留纯图标。全屏 / 宽度充足仍保留原扩展命中框；窄屏 / Compact 使用原紧凑命中框。
+ * 当前倍率进入倍速键的无障碍描述，不再在右下重复显示 1× 徽标。
  */
 internal data class PlayerControlSpec(
     /** 窄屏（<600dp）收一档 */
     val narrow: Boolean,
-    /** 图标键边长（dp）；倍率键与它同宽 */
+    /** 图标键基础边长（dp）；倍率键与它同宽 */
     val toolKeySizeDp: Float,
     /** 图标键内图标尺寸（dp）——倍率键的图标同宽（W12 反馈 A） */
     val iconSizeDp: Float,
@@ -334,35 +331,28 @@ internal data class PlayerControlSpec(
     /** 工具行左右留白（dp） */
     val toolRowPaddingDp: Float,
 ) {
-    /**
-     * 底栏一行 = 键行（[keyCount] 个工具键）+ 1× 徽标 + 右下全屏键 + 每键一个间距 + 首尾各一个间距。 1× 徽标 W14
-     * 起按文本自适应（不再占一个键框），按最宽档估值计；极端窄窗由工具行的横向滚动兜底。
-     */
+    /** 底栏一行 = 键行（[keyCount] 个工具键）+ 右下全屏键 + 每键一个间距 + 首尾各一个间距；极端窄窗由工具行的横向滚动兜底。 */
     val bottomRowWidthDp: Float
-        get() = bottomRowWidthDp(showLabels = false)
+        get() = bottomRowWidthDp(expandedHitTargets = false)
 
     /**
-     * W17：底栏一行宽度预算。[showLabels] = true 时工具键按「图标 + 小字」的加宽键框计 （全屏键恒为纯图标，不参与加宽）。
+     * 底栏一行宽度预算。[expandedHitTargets] = true 时工具键保留原宽窗命中框；文字已移除，不再额外计入标签宽度。
      *
-     * W67b：预计结束时刻移到这一行后，[withEndTime] = true 时再加「1× 徽标 + 结束时间文本 + 两侧 8dp 间距」， 供
-     * [playerBottomKeysForWidth] 做键集分级。2.0.3 起 [keyCount] 必须传**实际要渲染的键数**，分级时才能按真实行宽比较。
+     * [withEndTime] = true 时再加结束时间文本与两侧 8dp 间距，供 [playerBottomKeysForWidth] 做键集分级。 [keyCount]
+     * 必须传**实际要渲染的键数**。
      */
     fun bottomRowWidthDp(
-        showLabels: Boolean,
+        expandedHitTargets: Boolean,
         withEndTime: Boolean = false,
         keyCount: Int = PLAYER_BOTTOM_KEY_ORDER.size,
     ): Float {
         val toolKeyWidth =
-            if (showLabels) {
-                toolKeySizeDp + PLAYER_TOOL_KEY_LABEL_WIDTH_EXTRA_DP
+            if (expandedHitTargets) {
+                toolKeySizeDp + PLAYER_TOOL_KEY_EXPANDED_WIDTH_EXTRA_DP
             } else {
                 toolKeySizeDp
             }
-        val base =
-            toolKeyWidth * keyCount +
-                toolKeySizeDp +
-                maxOf(toolKeyWidth, PLAYER_SPEED_BADGE_WIDTH_DP) +
-                keyGapDp * (keyCount + 2f)
+        val base = toolKeyWidth * keyCount + toolKeySizeDp + keyGapDp * (keyCount + 2f)
         return if (withEndTime) base + PLAYER_END_TIME_WIDTH_DP else base
     }
 }
@@ -413,25 +403,21 @@ internal val PLAYER_BOTTOM_KEY_ORDER: List<PlayerBottomKey> =
         PlayerBottomKey.Repeat,
     )
 
-/**
- * 工具区「宽度充足」的阈值（W17 沿用 W13 的 600dp）：与 [playerControlSpec] 的窄屏档、 `PlayerFormFactor` 的 Phone → Tablet
- * 分档同源。低于它的非全屏窗口 = 「窄屏」，工具键只留图标； 达到它（或全屏 / 平板 / 折叠）才在图标下加文字。
- */
+/** 工具区「宽度充足」阈值：与 [playerControlSpec] 的窄屏档同源，用于决定是否保留扩展命中框。 */
 internal const val PLAYER_TOOL_ROW_WIDE_WIDTH_DP = 600f
 
 /**
- * 工具区（右上键簇 + 左下工具行）是否在图标下显示小字（W17 用户确认）。
+ * 工具区（右上键簇 + 左下工具行）是否保留 W17 的扩展命中框。
  *
- * 判据：Compact（自由窗口 / 分屏窄宽）一律只留图标；全屏（`PlayerActivity.fullscreenMode`）一律显示； 非全屏时宽度 ≥ 600dp 或平板 /
- * 折叠展开形态显示。非全屏手机形态（窄屏）只留图标—— 38dp 键框放不下文字，硬塞会撑破底栏。
+ * 2.0.6 P02 不再渲染图标下小字；该判据只控制触摸框尺寸，避免删字时顺带缩小全屏 / Pad 的操作目标。 Compact 与手机窄窗仍走原紧凑尺寸。
  *
- * 键本身（6 键）永远都在，文字只是可读性增强：W17 起「解码」不再从工具行隐藏，因此设置面板里 W13 加的兜底入口已删除（用户确认不留兜底入口）； 码率入口 W4-T23 起只在设置页。
+ * 键本身永远都在；码率入口仍在设置页。
  */
-internal fun playerToolLabelsVisible(
+internal fun playerToolKeysExpanded(
     isFullscreen: Boolean,
     widthDp: Float,
     formFactor: PlayerFormFactor,
-    /** Compact 骨架（自由窗口 / 分屏窄宽）：无论宽度一律不加文字 */
+    /** Compact 骨架（自由窗口 / 分屏窄宽）：无论宽度一律使用紧凑命中框 */
     isCompact: Boolean = false,
 ): Boolean =
     !isCompact &&
@@ -443,25 +429,25 @@ internal fun playerToolLabelsVisible(
 /**
  * W67b：左下工具行的键集分级（2.0.3 起 6 键）。
  *
- * 预计结束时刻移到该行后，窄窗优先保证结束时间完整：行宽预算（键 + 1× 徽标 + 结束时刻 + 右下全屏键 + 间距 + 左右留白，见
+ * 预计结束时刻移到该行后，窄窗优先保证结束时间完整：行宽预算（键 + 结束时刻 + 右下全屏键 + 间距 + 左右留白，见
  * [PlayerControlSpec.bottomRowWidthDp]）放不下全部键时，按 [PLAYER_BOTTOM_KEY_TIERS] 逐档退让：
  *
  * 1. 全量键：音轨 · 字幕 · 倍率 · 解码 · 详细信息 · 播放顺序；
- * 2. 省「解码」：音轨 · 字幕 · 倍率 · 详细信息 · 播放顺序（把宽度让给右侧固定的 1× 徽标 + 结束时刻）。
+ * 2. 省「解码」：音轨 · 字幕 · 倍率 · 详细信息 · 播放顺序（把宽度让给右侧固定的结束时刻）。
  *
  * **每一档都用该档真实的键数重算行宽再判定**——6 键的预算不会拿去判 5 键的形态，所以放得下 5 键的窄窗
  * 不会被误判成还得继续降级。两档都放不下时停在最后一档、不再隐藏入口（「入口恒定齐全」），键行由横向滚动兜底。
  */
 internal fun playerBottomKeysForWidth(
     widthDp: Float,
-    showLabels: Boolean,
+    expandedHitTargets: Boolean,
     /** 预计结束时刻是否存在（时长未知 / 直播 → false，不占位，也就不需要为它让宽） */
     hasEndTime: Boolean,
     spec: PlayerControlSpec,
 ): List<PlayerBottomKey> {
     fun fits(keys: List<PlayerBottomKey>): Boolean =
-        spec.bottomRowWidthDp(showLabels, hasEndTime, keys.size) + spec.toolRowPaddingDp * 2f <=
-            widthDp
+        spec.bottomRowWidthDp(expandedHitTargets, hasEndTime, keys.size) +
+            spec.toolRowPaddingDp * 2f <= widthDp
 
     return PLAYER_BOTTOM_KEY_TIERS.firstOrNull { keys -> fits(keys) }
         ?: PLAYER_BOTTOM_KEY_TIERS.last()
@@ -1130,12 +1116,9 @@ fun PlayerControlOverlay(
      */
     val sidePanelInset =
         if (layout.hasSideContent && sidePanelExpanded) layout.sidePanelWidthDp.dp else 0.dp
-    /*
-     * W17 反馈⑤：工具区（右上 5 键 + 左下 5 键）是否在图标下加小字。
-     * Compact 一律只留图标；全屏 / 宽度 ≥600dp / 平板·折叠显示；非全屏手机形态（窄屏）只留图标。
-     */
-    val toolLabelsVisible =
-        playerToolLabelsVisible(
+    /* 2.0.6 P02：主控制层纯图标；该判据只保留全屏 / Pad 的原扩展触摸框。 */
+    val toolKeysExpanded =
+        playerToolKeysExpanded(
             isFullscreen = isFullscreen,
             widthDp = layout.windowWidthDp.toFloat(),
             formFactor = layout.formFactor,
@@ -1156,8 +1139,8 @@ fun PlayerControlOverlay(
         playerChromeVisible(controlsVisible = controls.visible, panelOpen = panelOpen)
     /** 底栏实测高度（px）：由控制层回传，提示条 / 抽屉垫层按它让位 */
     var bottomBarHeightPx by remember { mutableIntStateOf(0) }
-    val bottomBar: @Composable (Modifier, Brush?, PlayerControlSpec) -> Unit =
-        { barModifier, scrim, spec ->
+    val bottomBar: @Composable (Modifier, Brush?, PlayerControlSpec, Boolean) -> Unit =
+        { barModifier, scrim, spec, topAligned ->
             PlayerBottomBar(
                 positionMs = displayPositionMs,
                 durationMs = runtime.duration,
@@ -1168,7 +1151,6 @@ fun PlayerControlOverlay(
                 trickplayVersion = uiState.trickplayVersion,
                 trickplayFrameAt = trickplayFrameAt,
                 speed = runtime.speed,
-                sleepActive = sleepState.active,
                 progressStatusText = progressStatusText,
                 subtitleEnabled = hasSelectedTrack(runtime.tracks, C.TRACK_TYPE_TEXT),
                 decodeActive =
@@ -1176,17 +1158,16 @@ fun PlayerControlOverlay(
                         settingsController.state.backend == PlayerViewModel.PLAYER_BACKEND_MPV,
                 repeatActive = playerRepeatActive(runtime.repeatMode, runtime.shuffleEnabled),
                 spec = spec,
-                // W67b：结束时间进了工具行——窄窗按宽度预算省略解码键，优先保证 1× + 结束时间完整
+                // 结束时间进了工具行——窄窗按宽度预算省略解码键，优先保证结束时间完整
                 bottomKeys =
                     playerBottomKeysForWidth(
                         widthDp = (layout.windowWidthDp - sidePanelInset.value).coerceAtLeast(0f),
-                        showLabels = toolLabelsVisible,
+                        expandedHitTargets = toolKeysExpanded,
                         hasEndTime = endTimeText != null,
                         spec = spec,
                     ),
                 isFullscreen = isFullscreen,
-                // W17：入口恒定齐全；文字只在窄屏以外的形态出现
-                showLabels = toolLabelsVisible,
+                expandedHitTargets = toolKeysExpanded,
                 onSeek = onSeekRequest,
                 onSeekFraction = onSeekFractionRequest,
                 onScrubStart = { controls.show() },
@@ -1199,6 +1180,7 @@ fun PlayerControlOverlay(
                 onToggleFullscreen = onToggleFullscreen,
                 scrim = scrim,
                 modifier = barModifier,
+                topAligned = topAligned,
                 onHeightChanged = { heightPx ->
                     onBottomBarHeight(heightPx)
                     // 提示条按这条实测高度让位（2.0.3 Bug 10）
@@ -1245,7 +1227,7 @@ fun PlayerControlOverlay(
             // W4-T8e：SyncPlay 入口（画面之后、设置之前；服务器不支持时整颗键隐藏）
             syncPlayAvailable = syncPlayEntryAvailable,
             onOpenSyncPlay = { navigatePanel(PlayerPanel.SyncPlay) },
-            showLabels = toolLabelsVisible,
+            expandedHitTargets = toolKeysExpanded,
         )
     }
 
@@ -1424,6 +1406,7 @@ fun PlayerControlOverlay(
                             onClick = { controls.setLock(true) },
                             size = spec.toolKeySizeDp.dp,
                             iconSize = spec.iconSizeDp.dp,
+                            iconOnly = true,
                             modifier =
                                 Modifier.align(Alignment.CenterEnd)
                                     // 选集侧栏展开时跟着让出侧栏宽度（2.0.3 Bug 10：不让就被玻璃盖住）
@@ -1441,6 +1424,7 @@ fun PlayerControlOverlay(
                                     .padding(end = sidePanelInset),
                                 bottomScrim,
                                 spec,
+                                false,
                             )
                         }
                     }
@@ -1560,7 +1544,12 @@ fun PlayerControlOverlay(
                 modifier =
                     Modifier.fillMaxSize().padding(top = videoHeight).background(colors.surfaceDim)
             ) {
-                bottomBar(Modifier.fillMaxWidth(), null, spec)
+                bottomBar(
+                    Modifier.fillMaxWidth(),
+                    null,
+                    spec,
+                    true,
+                )
                 PlayerBottomContent(
                     entries = runtime.queueEntries,
                     currentIndex = runtime.currentIndex,
@@ -1786,10 +1775,9 @@ fun PlayerControlOverlay(
 // ---------- 顶部 ----------
 
 /**
- * 覆盖层文本徽标（W14 抽共用组件）：顶栏「清晰度」与左下「倍率」共用同一条样式规则—— labelSmall 字号 + Xs 圆角（8dp）+ 1dp OutlineVariant 描边 +
- * 水平 Space2 / 垂直 2dp 内边距。
+ * 覆盖层文本徽标：顶栏清晰度沿用 labelSmall 字号 + Xs 圆角（8dp）+ 1dp OutlineVariant 描边 + 水平 Space2 / 垂直 2dp 内边距。
  *
- * 底色交给所在遮罩（顶栏 / 底栏渐隐），徽标本身不铺色块；**纯展示**，不含任何点击行为。 两处样式必须同源（W14 起 1× 徽标对齐清晰度徽标），内联两份会漂移。
+ * 底色交给顶栏渐隐，徽标本身不铺色块；**纯展示**，不含任何点击行为。
  */
 @Composable
 private fun PlayerOverlayBadge(text: String, modifier: Modifier = Modifier) {
@@ -1857,6 +1845,7 @@ private fun PlayerTopBar(
             iconRes = CoreR.drawable.ic_arrow_left,
             contentDescription = stringResource(PlayerR.string.player_controls_exit),
             onClick = onBack,
+            iconOnly = true,
         )
         Spacer(Modifier.width(CinefinSpacing.Space1))
         /*
@@ -1892,13 +1881,35 @@ private fun PlayerTopBar(
 
 // ---------- 中央 ----------
 
+/** 主控制层的纯图标绘制：深色轮廓只贴着矢量边缘，不生成方形底或控件外框。 */
+@Composable
+private fun OutlinedPlayerIcon(
+    painter: Painter,
+    tint: Color,
+    iconSize: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val outline = LocalCinefinColors.current.scrim.copy(alpha = 0.94f)
+    Box(modifier = modifier.size(iconSize + 2.dp), contentAlignment = Alignment.Center) {
+        Icon(
+            painter = painter,
+            contentDescription = null,
+            tint = outline,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Icon(
+            painter = painter,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
 /**
- * 主播放键（W17 反馈④：与其它覆盖键统一到同一套玻璃底 / 描边语言）。
+ * 主播放键（2.0.6 P02 纯图标样式）。
  *
- * 「玻璃底（[CinefinTokens.PlayerGlassAlpha]）+ 1dp `glassBorder` 描边 + OnSurface 图标」，只靠尺寸（56/70dp）与圆角（Xl）
- * 保持主行动辨识度。中央五键与右缘锁定键一样**保持纯图标，不加文字**。
- *
- * [buffering] = true 时图标位换成同色转圈：全屏唯一的那一个加载图标就落在这里（W11 反馈⑤）， 键本身仍可点（缓冲中卡住时照样能暂停）。
+ * 只靠尺寸（56/70dp）保持主行动辨识度；深色轮廓贴住矢量边缘，按压缩放、聚焦圆环保留反馈。 [buffering] = true 时图标位换成同色转圈，键本身仍可点。
  */
 @Composable
 internal fun PlayerPlayKey(
@@ -1938,26 +1949,15 @@ internal fun PlayerPlayKey(
                     scaleX = scale
                     scaleY = scale
                 }
-                .clip(CinefinShapes.Xl)
-                .background(
-                    colors.scrim.copy(
-                        alpha =
-                            if (pressed) CinefinTokens.PlayerGlassPressedAlpha
-                            else CinefinTokens.PlayerGlassAlpha
-                    )
-                )
-                .border(
-                    1.dp,
-                    colors.glassBorder,
-                    CinefinShapes.Xl,
-                )
-                .then(
+                .drawBehind {
                     if (focused) {
-                        Modifier.border(2.dp, colors.onSurface.copy(alpha = 0.6f), CinefinShapes.Xl)
-                    } else {
-                        Modifier
+                        drawCircle(
+                            color = colors.aurora1.copy(alpha = 0.72f),
+                            radius = this.size.minDimension / 2f - 1.dp.toPx(),
+                            style = Stroke(width = 1.5.dp.toPx()),
+                        )
                     }
-                )
+                }
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,
@@ -1976,19 +1976,19 @@ internal fun PlayerPlayKey(
         } else {
             Crossfade(
                 targetState = isPlaying,
-                modifier = Modifier.size(size * 0.45f),
+                modifier = Modifier.size(size * 0.45f + 2.dp),
                 animationSpec = tween(150),
                 label = "playerPlayIcon",
             ) { playing ->
-                Icon(
+                OutlinedPlayerIcon(
                     painter =
                         painterResource(
                             if (playing) CoreR.drawable.ic_pause else CoreR.drawable.ic_play
                         ),
-                    contentDescription = null,
                     tint = colors.onSurface,
+                    iconSize = size * 0.45f,
                     modifier =
-                        Modifier.fillMaxSize().graphicsLayer {
+                        Modifier.graphicsLayer {
                             scaleX = iconScale.value
                             scaleY = iconScale.value
                         },
@@ -2054,7 +2054,7 @@ private fun PlayerCenterCluster(
     }
 }
 
-/** 次级传输键（±10s / 上下集）：玻璃圆底 + OnSurface 图标（§8.7 覆盖层次级键）， 按压缩放、键盘焦点描边，默认命中区 46dp。 */
+/** 次级传输键：复用主控制层纯图标样式，尺寸与命中区和原玻璃圆底版本一致。 */
 @Composable
 private fun PlayerTransportButton(
     iconRes: Int,
@@ -2062,66 +2062,21 @@ private fun PlayerTransportButton(
     onClick: () -> Unit,
     size: Dp = 46.dp,
 ) {
-    val colors = LocalCinefinColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val focused by interactionSource.collectIsFocusedAsState()
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier =
-            Modifier.size(size)
-                .graphicsLayer {
-                    val scale = if (pressed) 0.92f else 1f
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .clip(CinefinShapes.Full)
-                // 与其它覆盖键同一套玻璃底与描边（W12 反馈 A：更透 + 描边）
-                .background(
-                    colors.scrim.copy(
-                        alpha =
-                            if (pressed) CinefinTokens.PlayerGlassPressedAlpha
-                            else CinefinTokens.PlayerGlassAlpha
-                    )
-                )
-                .border(
-                    1.dp,
-                    colors.glassBorder,
-                    CinefinShapes.Full,
-                )
-                .then(
-                    if (focused) {
-                        // 2.0.2 D5 批②：焦点环属交互强调，归极光。
-                        Modifier.border(2.dp, colors.aurora1.copy(alpha = 0.6f), CinefinShapes.Full)
-                    } else {
-                        Modifier
-                    }
-                )
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    role = Role.Button,
-                    onClickLabel = contentDescription,
-                    onClick = onClick,
-                )
-                .semantics(mergeDescendants = true) {
-                    this.contentDescription = contentDescription
-                },
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            tint = colors.onSurface,
-            modifier = Modifier.size(22.dp),
-        )
-    }
+    PlayerIconButton(
+        iconRes = iconRes,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        size = size,
+        iconSize = 22.dp,
+        iconOnly = true,
+    )
 }
 
 /**
  * 右上角 5 键（W12 终版布局，顺序固定）：画中画 · 睡眠 · 选集 · 画面 · 设置。
  *
- * 顺序表 [PLAYER_TOP_KEY_ORDER] 是这一版布局的验收点之一（用户明确「画面在选集与设置之间」），改顺序即回归。 键一律贴边玻璃框（W12 反馈
- * A：更透、更小、带描边）；W17 反馈⑤起宽屏在全屏 / 宽度充足时于图标下加 10sp 小字，窄屏与 Compact 仍只留图标。
+ * 顺序表 [PLAYER_TOP_KEY_ORDER] 是这一版布局的验收点之一（用户明确「画面在选集与设置之间」），改顺序即回归。 2.0.6 P02 起全部使用
+ * 贴轮廓深色描边的纯图标；宽屏只保留原扩展命中框，不再显示小字。
  */
 @Composable
 private fun PlayerToolCluster(
@@ -2138,8 +2093,8 @@ private fun PlayerToolCluster(
     syncPlayAvailable: Boolean = false,
     onOpenSyncPlay: () -> Unit = {},
     queueDescription: String,
-    /** W17 反馈⑤：是否在图标下加小字（窄屏 / Compact 为 false） */
-    showLabels: Boolean = false,
+    /** 2.0.6 P02：只保留 W17 的扩展命中框，不再绘制图标下小字。 */
+    expandedHitTargets: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -2156,12 +2111,8 @@ private fun PlayerToolCluster(
                             contentDescription =
                                 stringResource(PlayerR.string.player_controls_label_pip),
                             onClick = onPip,
-                            label =
-                                if (showLabels) {
-                                    stringResource(PlayerR.string.player_controls_label_pip)
-                                } else {
-                                    null
-                                },
+                            expandedHitTarget = expandedHitTargets,
+                            iconOnly = true,
                         )
                     }
                 PlayerTopKey.Sleep ->
@@ -2171,12 +2122,8 @@ private fun PlayerToolCluster(
                             stringResource(PlayerR.string.player_controls_label_sleep),
                         selected = sleepActive,
                         onClick = onSleep,
-                        label =
-                            if (showLabels) {
-                                stringResource(PlayerR.string.player_controls_label_sleep)
-                            } else {
-                                null
-                            },
+                        expandedHitTarget = expandedHitTargets,
+                        iconOnly = true,
                     )
                 PlayerTopKey.Episode ->
                     PlayerIconButton(
@@ -2184,12 +2131,8 @@ private fun PlayerToolCluster(
                         contentDescription = queueDescription,
                         selected = queueActive,
                         onClick = onOpenQueue,
-                        label =
-                            if (showLabels) {
-                                stringResource(PlayerR.string.player_controls_episodes)
-                            } else {
-                                null
-                            },
+                        expandedHitTarget = expandedHitTargets,
+                        iconOnly = true,
                     )
                 PlayerTopKey.Aspect ->
                     PlayerIconButton(
@@ -2197,12 +2140,8 @@ private fun PlayerToolCluster(
                         contentDescription = stringResource(PlayerR.string.player_controls_aspect),
                         selected = aspectActive,
                         onClick = onOpenAspect,
-                        label =
-                            if (showLabels) {
-                                stringResource(PlayerR.string.player_controls_label_aspect)
-                            } else {
-                                null
-                            },
+                        expandedHitTarget = expandedHitTargets,
+                        iconOnly = true,
                     )
                 PlayerTopKey.Settings ->
                     PlayerIconButton(
@@ -2210,26 +2149,17 @@ private fun PlayerToolCluster(
                         contentDescription =
                             stringResource(PlayerR.string.player_controls_settings),
                         onClick = onOpenSettings,
-                        label =
-                            if (showLabels) {
-                                stringResource(PlayerR.string.player_controls_label_settings)
-                            } else {
-                                null
-                            },
+                        expandedHitTarget = expandedHitTargets,
+                        iconOnly = true,
                     )
                 PlayerTopKey.SyncPlay ->
                     if (syncPlayAvailable) {
                         PlayerIconButton(
-                            // 定稿：暂用最相近的同步类图标（全仓无 ic_sync / ic_group），待图标批次补 K1 重绘
-                            iconRes = CoreR.drawable.ic_repeat,
+                            iconRes = PlayerR.drawable.ic_player_sync,
                             contentDescription = stringResource(PlayerR.string.player_sync_label),
                             onClick = onOpenSyncPlay,
-                            label =
-                                if (showLabels) {
-                                    stringResource(PlayerR.string.player_sync_label)
-                                } else {
-                                    null
-                                },
+                            expandedHitTarget = expandedHitTargets,
+                            iconOnly = true,
                         )
                     }
             }
@@ -2461,11 +2391,10 @@ private fun ErrorActionButton(
 // ---------- 底部 ----------
 
 /**
- * 底栏（W12 终版布局 + W17 文字化）：进度条一行（当前时间 · 进度条 · 总时长）+ 左下工具行 + 右下全屏键。
+ * 底栏（2.0.6 P02 纯图标布局）：进度条一行（当前时间 · 进度条 · 总时长）+ 左下工具行 + 右下结束时刻 / 全屏键。
  *
- * 左下工具行（W17 用户确认，W4-T23 删码率键，2.0.3 加播放顺序）：**入口恒定齐全**（音轨 · 字幕 · 倍速 · 解码 · 详细信息 · 播放顺序）， 1×
- * 徽标固定在键行右侧；[showLabels] = true（全屏 / 宽度充足 / 平板）时在图标下加 10sp 小字， 窄屏与 Compact 只留图标。倍速键只显示图标，当前值由 1×
- * 徽标（纯展示、不可点击）显示。 右下角全屏键**保持纯图标**，与工具行不重叠。
+ * 左下入口恒定齐全（音轨 · 字幕 · 倍速 · 解码 · 详细信息 · 播放顺序），全部只留图标。当前倍率进入倍速键无障碍描述；右下不再重复 1× 徽标或睡眠文字。整个进度 /
+ * 工具区从原底部留白回收 8dp，可见控件与命中节点仍是同一布局。
  */
 @Composable
 private fun PlayerBottomBar(
@@ -2479,7 +2408,6 @@ private fun PlayerBottomBar(
     trickplayVersion: Int,
     trickplayFrameAt: (Long) -> Bitmap?,
     speed: Float,
-    sleepActive: Boolean,
     progressStatusText: String?,
     /** 字幕键激活态（改在进度条下方这一行，W12 终版布局） */
     subtitleEnabled: Boolean,
@@ -2489,11 +2417,11 @@ private fun PlayerBottomBar(
     repeatActive: Boolean,
     /** 版式规格（W12 反馈 A）：窄屏整体收一档 */
     spec: PlayerControlSpec,
-    /** W67b：本行实际渲染的左下工具键（窄窗省略解码键，给 1× + 预计结束时刻让位） */
+    /** 本行实际渲染的左下工具键（窄窗省略解码键，给预计结束时刻让位） */
     bottomKeys: List<PlayerBottomKey>,
     isFullscreen: Boolean,
-    /** W17 反馈⑤：是否在 5 键图标下加小字（窄屏 / Compact 只留图标） */
-    showLabels: Boolean = false,
+    /** 保留 W17 的扩展命中框；文字始终不渲染。 */
+    expandedHitTargets: Boolean = false,
     onSeek: (Long) -> Unit,
     /** W73（#7）：时长未知窗口的拖动比例（进度条就绪后按真实时长换算落点） */
     onSeekFraction: (Float) -> Unit = {},
@@ -2511,6 +2439,8 @@ private fun PlayerBottomBar(
     modifier: Modifier = Modifier,
     /** 实测高度回传给命中区，保证触摸分区与控件实高一致（§9 踩坑） */
     onHeightChanged: (Int) -> Unit = {},
+    /** 普通 / 竖屏底栏贴父布局底部；折叠下屏从顶部顺排，需要改用顶部留白完成同样的 8dp 下移。 */
+    topAligned: Boolean = false,
 ) {
     val colors = LocalCinefinColors.current
     // W67b：结束时刻压在亮画面上——按 Lumen Meta 阴影描边保证可读（§8.7 播放器控件）
@@ -2521,7 +2451,23 @@ private fun PlayerBottomBar(
                 .fillMaxWidth()
                 .onSizeChanged { onHeightChanged(it.height) }
                 .then(if (scrim != null) Modifier.background(scrim) else Modifier)
-                .padding(bottom = CinefinSpacing.Space3)
+                .padding(
+                    top =
+                        if (topAligned) {
+                            PLAYER_BOTTOM_CONTROLS_DOWN_SHIFT
+                        } else {
+                            0.dp
+                        },
+                    bottom =
+                        if (topAligned) {
+                            CinefinSpacing.Space3
+                        } else {
+                            maxOf(
+                                CinefinSpacing.Space3 - PLAYER_BOTTOM_CONTROLS_DOWN_SHIFT,
+                                0.dp,
+                            )
+                        },
+                )
     ) {
         /*
          * 进度条一行（W12 终版布局）：左 = 当前时间、中 = 进度条（保留流光渐变）、右 = 总时长——三者同一条线。
@@ -2573,8 +2519,7 @@ private fun PlayerBottomBar(
         Spacer(Modifier.height(CinefinSpacing.Space1))
 
         /*
-         * 进度条下方（W13 方案 A 起分级显示）：全屏 / 宽度充足 = 全部键（音轨 · 字幕 · 倍率 · 解码 · 详细信息 · 播放顺序）+ 1×；
-         * 非全屏窄窗按宽度预算省「解码」（音轨 · 字幕 · 倍率 · 详细信息 · 播放顺序 + 1×），码率在设置页。右下恒为全屏键。
+         * 进度条下方（2.0.6 P02）：全屏 / 宽度充足 = 全部键，窄窗按宽度预算省「解码」；右下只留结束时刻和全屏键。
          * 行内横向可滚：窗口再窄也只是多滑一下，不会把键挤出屏幕（W12 反馈 A + W11 反馈⑧ 的兜底）。
          */
         Row(
@@ -2591,8 +2536,7 @@ private fun PlayerBottomBar(
                 horizontalArrangement = Arrangement.spacedBy(spec.keyGapDp.dp),
                 modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             ) {
-                // W17：宽窗 5 键齐全（showLabels 只控制图标下的小字）；W67b：窄窗按宽度预算省略解码键，
-                // 把宽度让给右侧固定的「1× · 预计结束时刻」；行内仍可横滑，不挤不重叠。
+                // 宽窗保留扩展命中框但不加字；窄窗按宽度预算省略解码键，把宽度让给右侧固定的结束时刻。
                 bottomKeys.forEach { key ->
                     when (key) {
                         PlayerBottomKey.Audio ->
@@ -2603,12 +2547,8 @@ private fun PlayerBottomBar(
                                 onClick = onAudio,
                                 size = spec.toolKeySizeDp.dp,
                                 iconSize = spec.iconSizeDp.dp,
-                                label =
-                                    if (showLabels) {
-                                        stringResource(PlayerR.string.player_controls_label_audio)
-                                    } else {
-                                        null
-                                    },
+                                expandedHitTarget = expandedHitTargets,
+                                iconOnly = true,
                             )
                         PlayerBottomKey.Subtitle ->
                             PlayerIconButton(
@@ -2619,31 +2559,27 @@ private fun PlayerBottomBar(
                                 onClick = onSubtitle,
                                 size = spec.toolKeySizeDp.dp,
                                 iconSize = spec.iconSizeDp.dp,
-                                label =
-                                    if (showLabels) {
-                                        stringResource(
-                                            PlayerR.string.player_controls_label_subtitle
-                                        )
-                                    } else {
-                                        null
-                                    },
+                                expandedHitTarget = expandedHitTargets,
+                                iconOnly = true,
                             )
-                        // 倍率键：W13 反馈②起**只显示图标**，宽度与其它图标键一致；当前倍率由右侧的 1× 徽标显示（唯一倍速入口）
+                        // 唯一倍速入口；当前倍率进入读屏描述，不再重复显示右侧徽标。
                         PlayerBottomKey.Speed ->
                             PlayerIconButton(
                                 iconRes = PlayerR.drawable.ic_player_speed,
                                 contentDescription =
-                                    stringResource(PlayerR.string.player_controls_label_speed),
+                                    playerSpeedControlDescription(
+                                        label =
+                                            stringResource(
+                                                PlayerR.string.player_controls_label_speed
+                                            ),
+                                        speed = speed,
+                                    ),
                                 selected = speed != 1f,
                                 onClick = onSpeed,
                                 size = spec.toolKeySizeDp.dp,
                                 iconSize = spec.iconSizeDp.dp,
-                                label =
-                                    if (showLabels) {
-                                        stringResource(PlayerR.string.player_controls_label_speed)
-                                    } else {
-                                        null
-                                    },
+                                expandedHitTarget = expandedHitTargets,
+                                iconOnly = true,
                             )
                         PlayerBottomKey.Decode ->
                             PlayerIconButton(
@@ -2654,12 +2590,8 @@ private fun PlayerBottomBar(
                                 onClick = onDecode,
                                 size = spec.toolKeySizeDp.dp,
                                 iconSize = spec.iconSizeDp.dp,
-                                label =
-                                    if (showLabels) {
-                                        stringResource(PlayerR.string.player_controls_label_decode)
-                                    } else {
-                                        null
-                                    },
+                                expandedHitTarget = expandedHitTargets,
+                                iconOnly = true,
                             )
                         PlayerBottomKey.Info ->
                             PlayerIconButton(
@@ -2669,12 +2601,8 @@ private fun PlayerBottomBar(
                                 onClick = onInfo,
                                 size = spec.toolKeySizeDp.dp,
                                 iconSize = spec.iconSizeDp.dp,
-                                label =
-                                    if (showLabels) {
-                                        stringResource(PlayerR.string.player_controls_label_details)
-                                    } else {
-                                        null
-                                    },
+                                expandedHitTarget = expandedHitTargets,
+                                iconOnly = true,
                             )
                         // 2.0.3：播放顺序（顺序 / 列表循环 / 单集循环 / 随机）唯一的播放中入口；
                         // 当前档位在面板里看，键上只用激活态表达「不是顺序播放」。图标沿用全仓唯一的 ic_repeat（无随机 / 单集图标）。
@@ -2687,22 +2615,13 @@ private fun PlayerBottomBar(
                                 onClick = onRepeat,
                                 size = spec.toolKeySizeDp.dp,
                                 iconSize = spec.iconSizeDp.dp,
-                                label =
-                                    if (showLabels) {
-                                        stringResource(PlayerR.string.player_controls_repeat)
-                                    } else {
-                                        null
-                                    },
+                                expandedHitTarget = expandedHitTargets,
+                                iconOnly = true,
                             )
                     }
                 }
             }
-            /*
-             * W13 反馈③ + W14 微调：当前倍率作为**纯展示徽标**固定在键行右侧，不可点击（倍速入口只有倍率图标键）。
-             * W67b：1× 徽标与预计结束时刻**固定在键行外**（不参与横滑）——两个一起保证结束时间在最窄窗口也完整可见。
-             */
-            Spacer(Modifier.width(CinefinSpacing.Space2))
-            PlayerSpeedBadge(speed = speed)
+            // 右下只保留预计结束时刻与全屏键；结束时刻固定在键行外，不参与横滑。
             if (endTimeText != null) {
                 Spacer(Modifier.width(CinefinSpacing.Space2))
                 Text(
@@ -2711,15 +2630,6 @@ private fun PlayerBottomBar(
                     color = colors.onSurface,
                     maxLines = 1,
                     softWrap = false,
-                )
-            }
-            if (sleepActive) {
-                Spacer(Modifier.width(CinefinSpacing.Space1))
-                Text(
-                    text = stringResource(PlayerR.string.player_controls_label_sleep),
-                    style = MaterialTheme.typography.labelSmall,
-                    // 2.0.2 D5 批②：睡眠定时属激活态强调，归极光（与视频页睡眠定时图标同口径）。
-                    color = colors.aurora1,
                 )
             }
             Spacer(Modifier.width(CinefinSpacing.Space2))
@@ -2742,26 +2652,9 @@ private fun PlayerBottomBar(
                 onClick = onToggleFullscreen,
                 size = spec.toolKeySizeDp.dp,
                 iconSize = spec.iconSizeDp.dp,
+                iconOnly = true,
             )
         }
-    }
-}
-
-/**
- * 当前倍率徽标（W13 反馈③新增；W14 起改为**纯展示**）：固定在「详细信息」控件右侧，与顶栏清晰度徽标共用 [PlayerOverlayBadge] 的同一条样式规则（同字号 / 圆角
- * / 描边 / 内边距），不再有玻璃键框与点击行为。
- *
- * 倍速入口只有左下角的倍率图标键一个，这里只负责把当前值显示出来（随倍率变化）；语音提示仍带「倍速」前缀（如“倍速 1.5×”）。
- */
-@Composable
-private fun PlayerSpeedBadge(speed: Float, modifier: Modifier = Modifier) {
-    val label = formatSpeed(speed)
-    val entry = stringResource(PlayerR.string.player_controls_label_speed)
-    Box(
-        modifier =
-            modifier.semantics(mergeDescendants = true) { contentDescription = "$entry $label" }
-    ) {
-        PlayerOverlayBadge(text = label)
     }
 }
 
@@ -2769,8 +2662,7 @@ private fun PlayerSpeedBadge(speed: Float, modifier: Modifier = Modifier) {
  * 小窗（Compact）的工具行：小窗既没有右上角 5 键、也没有进度条下 5 键的位置， 因此用一个横向可滚的小键行把全部入口兜住——一个功能一个入口、功能不缩水，
  * 窗口再窄也只是多滑一下（W11 反馈⑧：不靠隐藏修复；W12 补 解码 新入口；码率 W4-T23 起只在设置页）。
  *
- * W17 起 Compact 骨架一律**只留图标、不加文字**（键行已横向可滚）；入口恒定齐全，「解码」不再从这一行消失（设置面板里的兜底入口已按用户确认移除）。
- * 倍率键只显示图标，当前值由「详细信息」右侧的 1× 徽标显示（纯展示，W14）。
+ * Compact 骨架一律只留纯图标（键行已横向可滚）；入口恒定齐全，当前倍率进入倍速键无障碍描述。
  */
 @Composable
 internal fun PlayerCompactToolKeys(
@@ -2780,7 +2672,7 @@ internal fun PlayerCompactToolKeys(
     /** 2.0.3：播放顺序是否不是「顺序播放」（列表循环 / 单集循环 / 随机） */
     repeatActive: Boolean,
     isPipSupported: Boolean,
-    /** 当前倍率：1× 徽标显示的值（倍速入口只有倍率图标键） */
+    /** 当前倍率：只进入倍速键无障碍描述，不再渲染 1× 徽标 */
     speed: Float,
     onOpenSubtitle: () -> Unit,
     onOpenAudio: () -> Unit,
@@ -2799,12 +2691,13 @@ internal fun PlayerCompactToolKeys(
     syncPlayAvailable: Boolean = false,
     onOpenSyncPlay: () -> Unit = {},
 ) {
-    // 顺序与画面区版式同源：音轨 · 字幕 · 倍率 · 解码 · 详细信息 + 1×，其余入口跟在后面
+    // 顺序与画面区版式同源：音轨 · 字幕 · 倍率 · 解码 · 详细信息，其余入口跟在后面
     PlayerIconButton(
         iconRes = CoreR.drawable.ic_speaker,
         contentDescription = stringResource(PlayerR.string.select_audio_track),
         onClick = onOpenAudio,
         size = 40.dp,
+        iconOnly = true,
     )
     PlayerIconButton(
         iconRes = CoreR.drawable.ic_closed_caption,
@@ -2812,14 +2705,20 @@ internal fun PlayerCompactToolKeys(
         selected = subtitleEnabled,
         onClick = onOpenSubtitle,
         size = 40.dp,
+        iconOnly = true,
     )
-    // 倍率键：W13 反馈②起只显示图标（与其它键同宽）；当前值由「详细信息」右侧的 1× 徽标显示（唯一倍速入口）
+    // 唯一倍速入口：图标只表达功能，当前值进入无障碍描述。
     PlayerIconButton(
         iconRes = PlayerR.drawable.ic_player_speed,
-        contentDescription = stringResource(PlayerR.string.player_controls_label_speed),
+        contentDescription =
+            playerSpeedControlDescription(
+                label = stringResource(PlayerR.string.player_controls_label_speed),
+                speed = speed,
+            ),
         selected = speed != 1f,
         onClick = onSpeed,
         size = 40.dp,
+        iconOnly = true,
     )
     PlayerIconButton(
         iconRes = PlayerR.drawable.ic_player_decode,
@@ -2827,12 +2726,14 @@ internal fun PlayerCompactToolKeys(
         selected = decodeActive,
         onClick = onOpenDecode,
         size = 40.dp,
+        iconOnly = true,
     )
     PlayerIconButton(
         iconRes = PlayerR.drawable.ic_player_info,
         contentDescription = stringResource(PlayerR.string.player_controls_label_info),
         onClick = onOpenInfo,
         size = 40.dp,
+        iconOnly = true,
     )
     // 2.0.3：播放顺序（与画面区底栏同序，排在「详细信息」之后）
     PlayerIconButton(
@@ -2841,20 +2742,21 @@ internal fun PlayerCompactToolKeys(
         selected = repeatActive,
         onClick = onOpenRepeat,
         size = 40.dp,
+        iconOnly = true,
     )
-    // 1× 徽标：贴在「详细信息」右侧（W13 反馈③；W14 起纯展示、不可点）
-    PlayerSpeedBadge(speed = speed)
     PlayerIconButton(
         iconRes = PlayerR.drawable.ic_player_sleep,
         contentDescription = stringResource(PlayerR.string.player_controls_label_sleep),
         onClick = onSleep,
         size = 40.dp,
+        iconOnly = true,
     )
     PlayerIconButton(
         iconRes = CoreR.drawable.ic_playlist,
         contentDescription = stringResource(PlayerR.string.player_controls_queue),
         onClick = onOpenQueue,
         size = 40.dp,
+        iconOnly = true,
     )
     PlayerIconButton(
         iconRes = CoreR.drawable.ic_aspect,
@@ -2862,14 +2764,16 @@ internal fun PlayerCompactToolKeys(
         selected = aspectActive,
         onClick = onOpenAspect,
         size = 40.dp,
+        iconOnly = true,
     )
     // W4-T8e：小窗工具行与画面区同序——SyncPlay 在画面之后、设置之前
     if (syncPlayAvailable) {
         PlayerIconButton(
-            iconRes = CoreR.drawable.ic_repeat,
+            iconRes = PlayerR.drawable.ic_player_sync,
             contentDescription = stringResource(PlayerR.string.player_sync_label),
             onClick = onOpenSyncPlay,
             size = 40.dp,
+            iconOnly = true,
         )
     }
     PlayerIconButton(
@@ -2877,6 +2781,7 @@ internal fun PlayerCompactToolKeys(
         contentDescription = stringResource(PlayerR.string.player_controls_label_settings),
         onClick = onOpenSettings,
         size = 40.dp,
+        iconOnly = true,
     )
     if (isPipSupported) {
         PlayerIconButton(
@@ -2884,6 +2789,7 @@ internal fun PlayerCompactToolKeys(
             contentDescription = stringResource(PlayerR.string.player_controls_label_pip),
             onClick = onPip,
             size = 40.dp,
+            iconOnly = true,
         )
     }
     PlayerIconButton(
@@ -2891,6 +2797,7 @@ internal fun PlayerCompactToolKeys(
         contentDescription = stringResource(PlayerR.string.player_controls_lock),
         onClick = onLock,
         size = 40.dp,
+        iconOnly = true,
     )
 }
 
@@ -3290,23 +3197,27 @@ internal fun PlayerIconButton(
     enabled: Boolean = true,
     /** 加载态：图标位置显示转圈，期间不可点 */
     loading: Boolean = false,
-    /** 错误态：图标转朱砂并压一层淡朱砂底 */
+    /** 错误态：图标转朱砂；默认面板样式另压一层淡朱砂底，主控制层纯图标只改色。 */
     error: Boolean = false,
     /** 激活徽标：右上角极光小点，表示"有内容 / 需注意"（2.0.2 D5 批②） */
     badge: Boolean = false,
     /** 是否使用覆盖层玻璃底：画面上的按钮用玻璃（§8.7），实体面板内的按钮保持透明 */
     glass: Boolean = true,
-    /** W17 反馈⑤：非空时在图标下加一行 10sp 小字（工具区专用）； null = 纯图标键（中央五键 / 锁定键 / 全屏键 / 小窗工具行都用它）。 */
-    label: String? = null,
+    /** 2.0.6 P02：保留 W17 的扩展触摸框，但不绘制文字。 */
+    expandedHitTarget: Boolean = false,
+    /** 主控制层纯图标：无方形底 / 外框，只给图标本身加深色轮廓。面板继续使用默认玻璃样式。 */
+    iconOnly: Boolean = false,
 ) {
     val colors = LocalCinefinColors.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val focused by interactionSource.collectIsFocusedAsState()
     val shape = CinefinShapes.Button
-    val keyWidth = if (label != null) size + PLAYER_TOOL_KEY_LABEL_WIDTH_EXTRA_DP.dp else size
-    val keyHeight = if (label != null) size + PLAYER_TOOL_KEY_LABEL_HEIGHT_EXTRA_DP.dp else size
-    val drawnIconSize = if (label != null) iconSize * 0.82f else iconSize
+    val keyWidth =
+        if (expandedHitTarget) size + PLAYER_TOOL_KEY_EXPANDED_WIDTH_EXTRA_DP.dp else size
+    val keyHeight =
+        if (expandedHitTarget) size + PLAYER_TOOL_KEY_EXPANDED_HEIGHT_EXTRA_DP.dp else size
+    val drawnIconSize = iconSize
 
     Box(
         contentAlignment = Alignment.Center,
@@ -3320,31 +3231,60 @@ internal fun PlayerIconButton(
                     // 禁用态整体降到 38%，与 Material 的禁用观感一致
                     alpha = if (enabled) 1f else colors.disabledAlpha
                 }
-                .clip(shape)
-                .background(
-                    when {
-                        error -> colors.error.copy(alpha = 0.16f)
-                        selected -> colors.aurora1.copy(alpha = CinefinTokens.MediaContainerAlpha)
-                        pressed -> colors.scrim.copy(alpha = CinefinTokens.PlayerGlassPressedAlpha)
-                        focused -> colors.stateHover
-                        glass -> colors.scrim.copy(alpha = CinefinTokens.PlayerGlassAlpha)
-                        else -> Color.Transparent
-                    }
-                )
-                // W12 反馈 A：所有控件外框加 1dp 描边（2.0.2 D5 批②：选中态描边归极光），未选中是极淡的月白
-                .border(
-                    1.dp,
-                    when {
-                        error -> colors.error.copy(alpha = 0.4f)
-                        selected -> colors.aurora1.copy(alpha = CinefinTokens.MediaOutlineAlpha)
-                        glass -> colors.glassBorder
-                        else -> Color.Transparent
-                    },
-                    shape,
-                )
                 .then(
-                    if (focused) Modifier.border(2.dp, colors.aurora1.copy(alpha = 0.6f), shape)
-                    else Modifier
+                    if (iconOnly) {
+                        Modifier.drawBehind {
+                            if (focused) {
+                                drawCircle(
+                                    color = colors.aurora1.copy(alpha = 0.72f),
+                                    radius = this.size.minDimension / 2f - 1.dp.toPx(),
+                                    style = Stroke(width = 1.5.dp.toPx()),
+                                )
+                            }
+                        }
+                    } else {
+                        Modifier.clip(shape)
+                            .background(
+                                when {
+                                    error -> colors.error.copy(alpha = 0.16f)
+                                    selected ->
+                                        colors.aurora1.copy(
+                                            alpha = CinefinTokens.MediaContainerAlpha
+                                        )
+                                    pressed ->
+                                        colors.scrim.copy(
+                                            alpha = CinefinTokens.PlayerGlassPressedAlpha
+                                        )
+                                    focused -> colors.stateHover
+                                    glass ->
+                                        colors.scrim.copy(alpha = CinefinTokens.PlayerGlassAlpha)
+                                    else -> Color.Transparent
+                                }
+                            )
+                            // 面板按钮继续沿用现有 1dp 外框；主控制层 iconOnly 不走这条分支。
+                            .border(
+                                1.dp,
+                                when {
+                                    error -> colors.error.copy(alpha = 0.4f)
+                                    selected ->
+                                        colors.aurora1.copy(alpha = CinefinTokens.MediaOutlineAlpha)
+                                    glass -> colors.glassBorder
+                                    else -> Color.Transparent
+                                },
+                                shape,
+                            )
+                            .then(
+                                if (focused) {
+                                    Modifier.border(
+                                        2.dp,
+                                        colors.aurora1.copy(alpha = 0.6f),
+                                        shape,
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    }
                 )
                 .clickable(
                     interactionSource = interactionSource,
@@ -3371,40 +3311,25 @@ internal fun PlayerIconButton(
                 strokeWidth = 2.dp,
             )
         } else {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
+            val iconTint =
+                when {
+                    error -> colors.error
+                    selected -> colors.aurora1
+                    else -> colors.onSurface
+                }
+            if (iconOnly) {
+                OutlinedPlayerIcon(
+                    painter = painterResource(iconRes),
+                    tint = iconTint,
+                    iconSize = drawnIconSize,
+                )
+            } else {
                 Icon(
                     painter = painterResource(iconRes),
                     contentDescription = null,
-                    tint =
-                        when {
-                            error -> colors.error
-                            selected -> colors.aurora1
-                            else -> colors.onSurface
-                        },
+                    tint = iconTint,
                     modifier = Modifier.size(drawnIconSize),
                 )
-                if (label != null) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = label,
-                        style =
-                            MaterialTheme.typography.labelSmall.copy(
-                                fontSize = PLAYER_TOOL_KEY_LABEL_FONT_SIZE_SP.sp,
-                                letterSpacing = 0.sp,
-                            ),
-                        color =
-                            when {
-                                error -> colors.error
-                                selected -> colors.aurora1
-                                else -> colors.onSurface
-                            },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
         if (badge && !loading) {
@@ -3518,6 +3443,10 @@ internal fun formatSpeed(speed: Float): String {
     // W78：档位文案与设置页「长按倍速」共用同一份实现（PlaybackSpeedOptions.label）
     return PlaybackSpeedOptions.label(speed)
 }
+
+/** 2.0.6 P02：右侧 1× 徽标移除后，当前倍率仍必须能被读屏获取。 */
+internal fun playerSpeedControlDescription(label: String, speed: Float): String =
+    "$label ${formatSpeed(speed)}"
 
 // ---------- 面板 ----------
 

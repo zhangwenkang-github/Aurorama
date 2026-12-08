@@ -14,7 +14,7 @@ import org.junit.Test
  * 两条约束容易在后续会话里被改回去，所以钉成断言：
  * 1. 进度条下方键行与右上角键行的**顺序**是多轮确认的布局（改顺序即回归）：音轨 · 字幕 · 倍率 · 解码 · 详细信息（W4-T23 删码率键）；2.0.3
  *    起末尾追加「播放顺序」，它是循环 / 随机唯一入口；
- * 2. 底栏一行（键 + 全屏键 + 1× 徽标）在窄窗里放不下时必须能靠横向滚动兜底，键尺寸不能比 W12 更大。
+ * 2. 2.0.6 P02 起主控制层只留纯图标；宽窗保留原扩展命中框，但不再绘制小字，右侧 1× 徽标也已移除。
  *
  * 2.0.1 定稿 §2 批② 起已播段改用 theme 层 `auroraGradient`（3 色等距，旧的「辅光蓝 <10%」双色渐变退役，对应断言随之删除， 渐变角度几何改由 `core`
  * 的 `AuroraGradientTest` 钉住）。
@@ -55,7 +55,7 @@ class PlayerControlLayoutTest {
 
     @Test
     fun bottomKeys_repeatIsLastSoPlayOrderSitsOnTheRightEnd() {
-        // 2.0.3：播放顺序是播放中随手切的控件，落在这行最右端（紧挨 1× 徽标），
+        // 2.0.3：播放顺序是播放中随手切的控件，落在左下工具行最右端，
         // 不再藏在「播放设置」面板里；设置面板里的重复入口已同时删除
         assertEquals(
             "「播放顺序」必须是左下键表最后一个",
@@ -108,10 +108,10 @@ class PlayerControlLayoutTest {
     }
 
     @Test
-    fun toolRow_fullscreenShowsLabels() {
+    fun toolRow_fullscreenKeepsExpandedHitTargets() {
         assertTrue(
-            "全屏时工具键加小字（验收⑤）",
-            playerToolLabelsVisible(
+            "全屏时纯图标仍保留原扩展命中框",
+            playerToolKeysExpanded(
                 isFullscreen = true,
                 widthDp = 411f,
                 formFactor = PlayerFormFactor.Phone,
@@ -121,15 +121,15 @@ class PlayerControlLayoutTest {
     }
 
     @Test
-    fun toolRow_windowedNarrowPhone_hidesLabelsButKeepsAllKeys() {
-        val showsLabels =
-            playerToolLabelsVisible(
+    fun toolRow_windowedNarrowPhone_usesCompactTargetsButKeepsAllKeys() {
+        val expandedHitTargets =
+            playerToolKeysExpanded(
                 isFullscreen = false,
                 widthDp = 411f,
                 formFactor = PlayerFormFactor.Phone,
             )
 
-        assertFalse("非全屏窄窗（手机形态 411dp）只留图标、不加文字（验收⑤）", showsLabels)
+        assertFalse("非全屏窄窗（手机形态 411dp）保留原紧凑命中框", expandedHitTargets)
         assertEquals(
             "窄屏仍保留全部入口（解码不再隐藏）",
             listOf(
@@ -145,11 +145,11 @@ class PlayerControlLayoutTest {
     }
 
     @Test
-    fun toolRow_wideNonFullscreenWindow_showsLabels() {
-        // Pad 5 平板横屏 ≈1280dp：即使没点全屏（侧栏展开态）也要加文字
+    fun toolRow_wideNonFullscreenWindow_keepsExpandedHitTargets() {
+        // Pad 5 平板横屏 ≈1280dp：即使没点全屏（侧栏展开态）也保留原扩展触摸区
         assertTrue(
-            "平板非全屏但宽度充足时加文字（验收⑤）",
-            playerToolLabelsVisible(
+            "平板非全屏但宽度充足时保留扩展命中框",
+            playerToolKeysExpanded(
                 isFullscreen = false,
                 widthDp = 1280f,
                 formFactor = PlayerFormFactor.Tablet,
@@ -157,8 +157,8 @@ class PlayerControlLayoutTest {
         )
         // 手机形态但窗口足够宽（横屏 / 宽窗口）：走宽度档位兜底，同样全显
         assertTrue(
-            "宽度档位兜底：≥600dp 的非全屏窗口也加文字",
-            playerToolLabelsVisible(
+            "宽度档位兜底：≥600dp 的非全屏窗口也保留扩展命中框",
+            playerToolKeysExpanded(
                 isFullscreen = false,
                 widthDp = 914f,
                 formFactor = PlayerFormFactor.Phone,
@@ -170,19 +170,19 @@ class PlayerControlLayoutTest {
     fun toolRow_gradingThreshold_isSixHundredDp() {
         assertFalse(
             "599.9dp 仍按非全屏窄窗处理",
-            playerToolLabelsVisible(false, 599.9f, PlayerFormFactor.Phone),
+            playerToolKeysExpanded(false, 599.9f, PlayerFormFactor.Phone),
         )
         assertTrue(
-            "600dp（playerControlSpec / PlayerFormFactor 的同一档位线）起加文字",
-            playerToolLabelsVisible(false, 600f, PlayerFormFactor.Phone),
+            "600dp（playerControlSpec / PlayerFormFactor 的同一档位线）起保留扩展命中框",
+            playerToolKeysExpanded(false, 600f, PlayerFormFactor.Phone),
         )
     }
 
     @Test
-    fun toolRow_compactNeverShowsLabels() {
+    fun toolRow_compactNeverExpands() {
         assertFalse(
-            "Compact（自由窗口 / 分屏窄宽）无论宽度一律只留图标（验收⑤）",
-            playerToolLabelsVisible(
+            "Compact（自由窗口 / 分屏窄宽）无论宽度一律使用紧凑命中框",
+            playerToolKeysExpanded(
                 isFullscreen = false,
                 widthDp = 1280f,
                 formFactor = PlayerFormFactor.Freeform,
@@ -219,24 +219,25 @@ class PlayerControlLayoutTest {
 
     @Test
     fun bottomRow_fitsPhoneWidthWithoutScrolling() {
-        // 411dp 是最窄的常见手机形态（Pad 5 wm 覆盖 / K60 竖屏）。窄屏只留图标、不加文字，
-        // 按「6 键 + 1× 徽标 + 全屏键」计算，必须一行放得下（结束时刻另算，超了按分级省解码键）
+        // 411dp 是最窄的常见手机形态（Pad 5 wm 覆盖 / K60 竖屏）。窄屏使用紧凑命中框，
+        // 按「6 键 + 全屏键」计算，必须一行放得下（结束时刻另算，超了按分级省解码键）
         val spec = playerControlSpec(411f)
-        val used = spec.bottomRowWidthDp(showLabels = false) + spec.toolRowPaddingDp * 2f
+        val used = spec.bottomRowWidthDp(expandedHitTargets = false) + spec.toolRowPaddingDp * 2f
 
         assertTrue("底栏一行 $used dp 会超出 411dp 手机宽度", used <= 411f)
     }
 
     @Test
-    fun bottomRow_labeledKeysStillFitAtSixHundredDp() {
-        // W17：宽屏加文字后键框加宽（44 → 56dp），600dp 阈值档仍要一行放得下
+    fun bottomRow_expandedHitTargetsStillFitAtSixHundredDp() {
+        // 宽屏虽不再加文字，仍保留 W17 扩展命中框（44 → 56dp），600dp 阈值档仍要一行放得下
         val spec = playerControlSpec(600f)
-        val used = spec.bottomRowWidthDp(showLabels = true) + spec.toolRowPaddingDp * 2f
+        val used = spec.bottomRowWidthDp(expandedHitTargets = true) + spec.toolRowPaddingDp * 2f
 
-        assertTrue("加文字后底栏一行 $used dp 会超出 600dp", used <= 600f)
+        assertTrue("保留扩展命中框后底栏一行 $used dp 会超出 600dp", used <= 600f)
         assertTrue(
-            "加文字必须真的变宽（否则说明键框没加宽）",
-            spec.bottomRowWidthDp(showLabels = true) > spec.bottomRowWidthDp(showLabels = false),
+            "宽窗必须保留更大的原命中框（否则删字会顺带缩小触摸区）",
+            spec.bottomRowWidthDp(expandedHitTargets = true) >
+                spec.bottomRowWidthDp(expandedHitTargets = false),
         )
     }
 
@@ -319,10 +320,10 @@ class PlayerControlLayoutTest {
 
     @Test
     fun bottomKeys_narrowPhoneWithEndTime_dropsDecode() {
-        // K60 竖屏 411dp：6 键 + 1× + 结束时间超预算 → 省「解码」，保证结束时间完整
+        // K60 竖屏 411dp：6 键 + 结束时间超预算 → 省「解码」，保证结束时间完整
         val spec = playerControlSpec(411f)
         assertEquals(
-            "窄窗保留 音轨 · 字幕 · 倍率 · 详细信息 · 播放顺序 + 1× + 结束时间（顺序不变）",
+            "窄窗保留 音轨 · 字幕 · 倍率 · 详细信息 · 播放顺序 + 结束时间（顺序不变）",
             listOf(
                 PlayerBottomKey.Audio,
                 PlayerBottomKey.Subtitle,
@@ -332,7 +333,7 @@ class PlayerControlLayoutTest {
             ),
             playerBottomKeysForWidth(
                 widthDp = 411f,
-                showLabels = false,
+                expandedHitTargets = false,
                 hasEndTime = true,
                 spec = spec,
             ),
@@ -347,7 +348,7 @@ class PlayerControlLayoutTest {
             PLAYER_BOTTOM_KEY_ORDER,
             playerBottomKeysForWidth(
                 widthDp = 411f,
-                showLabels = false,
+                expandedHitTargets = false,
                 hasEndTime = false,
                 spec = spec,
             ),
@@ -356,13 +357,13 @@ class PlayerControlLayoutTest {
 
     @Test
     fun bottomKeys_wideWindows_keepAllKeys() {
-        // K60 全屏横屏（914dp）与 Pad 5 横屏（1137dp）：带小字的 5 键 + 1× + 结束时间仍放得下
+        // K60 全屏横屏（914dp）与 Pad 5 横屏（1137dp）：扩展命中框 + 结束时间仍放得下
         val phoneLandscape = playerControlSpec(914f)
         assertEquals(
             PLAYER_BOTTOM_KEY_ORDER,
             playerBottomKeysForWidth(
                 914f,
-                showLabels = true,
+                expandedHitTargets = true,
                 hasEndTime = true,
                 spec = phoneLandscape,
             ),
@@ -370,7 +371,12 @@ class PlayerControlLayoutTest {
         val tablet = playerControlSpec(1137f)
         assertEquals(
             PLAYER_BOTTOM_KEY_ORDER,
-            playerBottomKeysForWidth(1137f, showLabels = true, hasEndTime = true, spec = tablet),
+            playerBottomKeysForWidth(
+                1137f,
+                expandedHitTargets = true,
+                hasEndTime = true,
+                spec = tablet,
+            ),
         )
     }
 
@@ -378,20 +384,25 @@ class PlayerControlLayoutTest {
     fun bottomKeys_tierBoundaryFollowsWidthBudget() {
         val spec = playerControlSpec(600f)
         val fullBudget =
-            spec.bottomRowWidthDp(showLabels = true, withEndTime = true) +
+            spec.bottomRowWidthDp(expandedHitTargets = true, withEndTime = true) +
                 spec.toolRowPaddingDp * 2f
-        // 2.0.3：6 键 + 小字 + 结束时间在 600dp 档放不下（预算 > 600dp），分级边界就落在这条预算上
+        // 600dp 档按「6 键扩展命中框 + 结束时间」的真实预算判断是否省解码键。
         assertEquals(
             "刚好放得下（含端点）时 6 键齐全",
             PLAYER_BOTTOM_KEY_ORDER,
-            playerBottomKeysForWidth(fullBudget, showLabels = true, hasEndTime = true, spec = spec),
+            playerBottomKeysForWidth(
+                fullBudget,
+                expandedHitTargets = true,
+                hasEndTime = true,
+                spec = spec,
+            ),
         )
         assertEquals(
             "差 1dp 就退到 5 键（省解码）",
             PLAYER_BOTTOM_KEY_ORDER.filter { it != PlayerBottomKey.Decode },
             playerBottomKeysForWidth(
                 fullBudget - 1f,
-                showLabels = true,
+                expandedHitTargets = true,
                 hasEndTime = true,
                 spec = spec,
             ),
@@ -420,10 +431,13 @@ class PlayerControlLayoutTest {
         // 2.0.3-F4：降级后必须用「5 键的真实行宽」再判一次——以前（实现与注释不符时）5 键形态会被 6 键预算误判
         val spec = playerControlSpec(411f)
         val fiveKeyBudget =
-            spec.bottomRowWidthDp(showLabels = false, withEndTime = true, keyCount = 5) +
-                spec.toolRowPaddingDp * 2f
+            spec.bottomRowWidthDp(
+                expandedHitTargets = false,
+                withEndTime = true,
+                keyCount = 5,
+            ) + spec.toolRowPaddingDp * 2f
         val sixKeyBudget =
-            spec.bottomRowWidthDp(showLabels = false, withEndTime = true) +
+            spec.bottomRowWidthDp(expandedHitTargets = false, withEndTime = true) +
                 spec.toolRowPaddingDp * 2f
         val degraded = PLAYER_BOTTOM_KEY_ORDER.filter { it != PlayerBottomKey.Decode }
         assertTrue("前提：6 键预算必须比 5 键预算宽", sixKeyBudget > fiveKeyBudget)
@@ -433,7 +447,7 @@ class PlayerControlLayoutTest {
             degraded,
             playerBottomKeysForWidth(
                 fiveKeyBudget,
-                showLabels = false,
+                expandedHitTargets = false,
                 hasEndTime = true,
                 spec = spec,
             ),
@@ -443,7 +457,7 @@ class PlayerControlLayoutTest {
             degraded,
             playerBottomKeysForWidth(
                 fiveKeyBudget - 1f,
-                showLabels = false,
+                expandedHitTargets = false,
                 hasEndTime = true,
                 spec = spec,
             ),
@@ -471,6 +485,110 @@ class PlayerControlLayoutTest {
         assertFalse("收起态：内容区不占位", collapsed.hasBottomContent)
         assertEquals("收起态画面区铺满整窗", 914, collapsed.videoHeightDp)
     }
+}
+
+/** 2.0.6 P02：纯图标、唯一倍速入口、右下尾项和同步图标的最小静态契约。 */
+class PlayerControlVisualContractTest {
+    @Test
+    fun speedAccessibilityDescription_keepsCurrentRate() {
+        assertEquals(
+            "倍速 ${formatSpeed(1.5f)}",
+            playerSpeedControlDescription(label = "倍速", speed = 1.5f),
+        )
+    }
+
+    @Test
+    fun bottomBar_keepsSpeedCallbackAndOnlyEndTimeBeforeFullscreen() {
+        val source = playerControlOverlaySource().readText(Charsets.UTF_8)
+        val bottomBar =
+            source
+                .substringAfter("private fun PlayerBottomBar(")
+                .substringBefore(" * 小窗（Compact）的工具行")
+
+        assertTrue("左下唯一倍速按钮必须仍回调 onSpeed", bottomBar.contains("onClick = onSpeed"))
+        assertTrue("结束时刻必须仍在右下", bottomBar.contains("text = endTimeText"))
+        assertTrue("全屏按钮必须仍在右下", bottomBar.contains("onClick = onToggleFullscreen"))
+        assertFalse("右侧重复的 1× 徽标必须移除", bottomBar.contains("PlayerSpeedBadge"))
+        assertFalse("右侧不再输出睡眠文字", bottomBar.contains("player_controls_label_sleep"))
+        assertTrue(
+            "进度 / 工具区必须从现有底部留白下移 8dp",
+            source.contains("private val PLAYER_BOTTOM_CONTROLS_DOWN_SHIFT = 8.dp"),
+        )
+        assertTrue("折叠下屏使用顶部留白完成同一下移", bottomBar.contains("if (topAligned)"))
+    }
+
+    @Test
+    fun mainControlButtons_useOutlinedIconOnlyStyle() {
+        val source = playerControlOverlaySource().readText(Charsets.UTF_8)
+        val iconButton =
+            source
+                .substringAfter("internal fun PlayerIconButton(")
+                .substringBefore("private fun SkipSegmentChip")
+
+        assertTrue("主控制层必须走 iconOnly 分支", iconButton.contains("if (iconOnly)"))
+        assertTrue("纯图标仍要深色轮廓", iconButton.contains("OutlinedPlayerIcon("))
+        assertFalse("旧工具文字渲染必须删除", iconButton.contains("if (label != null)"))
+        assertTrue("主工具调用必须显式选择纯图标", source.contains("iconOnly = true"))
+    }
+
+    @Test
+    fun requiredToolIcons_keepExistingResources() {
+        val source = playerControlOverlaySource().readText(Charsets.UTF_8)
+
+        listOf(
+                "CoreR.drawable.ic_speaker",
+                "CoreR.drawable.ic_closed_caption",
+                "CoreR.drawable.ic_aspect",
+                "PlayerR.drawable.ic_player_pip",
+                "PlayerR.drawable.ic_player_speed",
+                "CoreR.drawable.ic_repeat",
+            )
+            .forEach { resource -> assertTrue("缺少既定图标资源 $resource", source.contains(resource)) }
+    }
+
+    @Test
+    fun syncPlay_usesDedicatedVectorAndLoopKeepsRepeatVector() {
+        val source = playerControlOverlaySource().readText(Charsets.UTF_8)
+        val syncDrawable = playerSyncDrawableSource()
+
+        assertEquals(
+            "SyncPlay 顶栏和小窗各用一次专用图标",
+            2,
+            Regex("""PlayerR\.drawable\.ic_player_sync""").findAll(source).count(),
+        )
+        assertTrue("循环模式继续使用环形双箭头 ic_repeat", source.contains("CoreR.drawable.ic_repeat"))
+        assertTrue(
+            "同步图标资源必须包含双人轮廓与播放三角",
+            syncDrawable.contains("M7,4.5 A3,3") &&
+                syncDrawable.contains("M15.5,14.5 L21,17.25 L15.5,20 Z"),
+        )
+        assertEquals(
+            "同步观看入口仍由原能力开关控制",
+            2,
+            Regex("""if \(syncPlayAvailable\)""").findAll(source).count(),
+        )
+    }
+
+    private fun playerControlOverlaySource(): File =
+        listOf(
+                File(
+                    "app/phone/src/main/java/com/zhangwenkang/cinefin/presentation/player/" +
+                        "PlayerControlOverlay.kt"
+                ),
+                File(
+                    "src/main/java/com/zhangwenkang/cinefin/presentation/player/" +
+                        "PlayerControlOverlay.kt"
+                ),
+            )
+            .firstOrNull(File::isFile) ?: error("无法定位 PlayerControlOverlay.kt")
+
+    private fun playerSyncDrawableSource(): String =
+        listOf(
+                File("player/local/src/main/res/drawable/ic_player_sync.xml"),
+                File("../../player/local/src/main/res/drawable/ic_player_sync.xml"),
+            )
+            .first(File::isFile)
+            .readText(Charsets.UTF_8)
 }
 
 /** Robolectric 截图在当前模块返回空画布，因此从动画属性边界钉住回归：过渡里没有位置变换时，所有 alpha 中间帧与完成帧共用同一布局坐标。 */
