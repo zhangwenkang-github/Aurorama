@@ -44,7 +44,7 @@ Cinefin = 基于 **Findroid**（GPL-3.0）改造的**自用 Jellyfin 客户端**
 
 ## 当前焦点
 
-**2.0.6 补过 Pad 的 HLS 定位和片尾连播，发布仍暂停。** 签名 `d5799e3b` 通过 Pad Exo 单片直放／HLS 系统定位及双集 HLS 重开、片尾推进到下一集。原控件和字幕已过分支沿用。下一轮优先补 PC-11 的实播／缓冲中进程停止及手动恢复。N01 Pad 生产慢轮仍缺对应时段只读日志。R01 整体为 `NOT_RUN`。[2.0.6 执行台账](V206_TASKS.md#当前状态)
+**2.0.6 修复 Pad 冷启续播和跨服队列旧地址，发布仍暂停。** 签名 `4a29007e` 通过实播／缓冲中强停后手动回书签，以及换服务器和账号后同 UUID 下一集取新流。双集自然片尾后 MediaSession 状态残留待定位。N01 Pad 生产慢轮仍缺对应时段只读日志。R01 整体为 `NOT_RUN`。[2.0.6 执行台账](V206_TASKS.md#当前状态)
 
 **2.0.5（12）已发布。** `v2.0.5` 与远端 `master` 对齐到 `4ad980d2`。Pad 原测试服定位后真实推进和受控停供终验通过，发布双包已重新下载并复核 SHA-256。[GitHub Release](https://github.com/zhangwenkang-github/Aurorama/releases/tag/v2.0.5) · [发布验收](V205_TASKS.md#当前状态)。
 
