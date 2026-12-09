@@ -76,6 +76,39 @@ class PlaybackRequestCacheTest {
     }
 
     @Test
+    fun `new session ignores in flight result from old session`() = runBlocking {
+        val cache = PlaybackRequestCache()
+        val key = playbackRequestKey(episodeId, mediaSourceIndex = null, startPositionTicks = 0L)
+        val oldStarted = CompletableDeferred<Unit>()
+        val releaseOld = CompletableDeferred<Unit>()
+        val oldRequest = async {
+            cache.resolve(key) {
+                oldStarted.complete(Unit)
+                releaseOld.await()
+                playerItem(episodeId, positionMs = 1L)
+            }
+        }
+        oldStarted.await()
+
+        cache.beginSession()
+        val current = cache.resolve(key) { playerItem(episodeId, positionMs = 2L) }
+        releaseOld.complete(Unit)
+        val stale = oldRequest.await()
+
+        assertNotSame(stale, current)
+        assertEquals(2L, current.playbackPosition)
+        assertTrue(
+            "old session completion must not enter the new session's request stats",
+            PlaybackRequestStats(requests = 1, hits = 0) == cache.stats(),
+        )
+        assertSame(
+            current,
+            cache.resolve(key) { playerItem(episodeId, positionMs = 3L) },
+        )
+        assertEquals(PlaybackRequestStats(requests = 1, hits = 1), cache.stats())
+    }
+
+    @Test
     fun `不同条目各解析一次`() = runBlocking {
         val cache = PlaybackRequestCache()
         var loads = 0

@@ -55,17 +55,29 @@ internal data class PlaybackRequestStats(
  * 实现：按 [PlaybackRequestKey] 做「一键一锁」的合并——同键请求串行，后到的调用者直接拿前一个的结果；不同键互不
  * 阻塞（保持旧实现「逐集串行请求」的节奏，不额外制造并发压力）。解析失败不落缓存，与旧行为一致（由调用方 `runCatching` 降级，下次仍可重试）。
  *
- * 生命周期：随 [PlaylistManager]（= 一次播放页）走。换内核 / 换码率都会 `viewModelStore.clear()` 后重建播放页、 缓存随之作废（也正因为如此，影响
- * `PlaybackInfo` 的偏好——转码档位 / 码率——不需要进键）；转码 seek 重开会话走 `forceRefresh`，不会复用旧地址。
+ * 生命周期：随 [PlaylistManager] 的当前播放会话走。每次新起播由 [PlaylistManager] 调 [beginSession]，旧结果和仍在解析中的
+ * 请求都不能写回新会话；同一次播放内仍按键合并并发请求。转码 seek 重开会话走 `forceRefresh`，不会复用旧地址。
  */
 internal class PlaybackRequestCache {
     private val lock = Mutex()
     private val keyLocks = mutableMapOf<PlaybackRequestKey, Mutex>()
     private val resolved = mutableMapOf<PlaybackRequestKey, PlayerItem>()
+    private var generation = 0L
 
     @Volatile private var requests: Int = 0
 
     @Volatile private var hits: Int = 0
+
+    /** 新播放会话不得复用或接收上一会话仍在解析中的结果。 */
+    suspend fun beginSession() {
+        lock.withLock {
+            generation++
+            keyLocks.clear()
+            resolved.clear()
+            requests = 0
+            hits = 0
+        }
+    }
 
     /** 取缓存；没有（或被 [forceRefresh] 作废）时才执行 [loader] 解析一次。同键并发只解析一次。 */
     suspend fun resolve(
@@ -73,27 +85,44 @@ internal class PlaybackRequestCache {
         forceRefresh: Boolean = false,
         loader: suspend () -> PlayerItem,
     ): PlayerItem {
-        val keyLock = lock.withLock { keyLocks.getOrPut(key) { Mutex() } }
+        val (requestGeneration, keyLock) =
+            lock.withLock { generation to keyLocks.getOrPut(key) { Mutex() } }
         return keyLock.withLock {
             if (!forceRefresh) {
-                resolved[key]?.let { cached ->
-                    hits++
-                    Timber.d(
-                        "PlaybackInfo 复用缓存：item=%s posTicks=%d",
-                        key.itemId,
-                        key.startPositionTicks,
-                    )
-                    return@withLock cached
-                }
+                lock
+                    .withLock {
+                        if (requestGeneration == generation) {
+                            resolved[key]?.also { hits++ }
+                        } else {
+                            null
+                        }
+                    }
+                    ?.let { cached ->
+                        Timber.d(
+                            "PlaybackInfo 复用缓存：item=%s posTicks=%d",
+                            key.itemId,
+                            key.startPositionTicks,
+                        )
+                        return@withLock cached
+                    }
             }
             val item = loader()
-            requests++
-            resolved[key] = item
-            Timber.d(
-                "PlaybackInfo 解析请求：item=%s posTicks=%d",
-                key.itemId,
-                key.startPositionTicks,
-            )
+            val stored = lock.withLock {
+                if (requestGeneration == generation) {
+                    requests++
+                    resolved[key] = item
+                    true
+                } else {
+                    false
+                }
+            }
+            if (stored) {
+                Timber.d(
+                    "PlaybackInfo 解析请求：item=%s posTicks=%d",
+                    key.itemId,
+                    key.startPositionTicks,
+                )
+            }
             item
         }
     }

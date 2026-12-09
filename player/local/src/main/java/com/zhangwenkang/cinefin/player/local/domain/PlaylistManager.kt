@@ -23,6 +23,8 @@ import com.zhangwenkang.cinefin.repository.PlaybackSourceResolver
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.MediaStreamType
@@ -70,6 +72,9 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
      */
     private val playbackRequestCache = PlaybackRequestCache()
 
+    private val sessionStartMutex = Mutex()
+    @Volatile private var sessionGeneration: Long = 0L
+
     var currentItemIndex: Int = 0
 
     suspend fun getInitialItem(
@@ -83,10 +88,10 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
     ): PlayerItem? {
         Timber.d("Retrieving initial player item")
 
-        // W76-B11b：每次解析新条目都先清掉上一次的「骨架队列」标记（电影 / 显式队列播放用不到它）
-        pendingSeriesQueueExpansion = null
-        lastSeriesResolutionTraceContext = null
+        val generation = beginPlaybackSession()
         var seriesTrace: SeriesResolutionTraceContext? = null
+        var queueExpansion: SeriesQueueExpansion? = null
+        val initialQueue: List<FindroidItem>
 
         val initialItem =
             when (itemKind) {
@@ -94,7 +99,7 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
                 BaseItemKind.VIDEO -> {
                     val movie = repository.getMovie(itemId)
 
-                    items = listOf(movie)
+                    initialQueue = listOf(movie)
                     movie
                 }
                 BaseItemKind.SERIES -> {
@@ -105,7 +110,6 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
                             null
                         }
                     seriesTrace = trace
-                    lastSeriesResolutionTraceContext = trace
                     /*
                      * W76-B11：系列级「播放」= **续播**（服务器 NextUp）→ 否则**第一季第一集**；解析链上每一步失败
                      * 都只降级、不取空（NextUp 取不到 → 第一季；归属季取不到 → 季号最小的季），确实没有可播的集时抛
@@ -126,13 +130,13 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
                     if (nextUpEpisode != null) {
                         // 快路径：只解析这一集（补齐章节 / Trickplay；同一份季集响应会被后台整剧补全命中缓存）
                         val startEpisode = enrichEpisodeWithFields(itemId, nextUpEpisode)
-                        pendingSeriesQueueExpansion =
+                        queueExpansion =
                             SeriesQueueExpansion(
                                 seriesId = itemId,
                                 anchorItemId = startEpisode.id,
                                 fallbackSeasonId = startEpisode.seasonId,
                             )
-                        items = listOf(startEpisode)
+                        initialQueue = listOf(startEpisode)
                         trace?.recordEpisode(startEpisode, fallback = false)
                         startEpisode
                     } else {
@@ -147,7 +151,7 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
                             planSeriesPlayback(null, episodes)
                                 ?: throw PlaybackStartException("这部剧暂时没有可播放的剧集，请稍后重试")
 
-                        items = plan.episodes
+                        initialQueue = plan.episodes
                         plan.episodes[plan.startIndex].also { episode ->
                             trace?.recordEpisode(episode, fallback = true)
                         }
@@ -173,13 +177,13 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
 
                     val startEpisode = seasonEpisodes.firstOrNull()
                     if (startEpisode != null) {
-                        pendingSeriesQueueExpansion =
+                        queueExpansion =
                             SeriesQueueExpansion(
                                 seriesId = season.seriesId,
                                 anchorItemId = startEpisode.id,
                                 fallbackSeasonId = season.id,
                             )
-                        items = listOf(startEpisode)
+                        initialQueue = listOf(startEpisode)
                         startEpisode
                     } else {
                         val episodes =
@@ -197,7 +201,7 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
                         val episode =
                             pickSeasonStartEpisode(episodes, season.id) ?: episodes.first()
 
-                        items = episodes
+                        initialQueue = episodes
                         episode
                     }
                 }
@@ -223,20 +227,24 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
 
                     // 真正解析成单集才需要补整剧队列：单片条目没有季集语义
                     if (episode is FindroidEpisode) {
-                        pendingSeriesQueueExpansion =
+                        queueExpansion =
                             SeriesQueueExpansion(
                                 seriesId = episode.seriesId,
                                 anchorItemId = episode.id,
                                 fallbackSeasonId = episode.seasonId,
                             )
                     }
-                    items = listOf(episode)
+                    initialQueue = listOf(episode)
                     episode
                 }
                 // 未知类型不应该静默给一个空载播放页（W76-B11 的同类缺陷），直接给用户一句可见提示。
                 else -> throw PlaybackStartException("暂不支持播放该类型的条目")
             }
 
+        if (generation != sessionGeneration) return null
+        items = initialQueue
+        pendingSeriesQueueExpansion = queueExpansion
+        lastSeriesResolutionTraceContext = seriesTrace
         startItem = initialItem
 
         currentItemIndex = items.indexOfFirst { it.id == initialItem.id }
@@ -262,6 +270,7 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
                 seriesTrace?.recordSourceFailure(e)
                 throw e
             }
+        if (generation != sessionGeneration) return null
         playerItems.add(playerItem)
 
         return playerItem
@@ -281,9 +290,11 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
         startPositionMs: Long? = null,
         sourceAttempt: PlaybackSourceAttemptContext? = null,
     ): PlayerItem? {
-        // W76-B11b：显式队列播放不走「骨架队列 + 后台补全」
-        pendingSeriesQueueExpansion = null
-        if (entries.isEmpty()) return null
+        if (entries.isEmpty()) {
+            pendingSeriesQueueExpansion = null
+            return null
+        }
+        val generation = beginPlaybackSession()
         val resolvedItems = entries.mapNotNull { entry ->
             runCatchingCancellable {
                 when (entry.kind) {
@@ -302,7 +313,7 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
             }
                 .getOrNull()
         }
-        if (resolvedItems.isEmpty()) return null
+        if (generation != sessionGeneration || resolvedItems.isEmpty()) return null
         val startIndex =
             resolvedItems.indexOfFirst { it.id == preferredItemId }.takeIf { it >= 0 } ?: 0
         val initialItem = resolvedItems[startIndex]
@@ -322,12 +333,14 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
                 preferredMediaSourceId = preferredMediaSourceId,
                 sourceAttempt = sourceAttempt,
             )
+        if (generation != sessionGeneration) return null
         playerItems.add(playerItem)
         return playerItem
     }
 
     suspend fun getPreviousPlayerItem(): PlayerItem? {
         Timber.d("Retrieving previous player item")
+        val generation = sessionGeneration
 
         val itemIndex = currentItemIndex - 1
         val playerItem =
@@ -353,8 +366,10 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
                 else -> null
             }
 
-        if (playerItem != null) {
+        if (playerItem != null && generation == sessionGeneration) {
             playerItems.add(playerItem)
+        } else {
+            return null
         }
 
         return playerItem
@@ -362,6 +377,7 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
 
     suspend fun getNextPlayerItem(): PlayerItem? {
         Timber.d("Retrieving next player item")
+        val generation = sessionGeneration
 
         val itemIndex = currentItemIndex + 1
         val playerItem =
@@ -387,8 +403,10 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
                 else -> null
             }
 
-        if (playerItem != null) {
+        if (playerItem != null && generation == sessionGeneration) {
             playerItems.add(playerItem)
+        } else {
+            return null
         }
 
         return playerItem
@@ -416,6 +434,7 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
         positionMs: Long,
         mediaSourceId: String? = null,
     ): PlayerItem? {
+        val generation = sessionGeneration
         val item =
             items.firstOrNull { it.id == itemId }
                 ?: startItem?.takeIf { it.id == itemId }
@@ -454,6 +473,7 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
             )
             return null
         }
+        if (generation != sessionGeneration) return null
         playerItems.removeAll { it.itemId == itemId }
         playerItems.add(rebuilt)
         failedItemIds.remove(itemId)
@@ -512,6 +532,7 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
      * `PlayerViewModel.fillQueueInBackground`）。
      */
     suspend fun buildPlayerItemAt(index: Int): PlayerItem? {
+        val generation = sessionGeneration
         val item = items.getOrNull(index) ?: return null
         if (item.id in failedItemIds) return null
         playerItems
@@ -524,7 +545,9 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
          * 构建**的整批条目全记进 [failedItemIds]——重复起播 / 重新入队（第一次补片的协程被第二次取消）时，这一页从此
          * 再也补不出这些条目，队列被截断（真机：重复起播后队列只剩起播集 + 1 条）。
          */
-        return runCatchingCancellable { item.toPlayerItem(null, 0L) }
+        val result = runCatchingCancellable { item.toPlayerItem(null, 0L) }
+        if (generation != sessionGeneration) return null
+        return result
             .onSuccess { playerItems.add(it) }
             .onFailure {
                 // 记下失败的条目，避免补队列时对同一集反复重试
@@ -619,6 +642,7 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
      * 过滤等）时不改 [items]，返回 false——宁可队列只有一条，也不能让 [currentItemIndex] 与播放器时间线错位。
      */
     suspend fun expandPendingSeriesQueue(): Boolean {
+        val generation = sessionGeneration
         val request = pendingSeriesQueueExpansion ?: return false
         pendingSeriesQueueExpansion = null
         if (items.size > 1) return true
@@ -629,6 +653,7 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
                 fields = seriesQueueFields,
                 fallbackSeasonId = request.fallbackSeasonId,
             )
+        if (generation != sessionGeneration) return false
         if (episodes.isEmpty()) return false
 
         val anchorIndex = seriesQueueAnchorIndex(episodes, request.anchorItemId)
@@ -640,6 +665,19 @@ class PlaylistManager internal constructor(private val repository: JellyfinRepos
         items = episodes
         currentItemIndex = anchorIndex
         return episodes.size > 1
+    }
+
+    private suspend fun beginPlaybackSession(): Long = sessionStartMutex.withLock {
+        val generation = ++sessionGeneration
+        startItem = null
+        items = emptyList()
+        playerItems.clear()
+        failedItemIds.clear()
+        pendingSeriesQueueExpansion = null
+        lastSeriesResolutionTraceContext = null
+        currentItemIndex = 0
+        playbackRequestCache.beginSession()
+        generation
     }
 
     private suspend fun FindroidItem.toPlayerItem(
