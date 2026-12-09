@@ -1005,6 +1005,78 @@ class PlaybackSessionRulesTest {
     }
 
     @Test
+    fun `mid playback eof far before known duration reports a read interruption`() {
+        val run = InitialRestartFixture(0L)
+        // PC-05 read 6,782,976 bytes of a 245-second HTTP MKV before holding the next range at 0 B.
+        setField(run.player, "currentDurationMs", 245_000L)
+        run.restartAt(19_000L)
+        val errors = mutableListOf<Int>()
+        val recorder = MpvPositionRefreshRecorder(run.player)
+        run.player.addListener(
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    errors += error.errorCode
+                }
+            }
+        )
+        run.player.addListener(recorder)
+
+        run.property("eof-reached", true)
+        run.property("eof-reached", false)
+        run.property("eof-reached", true)
+
+        assertEquals(listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED), errors)
+        assertEquals(19_000L, run.player.confirmedPosition())
+        assertEquals(0, recorder.endedPlaybackStates)
+        assertTrue(
+            recorder.discontinuityReasons.none { it == Player.DISCONTINUITY_REASON_AUTO_TRANSITION }
+        )
+    }
+
+    @Test
+    fun `eof near the confirmed end remains natural completion`() {
+        val run = InitialRestartFixture(0L)
+        setField(run.player, "currentDurationMs", 245_000L)
+        run.restartAt(244_000L)
+        val errors = mutableListOf<Int>()
+        val recorder = MpvPositionRefreshRecorder(run.player)
+        run.player.addListener(
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    errors += error.errorCode
+                }
+            }
+        )
+        run.player.addListener(recorder)
+
+        run.property("eof-reached", true)
+
+        assertTrue(errors.isEmpty())
+        assertTrue(recorder.endedPlaybackStates > 0)
+    }
+
+    @Test
+    fun `eof with unknown duration remains natural completion`() {
+        val run = InitialRestartFixture(0L)
+        run.restartAt(19_000L)
+        val errors = mutableListOf<Int>()
+        val recorder = MpvPositionRefreshRecorder(run.player)
+        run.player.addListener(
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    errors += error.errorCode
+                }
+            }
+        )
+        run.player.addListener(recorder)
+
+        run.property("eof-reached", true)
+
+        assertTrue(errors.isEmpty())
+        assertTrue(recorder.endedPlaybackStates > 0)
+    }
+
+    @Test
     fun `EOF after a truncated target range keeps its destination and recovery ownership`() {
         val run = InitialRestartFixture(0L)
         setField(run.player, "currentDurationMs", 245_046L)
@@ -1069,6 +1141,7 @@ class PlaybackSessionRulesTest {
         var nativePaused: Boolean? = false
         val nativePauseWrites = mutableListOf<Boolean>()
         val pauseAtFirstFrame = mutableListOf<Boolean?>()
+        private val handler = DeferredHandlerFactory.create()
 
         init {
             val mpv = mockk<MPVLib>()
@@ -1083,6 +1156,7 @@ class PlaybackSessionRulesTest {
                     nativePaused = paused
                     nativePauseWrites += paused
                 }
+            setField(player, "handler", handler)
             setField(player, "mpvLib", mpv)
             setField(player, "sourceEpochReady", true)
             setField(player, "videoListeners", CopyOnWriteArraySet<Player.Listener>())
@@ -1139,6 +1213,11 @@ class PlaybackSessionRulesTest {
         fun restartAt(positionMs: Long) {
             queueRestartAt(positionMs)
             drain()
+        }
+
+        fun property(property: String, value: Boolean) {
+            player.eventProperty(property, value)
+            runHandlerCallbacks(handler)
         }
 
         fun drain() {

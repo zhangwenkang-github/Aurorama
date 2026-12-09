@@ -70,6 +70,8 @@ import org.json.JSONObject
 import timber.log.Timber
 
 private const val MPV_SEEK_TOLERANCE_MS = 2_000L
+// The last confirmed clock can trail natural EOS by a few seconds while decoder buffers drain.
+private const val MPV_NATURAL_EOF_SLACK_MS = 5_000L
 
 interface MpvSeekEventListener {
     fun onMpvSeekAccepted()
@@ -583,6 +585,7 @@ class MPVPlayer(
             when (property) {
                 "eof-reached" -> {
                     if (value && isPlayerReady) {
+                        if (failedReadEpoch == epoch || reportPrematureReadEnd(epoch)) return@post
                         // A truncated target range can reach demux EOF before confirming the seek.
                         // Keep this item and its requested position for bounded recovery.
                         val target = pendingRecoverySeekMs()
@@ -870,9 +873,20 @@ class MPVPlayer(
             !isPlayerReady &&
                 mpvLib.getPropertyBoolean("video-frame-info/interlaced") == null &&
                 mpvLib.getPropertyDouble("audio-pts") == null
-        if (!failedSeek && !noInitialOutput) return false
+        val confirmed = confirmedPosition()
+        val midPlaybackTruncated =
+            duration != null &&
+                confirmed != null &&
+                duration > MPV_NATURAL_EOF_SLACK_MS &&
+                confirmed < duration - MPV_NATURAL_EOF_SLACK_MS
+        if (!failedSeek && !noInitialOutput && !midPlaybackTruncated) return false
         failedReadEpoch = epoch
-        val message = if (failedSeek) "mpv 在定位完成前读取中断" else "mpv 在收到第一帧前读取中断"
+        val message =
+            when {
+                failedSeek -> "mpv 在定位完成前读取中断"
+                noInitialOutput -> "mpv 在收到第一帧前读取中断"
+                else -> "mpv 在播放中读取中断"
+            }
         val error =
             PlaybackException(
                 message,
