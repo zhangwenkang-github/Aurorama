@@ -8,6 +8,7 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -60,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -535,6 +537,14 @@ internal fun playerChromeVisible(
     panelOpen: Boolean,
 ): Boolean = controlsVisible && !panelOpen
 
+internal fun playerCenterLoadingKeyVisible(
+    loading: Boolean,
+    locked: Boolean,
+    panelOpen: Boolean,
+    playerErrorVisible: Boolean,
+    seekFailureVisible: Boolean,
+): Boolean = loading && !locked && !panelOpen && !playerErrorVisible && !seekFailureVisible
+
 /** 中央播放簇的键尺寸（W11 反馈③⑧）。 */
 internal data class PlayerCenterSpec(
     val playSizeDp: Float,
@@ -720,13 +730,23 @@ private fun rememberPlayerRuntime(
 
 /** 主控制层只整体淡入淡出；字幕 / 设置 / 选集抽屉和独立缓冲反馈仍使用各自动效。 */
 @Composable
+internal fun rememberPlayerChromeTransition(visible: Boolean): MutableTransitionState<Boolean> {
+    val transition = remember { MutableTransitionState(visible) }
+    transition.targetState = visible
+    return transition
+}
+
+internal val MutableTransitionState<Boolean>.isDrawing: Boolean
+    get() = targetState || !isIdle
+
+@Composable
 internal fun PlayerControlChromeLayer(
-    visible: Boolean,
+    visibleState: MutableTransitionState<Boolean>,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     AnimatedVisibility(
-        visible = visible,
+        visibleState = visibleState,
         modifier = modifier,
         enter = fadeIn(tween(CinefinMotion.Fast, easing = CinefinMotion.Standard)),
         exit = fadeOut(tween(150, easing = CinefinMotion.Accelerate)),
@@ -744,7 +764,7 @@ internal fun PlayerControlChromeLayer(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlayerControlOverlay(
+internal fun PlayerControlOverlay(
     player: Player,
     onLocalPlayPause: (Boolean) -> Unit,
     /** W4-T8d SyncPlay 闸门：入组期间播放键只发组命令；null = 未装配（按原有直驱路径）。 */
@@ -837,21 +857,10 @@ fun PlayerControlOverlay(
     /** VIDEO-50：本地库源失效时错误卡的「重新扫描媒体库」（宿主触发本地库重扫）。 */
     onRescanLocalLibrary: () -> Unit = {},
     /**
-     * 把「控制层可见 / 面板打开 / 锁屏 / 错误卡片 / 片头片尾提示条可见」同步给承载视图： 前四项用来决定哪些触摸留给播放器，最后一项（W20）用来决定整层 ComposeView
-     * 是否保持合成—— 控制层 3.5 秒淡出时提示条不能跟着消失（§6.1）。
+     * 把「控制层触摸可见 / 真实绘制状态 / 面板 / 锁屏 / 错误 / 缓冲 / 片头片尾 / Debug」同步给承载视图。宿主只使用同一份 [PlayerOverlayRegions]
+     * 计算是否保持合成，触摸判定仍单独读取 controlsVisible。
      */
-    onRegionsChanged:
-        (
-            visible: Boolean,
-            panelOpen: Boolean,
-            locked: Boolean,
-            errorVisible: Boolean,
-            buffering: Boolean,
-            skipChipVisible: Boolean,
-            debugOverlayVisible: Boolean,
-        ) -> Unit =
-        { _, _, _, _, _, _, _ ->
-        },
+    onRegionsChanged: (PlayerOverlayRegions) -> Unit = {},
     /** 实测顶栏 / 底栏高度（px）回传给命中区：控件高度一变，触摸分区跟着变（§9 踩坑） */
     onTopBarHeight: (Int) -> Unit = {},
     onBottomBarHeight: (Int) -> Unit = {},
@@ -998,29 +1007,44 @@ fun PlayerControlOverlay(
     // W27 PlayerDebugOverlay：长按标题打开，面板上的关闭键关掉
     var debugOverlayVisible by remember { mutableStateOf(false) }
 
-    LaunchedEffect(
-        controls.visible,
-        panel,
-        controls.locked,
-        showPlayerError,
-        seekFailed,
-        seekPending,
-        playbackSession.loading,
-        skipChipVisible,
-        debugOverlayVisible,
-    ) {
-        onRegionsChanged(
-            controls.visible,
-            panel != PlayerPanel.None,
-            controls.locked,
-            showPlayerError,
-            // 缓冲期间承载视图要保持合成：控件整层隐藏时还要画那一个独立的缓冲圈（反馈⑤）
-            playbackSession.loading,
-            // W20（§6.1）：跳过提示条独立于控制层，可见时承载视图必须保持合成
-            skipChipVisible && uiState.currentSegment != null && !controls.locked,
-            // W27：调试面板独立于控制层，打开期间承载视图必须保持合成
-            debugOverlayVisible,
+    /*
+     * 2.0.3（Bug 10）：面板抽屉打开时控制层整层收起——抽屉是半透明玻璃表面，底栏渐变与工具键透过它显形
+     * 会变成「两层垫层 + 控件重叠」；面板自带关闭 / 返回键，关闭后控制层按原可见性回来。
+     */
+    val panelOpen = panel != PlayerPanel.None
+    val chromeVisible =
+        playerChromeVisible(controlsVisible = controls.visible, panelOpen = panelOpen)
+    val chromeTransition = rememberPlayerChromeTransition(chromeVisible)
+    val centerLoadingKeyVisible =
+        playerCenterLoadingKeyVisible(
+            loading = playbackSession.loading,
+            locked = controls.locked,
+            panelOpen = panelOpen,
+            playerErrorVisible = showPlayerError,
+            seekFailureVisible = seekFailed != null,
         )
+    val regions =
+        PlayerOverlayRegions(
+            controlsVisible = controls.visible,
+            chromeDrawing = chromeTransition.isDrawing,
+            panelOpen = panelOpen,
+            locked = controls.locked,
+            errorVisible = showPlayerError,
+            // 缓冲期间承载视图要保持合成：控件整层隐藏时还要画那一个独立的缓冲圈（反馈⑤）
+            buffering = playbackSession.loading,
+            centerLoadingKeyVisible = centerLoadingKeyVisible,
+            // W20（§6.1）：跳过提示条独立于控制层，可见时承载视图必须保持合成
+            skipChipVisible = skipChipVisible && uiState.currentSegment != null && !controls.locked,
+            // W27：调试面板独立于控制层，打开期间承载视图必须保持合成
+            debugOverlayVisible = debugOverlayVisible,
+        )
+    val latestOnRegionsChanged by rememberUpdatedState(onRegionsChanged)
+    val lastRegions = remember { arrayOfNulls<PlayerOverlayRegions>(1) }
+    SideEffect {
+        if (lastRegions[0] != regions) {
+            lastRegions[0] = regions
+            latestOnRegionsChanged(regions)
+        }
     }
 
     /*
@@ -1130,13 +1154,6 @@ fun PlayerControlOverlay(
         panelBackTarget = if (panel == PlayerPanel.Settings) panel else null
         panel = target
     }
-    /*
-     * 2.0.3（Bug 10）：面板抽屉打开时控制层整层收起——抽屉是半透明玻璃表面，底栏渐变与工具键透过它显形
-     * 会变成「两层垫层 + 控件重叠」；面板自带关闭 / 返回键，关闭后控制层按原可见性回来。
-     */
-    val panelOpen = panel != PlayerPanel.None
-    val chromeVisible =
-        playerChromeVisible(controlsVisible = controls.visible, panelOpen = panelOpen)
     /** 底栏实测高度（px）：由控制层回传，提示条 / 抽屉垫层按它让位 */
     var bottomBarHeightPx by remember { mutableIntStateOf(0) }
     val bottomBar: @Composable (Modifier, Brush?, PlayerControlSpec, Boolean) -> Unit =
@@ -1241,6 +1258,7 @@ fun PlayerControlOverlay(
         val bottomScrim = playerBottomScrim()
         // 版式规格（W11 反馈①③⑧）：<600dp 收一档——右上工具簇退化纯图标、播放设置下移左下、键尺寸收一档
         val spec = playerControlSpec(maxWidth.value)
+        val centerSpec = playerCenterSpec(videoWidthDp.toFloat())
         // 竖屏窗口：画面区顶边即窗口顶边，顶栏要让出状态栏 / 摄像头挖孔
         val protectTopInset = maxWidth < maxHeight
         // 面板抽屉宽度：手机 / 窄窗整宽；宽屏取 46%（360–560dp）。抽屉盖在画面上，不改画面布局
@@ -1335,7 +1353,7 @@ fun PlayerControlOverlay(
                     paused = !runtime.isPlaying,
                     modifier = Modifier.fillMaxSize(),
                 )
-                PlayerControlChromeLayer(visible = chromeVisible) {
+                PlayerControlChromeLayer(visibleState = chromeTransition) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         PlayerTopBar(
                             title =
@@ -1382,7 +1400,7 @@ fun PlayerControlOverlay(
                                 // 缓冲中把播放键的图标换成转圈（反馈⑤：全屏只留一个加载图标）
                                 buffering = playbackSession.loading,
                                 // 中央簇随画面区宽度收放：窄窗不跟右缘锁定键打架（反馈⑧）
-                                spec = playerCenterSpec(videoWidthDp.toFloat()),
+                                spec = centerSpec,
                                 onPlayPause = { requestPlayPause(!pausesPlayback) },
                                 onPrevious = onPreviousMediaItem,
                                 onRewind = {
@@ -1430,10 +1448,7 @@ fun PlayerControlOverlay(
                     }
                 }
 
-                /*
-                 * 缓冲（W11 反馈⑤）：控件可见时由中央播放键里的转圈表达；控件整层隐藏（用户手动收起）
-                 * 时才用独立的玻璃圈兜底——任何时刻整个播放页只有 1 个加载图标，也不会与播放键叠在一起。
-                 */
+                /* 缓冲（W11 反馈⑤）：中央簇只留同尺寸占位；这颗中心键跨显隐持续存在，整页始终只有 1 个加载图标。 */
                 if (seekFailed != null && chromeVisible) {
                     PlayerSeekFailureOverlay(
                         state = uiState.seekState,
@@ -1445,7 +1460,7 @@ fun PlayerControlOverlay(
                     )
                 }
 
-                if (playbackSession.loading && !chromeVisible && !controls.locked && !panelOpen) {
+                if (centerLoadingKeyVisible) {
                     PlayerPlayKey(
                         isPlaying = pausesPlayback,
                         onClick = {
@@ -1453,6 +1468,7 @@ fun PlayerControlOverlay(
                             requestPlayPause(!pausesPlayback)
                         },
                         buffering = true,
+                        size = centerSpec.playSizeDp.dp,
                         modifier = Modifier.align(Alignment.Center),
                     )
                 }
@@ -2033,11 +2049,11 @@ private fun PlayerCenterCluster(
             onClick = onRewind,
             size = spec.transportSizeDp.dp,
         )
-        PlayerPlayKey(
+        PlayerCenterPlayAction(
             isPlaying = showsPauseAction,
-            onClick = onPlayPause,
-            size = spec.playSizeDp.dp,
             buffering = buffering,
+            size = spec.playSizeDp.dp,
+            onClick = onPlayPause,
         )
         PlayerTransportButton(
             iconRes = CoreR.drawable.ic_fast_forward,
@@ -2050,6 +2066,24 @@ private fun PlayerCenterCluster(
             contentDescription = stringResource(PlayerR.string.player_controls_next_episode),
             onClick = onNext,
             size = spec.transportSizeDp.dp,
+        )
+    }
+}
+
+@Composable
+internal fun PlayerCenterPlayAction(
+    isPlaying: Boolean,
+    buffering: Boolean,
+    size: Dp,
+    onClick: () -> Unit,
+) {
+    if (buffering) {
+        Spacer(Modifier.size(size))
+    } else {
+        PlayerPlayKey(
+            isPlaying = isPlaying,
+            onClick = onClick,
+            size = size,
         )
     }
 }

@@ -29,8 +29,11 @@ constructor(
     attrs: AttributeSet? = null,
 ) : FrameLayout(context, attrs) {
 
-    /** 控制层是否可见；不可见时整层完全不接管触摸 */
+    /** 主控件的触摸可见性；面板和独立控件有各自的命中条件。 */
     var controlsVisible: Boolean = true
+
+    /** 中心加载键是否仍绘制；控件隐藏时只允许这块命中区继续可点 */
+    var centerLoadingKeyVisible: Boolean = false
 
     /** 面板是否打开；打开时全屏接管，避免手势穿透到播放器 */
     var panelOpen: Boolean = false
@@ -140,6 +143,15 @@ constructor(
             }
         }
 
+        if (centerLoadingKeyVisible && chrome != PlayerChromeLayout.Compact) {
+            val keySizePx =
+                centerClusterHeightPx.takeIf { it > 0f }
+                    ?: (playerCenterSpec(videoWidth / density).playSizeDp * density)
+            if (playerCenterLoadingKeyHitRect(videoWidth, videoHeight, keySizePx).contains(x, y)) {
+                return true
+            }
+        }
+
         if (!controlsVisible) return false
 
         if (chrome == PlayerChromeLayout.Compact) {
@@ -227,6 +239,44 @@ data class HitRect(
     val bottom: Float,
 ) {
     fun contains(x: Float, y: Float): Boolean = x >= left && x <= right && y >= top && y <= bottom
+}
+
+/** 控制层回传给宿主的绘制状态。逻辑触摸可见性保持独立；宿主是否保留 Compose 合成只看真实绘制层与常驻骨架。 */
+internal data class PlayerOverlayRegions(
+    val controlsVisible: Boolean = true,
+    val chromeDrawing: Boolean = true,
+    val panelOpen: Boolean = false,
+    val locked: Boolean = false,
+    val errorVisible: Boolean = false,
+    val buffering: Boolean = false,
+    val centerLoadingKeyVisible: Boolean = false,
+    val skipChipVisible: Boolean = false,
+    val debugOverlayVisible: Boolean = false,
+)
+
+internal fun PlayerOverlayRegions.shouldKeepComposition(chromeKeepsComposition: Boolean): Boolean =
+    chromeDrawing ||
+        panelOpen ||
+        locked ||
+        errorVisible ||
+        buffering ||
+        centerLoadingKeyVisible ||
+        skipChipVisible ||
+        debugOverlayVisible ||
+        chromeKeepsComposition
+
+internal fun playerCenterLoadingKeyHitRect(
+    videoWidthPx: Float,
+    videoHeightPx: Float,
+    keySizePx: Float,
+): HitRect {
+    val half = keySizePx / 2f
+    return HitRect(
+        left = videoWidthPx / 2f - half,
+        top = videoHeightPx / 2f - half,
+        right = videoWidthPx / 2f + half,
+        bottom = videoHeightPx / 2f + half,
+    )
 }
 
 /** 实测矩形缺失时的锁定键兜底块（dp）：右缘一个 60dp 见方，垂直居中于画面区 */

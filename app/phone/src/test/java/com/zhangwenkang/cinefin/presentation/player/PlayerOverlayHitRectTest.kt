@@ -1,8 +1,12 @@
 package com.zhangwenkang.cinefin.presentation.player
 
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * 锁定键 / 解锁键命中矩形的判定规则（W4-T22）。
@@ -38,5 +42,25 @@ class PlayerOverlayHitRectTest {
         // 容器 2400px 高：旧实现按 height/2 = 1200px 划区，竖屏解锁键根本不在里面（本次修复的根因）
         assertFalse("容器中点（竖屏下方选集区）不应被当成解锁区", unlockRect.contains(998f, 1200f))
         assertFalse("旧命中区上沿 990px 也应落在解锁键之外", unlockRect.contains(998f, 990f))
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = android.app.Application::class)
+class PlayerLoadingKeyHitTest {
+    @Test
+    fun hiddenControlsHandleOnlyTheVisibleCenterLoadingKey() {
+        val container =
+            PlayerOverlayContainer(ApplicationProvider.getApplicationContext()).apply {
+                chrome = PlayerChromeLayout.Fullscreen
+                videoWidthPx = 800f
+                videoHeightPx = 600f
+                centerClusterHeightPx = 70f
+                controlsVisible = false
+                centerLoadingKeyVisible = true
+            }
+
+        assertTrue("中心唯一加载键仍可点", container.shouldHandle(400f, 300f))
+        assertFalse("画面其他区域继续放行给手势", container.shouldHandle(120f, 140f))
     }
 }

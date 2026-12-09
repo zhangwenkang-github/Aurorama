@@ -89,6 +89,7 @@ import com.zhangwenkang.cinefin.presentation.player.PlayerErrorCard
 import com.zhangwenkang.cinefin.presentation.player.PlayerFormFactor
 import com.zhangwenkang.cinefin.presentation.player.PlayerLayoutContext
 import com.zhangwenkang.cinefin.presentation.player.PlayerOverlayContainer
+import com.zhangwenkang.cinefin.presentation.player.PlayerOverlayRegions
 import com.zhangwenkang.cinefin.presentation.player.PlayerSettingsController
 import com.zhangwenkang.cinefin.presentation.player.PlayerSubtitleOverlay
 import com.zhangwenkang.cinefin.presentation.player.SyncPlayEpisodeAction
@@ -96,6 +97,7 @@ import com.zhangwenkang.cinefin.presentation.player.keepsComposition
 import com.zhangwenkang.cinefin.presentation.player.rememberPlayerLayoutContext
 import com.zhangwenkang.cinefin.presentation.player.resolvePlayerThemeId
 import com.zhangwenkang.cinefin.presentation.player.resolveSyncPlayEpisodeAction
+import com.zhangwenkang.cinefin.presentation.player.shouldKeepComposition
 import com.zhangwenkang.cinefin.presentation.player.syncPlayErrorReasonRes
 import com.zhangwenkang.cinefin.presentation.player.withDelayedRecoveryNotice
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
@@ -205,6 +207,7 @@ class PlayerActivity : BasePlayerActivity() {
 
     /** Compose 控制层的可见性/锁定状态：控件层与手势层共用同一份状态 */
     private val controlsState = PlayerControlsState()
+    private var overlayRegions = PlayerOverlayRegions()
     private var segmentPollJob: Job? = null
     private var playbackEventsJob: Job? = null
     private val exitServiceStopGate = PlayerExitServiceStopGate()
@@ -581,42 +584,16 @@ class PlayerActivity : BasePlayerActivity() {
                     showChapterMarkers = settingsController.state.chapterMarkers,
                     onRetry = viewModel::retryPlayerError,
                     onSwitchBackend = ::requestBackendSwitch,
-                    onRegionsChanged = {
-                        visible,
-                        panelOpen,
-                        locked,
-                        errorVisible,
-                        buffering,
-                        skipChipVisible,
-                        debugOverlayVisible ->
-                        binding.controlOverlay.controlsVisible = visible
-                        binding.controlOverlay.panelOpen = panelOpen
-                        binding.controlOverlay.locked = locked
-                        binding.controlOverlay.errorVisible = errorVisible
-                        binding.controlOverlay.debugOverlayVisible = debugOverlayVisible
-                        /*
-                         * 控制层隐藏时整层退出合成（INVISIBLE），不要留一个满屏的 Compose 层
-                         * 一直盖在视频 SurfaceView 上：部分设备会据此判定「画面被遮挡」而黑屏。
-                         * 但平板侧栏、手机竖屏下方内容区是常驻的，这些骨架必须保持可见。
-                         * 缓冲期间也要保持合成：那时播放键里的转圈是唯一加载图标（反馈⑤）。
-                         */
-                        val chromeKeepsComposition =
-                            layoutContext?.chrome?.keepsComposition() == true
-                        binding.controlOverlay.visibility =
-                            if (
-                                visible ||
-                                    panelOpen ||
-                                    locked ||
-                                    errorVisible ||
-                                    buffering ||
-                                    skipChipVisible ||
-                                    debugOverlayVisible ||
-                                    chromeKeepsComposition
-                            ) {
-                                View.VISIBLE
-                            } else {
-                                View.INVISIBLE
-                            }
+                    onRegionsChanged = { regions ->
+                        overlayRegions = regions
+                        binding.controlOverlay.controlsVisible = regions.controlsVisible
+                        binding.controlOverlay.panelOpen = regions.panelOpen
+                        binding.controlOverlay.locked = regions.locked
+                        binding.controlOverlay.errorVisible = regions.errorVisible
+                        binding.controlOverlay.centerLoadingKeyVisible =
+                            regions.centerLoadingKeyVisible
+                        binding.controlOverlay.debugOverlayVisible = regions.debugOverlayVisible
+                        updateControlOverlayHostVisibility()
                     },
                     onTopBarHeight = { px -> binding.controlOverlay.topBarHeightPx = px.toFloat() },
                     onBottomBarHeight = { px ->
@@ -1046,24 +1023,26 @@ class PlayerActivity : BasePlayerActivity() {
             binding.controlOverlay.compactBarHeightPx = 132f * density
             /*
              * 骨架切换后要重算整层可见性：平板侧栏 / 竖屏内容区 / 小窗控制条是常驻内容，
-             * 控制层淡出时它们不能跟着一起退出合成（否则内容栏消失且点不动）。
+             * 面板 / 锁屏 / 错误 / 缓冲 / 提示条等独立层也不能因布局更新被遗漏。
              */
             if (playerInstance.value != null) {
-                binding.controlOverlay.visibility =
-                    if (
-                        layout.chrome.keepsComposition() ||
-                            controlsState.visible ||
-                            binding.controlOverlay.errorVisible
-                    ) {
-                        View.VISIBLE
-                    } else {
-                        View.INVISIBLE
-                    }
+                updateControlOverlayHostVisibility(layout.chrome)
             }
             applySystemUiVisibility()
             // 画面区尺寸变了：裁剪 / 旋转的缩放系数要跟着重算
             applyVideoTransform()
         }
+    }
+
+    private fun updateControlOverlayHostVisibility(
+        chrome: PlayerChromeLayout? = layoutContext?.chrome
+    ) {
+        binding.controlOverlay.visibility =
+            if (overlayRegions.shouldKeepComposition(chrome?.keepsComposition() == true)) {
+                View.VISIBLE
+            } else {
+                View.INVISIBLE
+            }
     }
 
     /**
