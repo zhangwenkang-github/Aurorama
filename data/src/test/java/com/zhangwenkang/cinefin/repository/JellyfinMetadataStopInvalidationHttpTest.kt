@@ -544,13 +544,13 @@ class JellyfinMetadataStopInvalidationHttpTest {
         const val SERVER_ID = "server-n01-stop-invalidation"
         const val TEST_TOKEN = "n01-test-token"
         const val DEVICE_ID = "n01-test-device"
-        const val API_TIMEOUT_MS = 120L
-        const val TIMEOUT_RESPONSE_DELAY_MS = 450L
+        const val API_TIMEOUT_MS = 500L
+        const val TIMEOUT_RESPONSE_DELAY_MS = 1_000L
         val USER_ID: UUID = UUID.fromString("22222222-2222-4222-8222-222222222222")
         val SERIES_ID: UUID = UUID.fromString("33333333-3333-4333-8333-333333333333")
         val SEASON_ID: UUID = UUID.fromString("44444444-4444-4444-8444-444444444444")
         val EPISODE_ID: UUID = UUID.fromString("55555555-5555-4555-8555-555555555555")
-        val MOVIE_ID: UUID = UUID.fromString("66666666-6666-4666-8666-666666666666")
+        val MOVIE_ID: UUID = UUID.fromString("8a108dcc-7065-59d1-bf95-bfe722fece4a")
         const val MOVIE_REMOTE_TICKS = 178_070_000L
         val ITEM_JSON =
             """
