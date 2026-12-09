@@ -50,13 +50,13 @@ abstract class BasePlayerActivity : AppCompatActivity() {
             wasPip = true
         } else if (!explicitVideoExitGate.isCompleted && !isChangingConfigurations) {
             val activePlayer = viewModel.existingPlayer ?: return
-            // 起播窗口内播放器的值不可信，不回存（bug ②）
-            viewModel.rememberPlayWhenReady()
             /*
              * W68：音乐后台播放不受视频页「后台播放」开关控制——用户经锁屏 / 通知误入视频页时，
              * 离开不能把音乐静音；视频页自己的后台播放仍由开关决定。
              */
-            if (!isBackgroundAudioEnabled() && !viewModel.isMusicSessionActive) {
+            val pauseForBackground = !isBackgroundAudioEnabled() && !viewModel.isMusicSessionActive
+            viewModel.rememberPlayWhenReady(willPauseForBackground = pauseForBackground)
+            if (pauseForBackground) {
                 activePlayer.playWhenReady = false
             }
             // 音乐会话的进度由音乐链路自己上报；视频页不重复写音乐条目。

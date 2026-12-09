@@ -630,6 +630,9 @@ constructor(
 
     var playWhenReady = true
 
+    // Activity 暂停回调只适用于当前播放器，收到后保留用户离开前的播放意图。
+    private var activityBackgroundPausePlayer: Player? = null
+
     /**
      * W68：当前是否有音乐会话正在使用共享播放器实例。
      *
@@ -1009,6 +1012,7 @@ constructor(
         sourceIntentId: String = UUID.randomUUID().toString(),
     ) {
         if (explicitExitController.isExited) return
+        activityBackgroundPausePlayer = null
         lastNetworkErrorMediaId = null
         automaticSourceReopenBudget.reset()
         automaticDecodeFallbackGate.resetForNewPlayback()
@@ -1274,6 +1278,7 @@ constructor(
 
     fun requestLocalPlayback(play: Boolean) {
         val active = playerAccess.existingPlayer() ?: return
+        activityBackgroundPausePlayer = null
         playWhenReady = play
         active.playWhenReady = play
         refreshPlaybackSession()
@@ -1282,6 +1287,7 @@ constructor(
     // Restore background playback state without overwriting the startup intent window.
     fun restorePlayWhenReady() {
         if (startupStateMachine.startupInProgress) return
+        activityBackgroundPausePlayer = null
         if (
             appPreferences.getValue(appPreferences.playerBackgroundAudio) ||
                 playerHolder.musicSessionActive
@@ -1293,9 +1299,13 @@ constructor(
     }
 
     /** 播放页离开前台时回存播放状态；起播窗口内的值不可信（还是播放器默认值），不回存（bug ②） */
-    fun rememberPlayWhenReady() {
+    fun rememberPlayWhenReady(willPauseForBackground: Boolean) {
         if (startupStateMachine.startupInProgress) return
-        playWhenReady = player.playWhenReady
+        val activePlayer = player
+        playWhenReady = activePlayer.playWhenReady
+        activityBackgroundPausePlayer = activePlayer.takeIf {
+            willPauseForBackground && playWhenReady
+        }
     }
 
     // Fill the queue off the main thread with bounded insertion batches.
@@ -1398,6 +1408,7 @@ constructor(
 
     // Attach without replacing media items or releasing an active music session.
     fun attachToExistingSession() {
+        activityBackgroundPausePlayer = null
         player.addListener(this)
         seekSink.observeSource(player.currentMediaItem)
         applySavedSubtitlePreferences()
@@ -1454,6 +1465,7 @@ constructor(
      */
     fun onExplicitVideoExit(): Boolean {
         if (explicitExitController.begin() == null) return false
+        activityBackgroundPausePlayer = null
         cancelPlaybackWork(cancelSessionSampler = true)
         val action =
             playerExitAction(
@@ -1944,7 +1956,14 @@ constructor(
             return
         }
         val startupInProgress = startupStateMachine.startupInProgress
-        if (!startupInProgress) this.playWhenReady = playWhenReady
+        if (!startupInProgress) {
+            val isActivityBackgroundPause =
+                !playWhenReady &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST &&
+                    activePlayer === activityBackgroundPausePlayer
+            if (!isActivityBackgroundPause) this.playWhenReady = playWhenReady
+            activityBackgroundPausePlayer = null
+        }
         refreshPlaybackSession()
         if (playWhenReady || startupInProgress) return
         // Persist progress immediately on pause.
@@ -4173,6 +4192,7 @@ constructor(
         previousPlayer: Player,
         snapshot: EngineSwitchSnapshot,
     ) {
+        activityBackgroundPausePlayer = null
         runCatching { previousPlayer.removeListener(this) }
         val activePlayer = playerHolder.existingPlayer ?: return
         // 字幕管线按**新内核**重建：Exo 走源清单渲染、mpv 走 native sid + 侧载 sub-add，两边源清单与注入时机不同。

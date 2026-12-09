@@ -427,7 +427,7 @@ class PlayerSourceFailureRecoveryTest {
             )
             pump(harness.dispatcher)
             vm.requestLocalPlayback(false)
-            vm.rememberPlayWhenReady()
+            vm.rememberPlayWhenReady(willPauseForBackground = true)
             vm.restorePlayWhenReady()
             gate.complete(PlayerItem("Fixture", ITEM_ID, "source", 0, "file:///movie.mp4"))
             pump(harness.dispatcher)
@@ -438,6 +438,288 @@ class PlayerSourceFailureRecoveryTest {
             assertTrue(playingIntent)
             assertTrue(vm.uiState.value.playbackSession.pauseWhenReady)
         }
+
+    @Test
+    fun `background video pause keeps playing intent across synchronous listener callback`() {
+        val fixture = activityBackgroundFixture(notifyListenerOnPause = true)
+        val vm = fixture.harness.viewModel
+        try {
+            vm.attachToExistingSession()
+            vm.rememberPlayWhenReady(willPauseForBackground = true)
+
+            fixture.player.playWhenReady = false
+
+            assertTrue(
+                "the Activity policy pause must not overwrite the user's playing intent",
+                vm.playWhenReady,
+            )
+            vm.restorePlayWhenReady()
+            assertTrue(fixture.playingIntent())
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `background video pause keeps playing intent across delayed listener callback`() {
+        val fixture = activityBackgroundFixture()
+        val vm = fixture.harness.viewModel
+        try {
+            vm.attachToExistingSession()
+            vm.rememberPlayWhenReady(willPauseForBackground = true)
+            fixture.player.playWhenReady = false
+            fixture.harness.dispatcher.scheduler.advanceTimeBy(250L)
+
+            vm.onPlayWhenReadyChanged(
+                false,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+
+            assertTrue(
+                "a delayed callback from the Activity policy pause must keep the intent",
+                vm.playWhenReady,
+            )
+            vm.restorePlayWhenReady()
+            assertTrue(fixture.playingIntent())
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `background policy pause keeps a later external pause authoritative`() {
+        val fixture = activityBackgroundFixture()
+        val vm = fixture.harness.viewModel
+        try {
+            vm.attachToExistingSession()
+            vm.rememberPlayWhenReady(willPauseForBackground = true)
+            fixture.player.playWhenReady = false
+            vm.onPlayWhenReadyChanged(
+                false,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+
+            fixture.player.playWhenReady = true
+            vm.onPlayWhenReadyChanged(
+                true,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+            fixture.player.playWhenReady = false
+            vm.onPlayWhenReadyChanged(
+                false,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+
+            vm.restorePlayWhenReady()
+
+            assertFalse(vm.playWhenReady)
+            assertFalse(fixture.playingIntent())
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `background policy pause still writes playback progress`() = runBlocking {
+        val mediaItem = stalledEpisode()
+        val playbackPositionWriter = mockk<PlaybackPositionWriter>(relaxed = true)
+        val fixture =
+            activityBackgroundFixture(
+                mediaItem = mediaItem,
+                playbackPositionWriter = playbackPositionWriter,
+            )
+        val vm = fixture.harness.viewModel
+        try {
+            every { fixture.player.currentTimeline } returns
+                mockk<Timeline> { every { isEmpty } returns false }
+            every { fixture.player.currentMediaItemIndex } returns 0
+            every { fixture.player.mediaItemCount } returns 1
+            every { fixture.player.currentPosition } returns 3_059L
+            every { fixture.player.playbackState } returns Player.STATE_READY
+            every { fixture.player.duration } returns 245_046L
+            vm.rememberPlayWhenReady(willPauseForBackground = true)
+            fixture.player.playWhenReady = false
+
+            vm.onPlayWhenReadyChanged(
+                false,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+            repeat(4) { fixture.harness.dispatcher.scheduler.runCurrent() }
+
+            coVerify(exactly = 1) {
+                playbackPositionWriter.writePosition(
+                    itemId = ITEM_ID,
+                    positionTicks = 30_590_000L,
+                    mediaSourceId = "episode-source",
+                    sourceUri = any(),
+                )
+            }
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `background video pause keeps an already paused intent`() {
+        val fixture = activityBackgroundFixture(initialPlayWhenReady = false)
+        val vm = fixture.harness.viewModel
+        try {
+            vm.attachToExistingSession()
+            vm.rememberPlayWhenReady(willPauseForBackground = true)
+            fixture.player.playWhenReady = false
+            vm.onPlayWhenReadyChanged(
+                false,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+
+            vm.restorePlayWhenReady()
+
+            assertFalse(vm.playWhenReady)
+            assertFalse(fixture.playingIntent())
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `audio focus loss during background pause clears the play intent`() {
+        val fixture = activityBackgroundFixture()
+        val vm = fixture.harness.viewModel
+        try {
+            vm.attachToExistingSession()
+            vm.rememberPlayWhenReady(willPauseForBackground = true)
+            fixture.player.playWhenReady = false
+            vm.onPlayWhenReadyChanged(false, Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+
+            vm.restorePlayWhenReady()
+
+            assertFalse(fixture.playingIntent())
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `background enabled lets an external pause replace the play intent`() {
+        val fixture = activityBackgroundFixture(backgroundAudioEnabled = true)
+        val vm = fixture.harness.viewModel
+        try {
+            vm.attachToExistingSession()
+            vm.rememberPlayWhenReady(willPauseForBackground = false)
+            fixture.player.playWhenReady = false
+            vm.onPlayWhenReadyChanged(
+                false,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+
+            vm.restorePlayWhenReady()
+
+            assertFalse(vm.playWhenReady)
+            assertFalse(fixture.playingIntent())
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `music session lets an external pause replace the play intent`() {
+        val fixture = activityBackgroundFixture(musicSessionActive = true)
+        val vm = fixture.harness.viewModel
+        try {
+            vm.attachToExistingSession()
+            vm.rememberPlayWhenReady(willPauseForBackground = false)
+            fixture.player.playWhenReady = false
+            vm.onPlayWhenReadyChanged(
+                false,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+
+            vm.restorePlayWhenReady()
+
+            assertFalse(vm.playWhenReady)
+            assertFalse(fixture.playingIntent())
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `picture in picture external pause replaces the play intent`() {
+        val fixture = activityBackgroundFixture()
+        val vm = fixture.harness.viewModel
+        try {
+            vm.isInPictureInPictureMode = true
+            fixture.player.playWhenReady = false
+            vm.onPlayWhenReadyChanged(
+                false,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+
+            assertFalse(vm.playWhenReady)
+            assertFalse(fixture.playingIntent())
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `startup window background callback leaves the playing intent untouched`() {
+        val fixture = activityBackgroundFixture(hangSource = true)
+        val vm = fixture.harness.viewModel
+        try {
+            vm.initializePlayer(
+                itemId = ITEM_ID,
+                itemKind = BaseItemKind.MOVIE.serialName,
+                startFromBeginning = false,
+                playbackSessionId = "background-during-startup",
+            )
+            vm.rememberPlayWhenReady(willPauseForBackground = true)
+            fixture.player.playWhenReady = false
+            vm.onPlayWhenReadyChanged(
+                false,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+            vm.restorePlayWhenReady()
+
+            assertTrue(vm.playWhenReady)
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test
+    fun `background pause expectation does not cross a player replacement`() {
+        val fixture = activityBackgroundFixture()
+        val vm = fixture.harness.viewModel
+        try {
+            vm.attachToExistingSession()
+            vm.rememberPlayWhenReady(willPauseForBackground = true)
+
+            var replacementPlayWhenReady = false
+            val replacement = mockk<Player>(relaxed = true)
+            every { replacement.currentMediaItem } returns null
+            every { replacement.currentTimeline } returns Timeline.EMPTY
+            every { replacement.playbackState } returns Player.STATE_IDLE
+            every { replacement.playWhenReady } answers { replacementPlayWhenReady }
+            every { replacement.playWhenReady = any() } answers
+                {
+                    replacementPlayWhenReady = firstArg()
+                }
+            every { fixture.harness.playerHolder.player } returns replacement
+            every { fixture.harness.playerHolder.existingPlayer } returns replacement
+
+            vm.onPlayWhenReadyChanged(
+                false,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+            vm.restorePlayWhenReady()
+
+            assertFalse(vm.playWhenReady)
+            assertFalse(replacementPlayWhenReady)
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancel()
+        }
+    }
 
     @Test
     fun `source resolution failure publishes persistent player error`() = runBlocking {
@@ -988,12 +1270,62 @@ class PlayerSourceFailureRecoveryTest {
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
         )
 
+    private data class ActivityBackgroundFixture(
+        val harness: Harness,
+        val player: Player,
+        val playingIntent: () -> Boolean,
+    )
+
+    private fun activityBackgroundFixture(
+        initialPlayWhenReady: Boolean = true,
+        backgroundAudioEnabled: Boolean = false,
+        musicSessionActive: Boolean = false,
+        hangSource: Boolean = false,
+        notifyListenerOnPause: Boolean = false,
+        mediaItem: MediaItem? = null,
+        playbackPositionWriter: PlaybackPositionWriter = mockk(relaxed = true),
+    ): ActivityBackgroundFixture {
+        var playingIntent = initialPlayWhenReady
+        var viewModel: PlayerViewModel? = null
+        val harness =
+            harness(
+                hangSource = hangSource,
+                backgroundAudioEnabled = backgroundAudioEnabled,
+                musicSessionActive = musicSessionActive,
+                mediaItem = mediaItem,
+                filesDir = folder.root.takeIf { mediaItem != null },
+                playbackPositionWriter = playbackPositionWriter,
+            ) { player ->
+                every { player.playWhenReady } answers { playingIntent }
+                every { player.playWhenReady = any() } answers
+                    {
+                        playingIntent = firstArg()
+                        if (notifyListenerOnPause && !playingIntent) {
+                            viewModel?.onPlayWhenReadyChanged(
+                                false,
+                                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+                            )
+                        }
+                    }
+            }
+        viewModel = harness.viewModel
+        return ActivityBackgroundFixture(
+            harness,
+            requireNotNull(harness.playerHolder.existingPlayer),
+        ) {
+            playingIntent
+        }
+    }
+
     @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
     private fun harness(
         hangSource: Boolean = false,
         mediaItem: MediaItem? = null,
         filesDir: File? = null,
         realSeekSink: Boolean = false,
+        backgroundAudioEnabled: Boolean = false,
+        musicSessionActive: Boolean = false,
+        playbackPositionWriter: PlaybackPositionWriter = mockk(relaxed = true),
         configurePlayer: (Player) -> Unit = {},
     ): Harness {
         val dispatcher = StandardTestDispatcher()
@@ -1024,6 +1356,13 @@ class PlayerSourceFailureRecoveryTest {
         every { editor.putFloat(any(), any()) } returns editor
         every { editor.putString(any(), any()) } returns editor
         every { editor.putStringSet(any(), any()) } returns editor
+        val appPreferences = AppPreferences(sharedPreferences)
+        every {
+            sharedPreferences.getBoolean(
+                appPreferences.playerBackgroundAudio.backendName,
+                any(),
+            )
+        } returns backgroundAudioEnabled
 
         val application = mockk<Application>(relaxed = true)
         every { application.getString(any<Int>()) } returns "Playback failed"
@@ -1065,7 +1404,7 @@ class PlayerSourceFailureRecoveryTest {
             } else seekSink
         every { playerHolder.playlistManager } returns playlistManager
         every { playerHolder.backend } returns PlayerViewModel.PLAYER_BACKEND_EXOPLAYER
-        every { playerHolder.musicSessionActive } returns false
+        every { playerHolder.musicSessionActive } returns musicSessionActive
         every { playerHolder.isCurrentItemMusic } returns false
         val sourceCalls = AtomicInteger()
         val sourceAttempts =
@@ -1110,8 +1449,8 @@ class PlayerSourceFailureRecoveryTest {
             PlayerViewModel(
                 application = application,
                 repository = mockk<JellyfinRepository>(relaxed = true),
-                playbackPositionWriter = mockk<PlaybackPositionWriter>(relaxed = true),
-                appPreferences = AppPreferences(sharedPreferences),
+                playbackPositionWriter = playbackPositionWriter,
+                appPreferences = appPreferences,
                 playerHolder = playerHolder,
                 savedStateHandle = androidx.lifecycle.SavedStateHandle(),
                 sleepTimerController = mockk<SleepTimerController>(relaxed = true),
@@ -1127,6 +1466,7 @@ class PlayerSourceFailureRecoveryTest {
             sourceAttempts,
             prepareCalls,
             dispatcher,
+            playbackPositionWriter,
         )
     }
 
@@ -1147,5 +1487,6 @@ class PlayerSourceFailureRecoveryTest {
         val sourceAttempts: MutableList<PlaybackSourceAttemptContext>,
         val prepareCalls: AtomicInteger,
         val dispatcher: TestDispatcher,
+        val playbackPositionWriter: PlaybackPositionWriter,
     )
 }
