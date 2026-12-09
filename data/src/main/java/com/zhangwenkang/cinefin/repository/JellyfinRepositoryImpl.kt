@@ -633,22 +633,37 @@ class JellyfinRepositoryImpl(
     private fun BaseItemDto.isEpisodeSnapshot(itemId: UUID): Boolean =
         id == itemId && type == BaseItemKind.EPISODE && seasonId != null && seriesId != null
 
-    // 详情和普通播放共用这个入口。静态剧集快照不含跨设备更新的用户进度。
-    private suspend fun FindroidEpisode.withAccountBookmark(fetchedTicks: Long?): FindroidEpisode {
-        val userId = jellyfinApi.userId ?: return this
-        val local = database.getUserData(id, userId)
-        if (local?.toBeSynced == true)
-            return copy(playbackPositionTicks = local.playbackPositionTicks)
-        if (fetchedTicks != null) return copy(playbackPositionTicks = fetchedTicks)
+    // 详情和普通播放共用这个入口。静态快照不含跨设备更新的用户进度。
+    private suspend fun FindroidEpisode.withAccountBookmark(fetchedTicks: Long?): FindroidEpisode =
+        copy(
+            playbackPositionTicks =
+                currentAccountBookmarkTicks(id, fetchedTicks, playbackPositionTicks)
+        )
+
+    private suspend fun FindroidMovie.withAccountBookmark(fetchedTicks: Long?): FindroidMovie =
+        copy(
+            playbackPositionTicks =
+                currentAccountBookmarkTicks(id, fetchedTicks, playbackPositionTicks)
+        )
+
+    private suspend fun currentAccountBookmarkTicks(
+        itemId: UUID,
+        fetchedTicks: Long?,
+        currentTicks: Long,
+    ): Long {
+        val userId = jellyfinApi.userId ?: return currentTicks
+        val local = database.getUserData(itemId, userId)
+        if (local?.toBeSynced == true) return local.playbackPositionTicks
+        if (fetchedTicks != null) return fetchedTicks
         val remoteTicks =
             try {
-                jellyfinApi.itemsApi.getItemUserData(id, userId).content.playbackPositionTicks
+                jellyfinApi.itemsApi.getItemUserData(itemId, userId).content.playbackPositionTicks
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                return this
+                return currentTicks
             }
-        val latest = database.getUserData(id, userId)
+        val latest = database.getUserData(itemId, userId)
         val ticks =
             if (
                 latest != null &&
@@ -659,7 +674,7 @@ class JellyfinRepositoryImpl(
             } else {
                 remoteTicks
             }
-        return copy(playbackPositionTicks = ticks)
+        return ticks
     }
 
     override suspend fun getMovie(itemId: UUID): FindroidMovie {
@@ -672,16 +687,22 @@ class JellyfinRepositoryImpl(
                 downloadedMovieMapper(database.getMovie(itemId), jellyfinApi.userId)
             }
         }
+        // Disk snapshots strip UserData; only this call's network fetch can carry its bookmark.
+        val fetchedBookmark = AtomicReference<Long?>()
         return cachedDto(
             key = MetadataCacheKeys.movie(itemId),
             fetch = {
                 withContext(Dispatchers.IO) {
-                    jellyfinApi.userLibraryApi.getItem(itemId, jellyfinApi.userId!!).content
+                    jellyfinApi.userLibraryApi.getItem(itemId, jellyfinApi.userId!!).content.also {
+                        dto ->
+                        fetchedBookmark.set(dto.userData?.playbackPositionTicks)
+                    }
                 }
             },
             materialize = { dto ->
                 withContext(Dispatchers.IO) {
                     dto.toFindroidMovie(this@JellyfinRepositoryImpl, database)
+                        .withAccountBookmark(fetchedBookmark.get())
                 }
             },
         )

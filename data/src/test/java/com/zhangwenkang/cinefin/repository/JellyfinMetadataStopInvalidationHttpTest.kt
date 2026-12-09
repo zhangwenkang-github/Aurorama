@@ -9,6 +9,7 @@ import com.sun.net.httpserver.HttpServer
 import com.zhangwenkang.cinefin.api.JellyfinApi
 import com.zhangwenkang.cinefin.database.ServerDatabaseDao
 import com.zhangwenkang.cinefin.local.LocalLibraryRepository
+import com.zhangwenkang.cinefin.models.FindroidUserDataDto
 import com.zhangwenkang.cinefin.network.CertificateTrustStore
 import com.zhangwenkang.cinefin.network.ServerCertificateProbe
 import com.zhangwenkang.cinefin.network.TrustedCertificate
@@ -27,7 +28,9 @@ import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.jellyfin.sdk.model.api.ItemFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -145,14 +148,110 @@ class JellyfinMetadataStopInvalidationHttpTest {
             }
         }
 
+    @Test
+    fun `movie resume survives a cold disk snapshot without a room user data row`() = runBlocking {
+        withFixture { fixture ->
+            val warmMovie = fixture.repository.getMovie(MOVIE_ID)
+
+            assertEquals(MOVIE_ID, warmMovie.id)
+            assertEquals(MOVIE_REMOTE_TICKS, warmMovie.playbackPositionTicks)
+            assertEquals(listOf(Route.MOVIE), fixture.server.routes())
+
+            val coldRepository =
+                repository(
+                    server = fixture.server,
+                    directory = fixture.directory,
+                    database = fixture.database,
+                )
+            val coldMovie = coldRepository.getMovie(MOVIE_ID)
+
+            assertEquals(MOVIE_REMOTE_TICKS, coldMovie.playbackPositionTicks)
+            assertEquals(listOf(Route.MOVIE, Route.USER_DATA), fixture.server.routes())
+            assertEquals(
+                "cold detail must come from the disk snapshot, not another item GET",
+                1,
+                fixture.server.count(Route.MOVIE),
+            )
+            assertEquals(
+                "cold detail must read the current account bookmark once",
+                1,
+                fixture.server.count(Route.USER_DATA),
+            )
+
+            fixture.server.setMovieUserDataTicks(0L)
+            val zeroBookmarkRepository =
+                repository(
+                    server = fixture.server,
+                    directory = fixture.directory,
+                    database = fixture.database,
+                )
+            assertEquals(0L, zeroBookmarkRepository.getMovie(MOVIE_ID).playbackPositionTicks)
+
+            coEvery { fixture.database.getUserData(MOVIE_ID, USER_ID) } returns
+                FindroidUserDataDto(
+                    userId = USER_ID,
+                    itemId = MOVIE_ID,
+                    played = false,
+                    favorite = false,
+                    playbackPositionTicks = 12_345_000L,
+                    toBeSynced = true,
+                )
+            val pendingBookmarkRepository =
+                repository(
+                    server = fixture.server,
+                    directory = fixture.directory,
+                    database = fixture.database,
+                )
+            assertEquals(
+                12_345_000L,
+                pendingBookmarkRepository.getMovie(MOVIE_ID).playbackPositionTicks,
+            )
+            assertEquals(2, fixture.server.count(Route.USER_DATA))
+
+            coEvery { fixture.database.getUserData(MOVIE_ID, USER_ID) } returns null
+            fixture.server.setMode(Route.USER_DATA, RouteMode.TIMEOUT)
+            val cancellation = runCatching {
+                withTimeout(30L) {
+                    repository(
+                            server = fixture.server,
+                            directory = fixture.directory,
+                            database = fixture.database,
+                        )
+                        .getMovie(MOVIE_ID)
+                }
+            }
+                .exceptionOrNull()
+            assertTrue(
+                "movie bookmark lookup must preserve coroutine cancellation",
+                cancellation is TimeoutCancellationException,
+            )
+        }
+    }
+
     private suspend fun withFixture(block: suspend (Fixture) -> Unit) {
         val directory = Files.createTempDirectory("jellyfin-stop-snapshot-test").toFile()
         val server = JellyfinHttpFixture().also { it.start() }
+        val database =
+            mockk<ServerDatabaseDao>(relaxed = true).apply {
+                coEvery { getCompletedSource(EPISODE_ID) } returns null
+                coEvery { getCompletedSource(MOVIE_ID) } returns null
+                coEvery { getSources(EPISODE_ID) } returns emptyList()
+                coEvery { getSources(MOVIE_ID) } returns emptyList()
+                coEvery { getUserData(EPISODE_ID, USER_ID) } returns null
+                coEvery { getUserData(MOVIE_ID, USER_ID) } returns null
+            }
         try {
             block(
                 Fixture(
                     server = server,
-                    repository = repository(server = server, directory = directory),
+                    repository =
+                        repository(
+                            server = server,
+                            directory = directory,
+                            database = database,
+                        ),
+                    directory = directory,
+                    database = database,
                 )
             )
         } finally {
@@ -164,6 +263,7 @@ class JellyfinMetadataStopInvalidationHttpTest {
     private fun repository(
         server: JellyfinHttpFixture,
         directory: java.io.File,
+        database: ServerDatabaseDao,
     ): JellyfinRepositoryImpl {
         val context = mockk<Context>(relaxed = true)
         val manufacturer = setBuildField("MANUFACTURER", "JVM")
@@ -184,18 +284,16 @@ class JellyfinMetadataStopInvalidationHttpTest {
                         userId = USER_ID
                         api.update(baseUrl = server.baseUrl, accessToken = TEST_TOKEN)
                     }
-            val database =
-                mockk<ServerDatabaseDao>(relaxed = true).apply {
-                    coEvery { getCompletedSource(EPISODE_ID) } returns null
-                    coEvery { getSources(EPISODE_ID) } returns emptyList()
-                    coEvery { getUserData(EPISODE_ID, USER_ID) } returns null
+            val localLibrary =
+                mockk<LocalLibraryRepository>(relaxed = true).apply {
+                    coEvery { syntheticMovie(any()) } returns null
                 }
             return JellyfinRepositoryImpl(
                 context = context,
                 jellyfinApi = api,
                 database = database,
                 appPreferences = testAppPreferences(),
-                localLibrary = mockk<LocalLibraryRepository>(relaxed = true),
+                localLibrary = localLibrary,
                 metadataSnapshotStore = MetadataSnapshotStore(directory),
             )
         } finally {
@@ -255,6 +353,8 @@ class JellyfinMetadataStopInvalidationHttpTest {
     private data class Fixture(
         val server: JellyfinHttpFixture,
         val repository: JellyfinRepositoryImpl,
+        val directory: java.io.File,
+        val database: ServerDatabaseDao,
     )
 
     private object NoCertificateTrust : CertificateTrustStore {
@@ -269,6 +369,7 @@ class JellyfinMetadataStopInvalidationHttpTest {
 
     private enum class Route {
         ITEM,
+        MOVIE,
         ITEMS,
         USER_DATA,
         STOP,
@@ -319,6 +420,12 @@ class JellyfinMetadataStopInvalidationHttpTest {
             modes.updateAndGet { current -> current + (route to mode) }
         }
 
+        @Volatile private var movieUserDataTicks: Long = MOVIE_REMOTE_TICKS
+
+        fun setMovieUserDataTicks(ticks: Long) {
+            movieUserDataTicks = ticks
+        }
+
         fun routes(): List<Route> = synchronized(requests) { requests.map { it.route } }
 
         fun count(route: Route): Int =
@@ -358,8 +465,17 @@ class JellyfinMetadataStopInvalidationHttpTest {
                 val response =
                     when (route) {
                         Route.ITEM -> respondJson(exchange, ITEM_JSON)
+                        Route.MOVIE -> respondJson(exchange, MOVIE_JSON)
                         Route.ITEMS -> respondJson(exchange, ITEMS_JSON)
-                        Route.USER_DATA -> respondJson(exchange, USER_DATA_JSON)
+                        Route.USER_DATA ->
+                            respondJson(
+                                exchange,
+                                if (path.endsWith("/$MOVIE_ID/UserData")) {
+                                    movieUserDataJson(movieUserDataTicks)
+                                } else {
+                                    USER_DATA_JSON
+                                },
+                            )
                         Route.STOP -> respondNoContent(exchange)
                         Route.OTHER -> respondNotFound(exchange)
                     }
@@ -376,11 +492,27 @@ class JellyfinMetadataStopInvalidationHttpTest {
         private fun routeOf(method: String, path: String): Route =
             when {
                 method == "GET" && path == "/Items/$EPISODE_ID" -> Route.ITEM
+                method == "GET" && path == "/Items/$MOVIE_ID" -> Route.MOVIE
                 method == "GET" && path == "/Items" -> Route.ITEMS
-                method == "GET" && path == "/UserItems/$EPISODE_ID/UserData" -> Route.USER_DATA
+                method == "GET" &&
+                    (path == "/UserItems/$EPISODE_ID/UserData" ||
+                        path == "/UserItems/$MOVIE_ID/UserData") -> Route.USER_DATA
                 method == "POST" && path == "/Sessions/Playing/Stopped" -> Route.STOP
                 else -> Route.OTHER
             }
+
+        private fun movieUserDataJson(ticks: Long): String =
+            """
+            {
+              "PlaybackPositionTicks": $ticks,
+              "PlayCount": 1,
+              "IsFavorite": false,
+              "Played": false,
+              "Key": "$MOVIE_ID",
+              "ItemId": "$MOVIE_ID"
+            }
+            """
+                .trimIndent()
 
         private fun respondJson(exchange: HttpExchange, body: String): Pair<Int, Int> {
             val bytes = body.toByteArray(StandardCharsets.UTF_8)
@@ -418,6 +550,8 @@ class JellyfinMetadataStopInvalidationHttpTest {
         val SERIES_ID: UUID = UUID.fromString("33333333-3333-4333-8333-333333333333")
         val SEASON_ID: UUID = UUID.fromString("44444444-4444-4444-8444-444444444444")
         val EPISODE_ID: UUID = UUID.fromString("55555555-5555-4555-8555-555555555555")
+        val MOVIE_ID: UUID = UUID.fromString("66666666-6666-4666-8666-666666666666")
+        const val MOVIE_REMOTE_TICKS = 178_070_000L
         val ITEM_JSON =
             """
             {
@@ -435,6 +569,27 @@ class JellyfinMetadataStopInvalidationHttpTest {
               "IndexNumber": 11,
               "RunTimeTicks": 14400000000,
               "CanDownload": true
+            }
+            """
+                .trimIndent()
+        val MOVIE_JSON =
+            """
+            {
+              "Id": "$MOVIE_ID",
+              "Name": "PC-11 cold resume movie",
+              "Type": "Movie",
+              "LocationType": "FileSystem",
+              "PlayAccess": "Full",
+              "RunTimeTicks": 72000000000,
+              "CanDownload": true,
+              "UserData": {
+                "PlaybackPositionTicks": $MOVIE_REMOTE_TICKS,
+                "PlayCount": 1,
+                "IsFavorite": false,
+                "Played": false,
+                "Key": "$MOVIE_ID",
+                "ItemId": "$MOVIE_ID"
+              }
             }
             """
                 .trimIndent()
