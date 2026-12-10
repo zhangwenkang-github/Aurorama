@@ -2,9 +2,9 @@
 
 ## 当前状态
 
-**2026-12-10 片尾会话接续。** 既有 Pad 红证据已确认末集真实 Stopped 和音轨释放，系统会话仍保留 PLAYING。已定位 Activity 停服务、PlayerHolder 释放与服务自绑定的边界，尚需验证自绑定是否阻止系统会话销毁。本轮源码未改。K60 签名 `d5799e3b` 已归还生产 admin 首页，Pad 离线。DeepSeek 共享开关当轮为停用。[接续卡](F:/Develop/code_data/qa/aurorama-v206/4a29007e/PC04-EOS-20261210/HANDOFF.md) · [设备归还](F:/Develop/code_data/qa/aurorama-v206/4a29007e/PC04-EOS-20261210/FINAL-STATE.json)
+**2026-12-10 · PC-04 片尾系统会话修复已通过 K60 对照。** `dcd3d6c0`（2.0.6（13））ARM64 SHA-256 `52D4EA71E967882EB2C59820205695E0CBE2389D0987F1AA7674E600650E679D`。修前旧签名的 HLS A 自然续至直放 B，B 实际上报 Stopped 10.002 秒并回详情后，服务应用自身的绑定仍在，系统保留 PLAYING。修后同一双集的 B 在 10.002 秒结束，服务、会话和通知清理，手动退出和重开正常，播放过程通知 1001 可用。Libre Debug、全仓格式、player/local 806/806，手机全量 759 项加定向通过 6 项，签名双包、JNI 与 Graphify 已验。K60 保留新签名包并归还，Pad 离线。R01 整体 `NOT_RUN`，发布暂停。[K60 片尾红绿对照](F:/Develop/code_data/qa/aurorama-v206/dcd3d6c0/PC04-EOS-K60-20261210/SUMMARY.md)
 
-**当前签名候选 `4a29007e`，Pad 修后通过两项补验。** 2.0.6（13）ARM64 机内 SHA-256 为 `60DD127C70EF5D40AABF4C65877DEE2EDCC78EF6997717DF45766360CCCED8E8`。Libre Debug、全仓 `ktfmtCheck`、data 557/557、player/local 806/806、签名双包和 mpv JNI 通过。R01 总体 `NOT_RUN`，2.0.6 暂停发布。[签名及复验](F:/Develop/code_data/qa/aurorama-v206/4a29007e/R01-PC11-PC04-fix-20261209/SUMMARY.md)
+**历史签名候选 `4a29007e`，Pad 修后通过两项补验。** 2.0.6（13）ARM64 机内 SHA-256 为 `60DD127C70EF5D40AABF4C65877DEE2EDCC78EF6997717DF45766360CCCED8E8`。Libre Debug、全仓 `ktfmtCheck`、data 557/557、player/local 806/806、签名双包和 mpv JNI 通过。R01 总体 `NOT_RUN`，2.0.6 暂停发布。[签名及复验](F:/Develop/code_data/qa/aurorama-v206/4a29007e/R01-PC11-PC04-fix-20261209/SUMMARY.md)
 
 **PC-11 · 电影实播和缓冲中强停。** `d5799e3b` 冷启后手动从库内重开，分别丢失 17.807 和 21.897 秒书签。修复候选从 22.723 和 27.591 秒的真实持久书签续播，两轮冷启首页均无播放会话，手动打开后画面分别推进至 27.055 和 31.719 秒。整机断网和更换网络仍待验证。[修前红样本](F:/Develop/code_data/qa/aurorama-v206/d5799e3b/R01-PC11-20261209/SUMMARY.md) · [修后设备时间线](F:/Develop/code_data/qa/aurorama-v206/4a29007e/R01-PC11-PC04-fix-20261209/pc11-device-events.jsonl)
 
@@ -44,22 +44,22 @@ Pad 同源原文件直放的慢轮在前 30 秒只读到 2.13 MB，健康轮为 
 | S02 · 已保存账号重新登录 | Pad 签名包真实 401 后入口可用，预填原账号、空密码夹具重登成功，原生产账号保留 | 区分凭据缺失与被拒绝，按原账号就地重新登录 |
 | V02 · 视频主页下拉刷新 | K60 正确夹具下的库卡和聚合均发起真实 Items 查询，并显示新库名；Pad 原夹具触发查询已验 | 默认库卡和聚合网格下拉实际刷新，旧内容可继续看 |
 | N01 · Pad 间歇超时与速度差 | 同集详情缓存缺陷已修，K60 签名夹具复验通过。Pad 慢播已确定发生在媒体 HTTP 响应体供流和读取阶段，具体故障节点待证 | 同条件详情回归、Pad 供流时序与剩余故障归属 |
-| R01 · 2.0.6 正式发布 | `4a29007e` 通过 Pad 电影实播／缓冲强停后续播及跨服换账号的下一集取流。整体 `NOT_RUN`，发布暂停 | 优先查双集自然片尾后 MediaSession 状态残留，再按适用门禁补实际缺项 |
+| R01 · 2.0.6 正式发布 | `dcd3d6c0` K60 自然队尾和手动退播清理通过。整体 `NOT_RUN`，发布暂停 | 按 [R01 核对表](#pc-01-至-pc-12-已有证据与待补项) 补 mpv、后台及其余缺口 |
 
 术语见[项目词汇表](../GLOSSARY.md)。同一工作树由当任主会话管理，DeepSeek 按卡和文件所有权办事。P01 与 P02 共同修改播放器主控件，串行合入。出图取设备参照与 N01 使用同一设备时由主会话排程，设备归还后再交给下一卡。
 
 ### 下会话开工提示词
 
 ```
-继续完成 Aurorama 2.0.6 剩余开发和适用验收。用户要求本会话未完成时实际创建并确认一个接续聊天，持续接续。发布暂停，单独等待用户授权。全程简体中文。
+继续完成 Aurorama 2.0.6 剩余开发和适用验收。日常修复和验收按台账自主推进，无需用户逐项批注。每轮剩余工作尚可推进时，实际创建并确认一个接续聊天。发布继续暂停，单独等待用户授权。全程简体中文。
 
-1. 角色与工作区：你是 2.0.6 当任主负责人。唯一开发工作树 F:/Develop/codex_data/work_tree/v2.0.6/Aurorama，分支 codex/v2.0.6。先附加现有树，所有仓库命令显式指定该路径，默认主检出只读。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V206_TASKS.md 顶部 → docs/TEST_PLAN.md §1.2、§8 → 共享 Engramory。实查 HEAD、设备登记与机内 APK 哈希。每次准备派 DeepSeek 前实时执行 python -X utf8 "$env:LOCALAPPDATA/OpenAI/Codex/user-tools/agents.py" availability。刚才返回 enabled=false，停用或查询失败时主会话接手，不改开关。
-3. 现状：签名源码 4a29007e，ARM64 SHA-256 60DD127C70EF5D40AABF4C65877DEE2EDCC78EF6997717DF45766360CCCED8E8。上轮 Pad 两种强停续播与跨服同 UUID 队列取流已过；已有门禁证据复用。本轮用户要求现在交接，未改源码、未再次走片尾。旧签名 d5799e3b 的 K60 已回生产 admin 首页，三个层面复核本 App 会话、ADB reverse、59457 监听均空，未加夹具账号，登记已释放。Pad 当时离线，未操作。
-4. 首项：双集自然片尾后系统 MediaSession 停在 PLAYING。签名 4a29007e 的 Pad 实证为末集真实 Stopped 10.009 秒、MainActivity 前台、音轨释放，MediaSession 仍为 PLAYING 9.034 秒。源码已经定位到 BasePlayerActivity.completeExplicitVideoExit → PlayerViewModel.onExplicitVideoExit/finalizePlaybackSession → PlayerHolder.release → Activity.stopService。CinefinPlaybackService.connectSelfController 持有绑定，普通 stopService 不主动断开；是否为首因需用服务绑定/引擎释放顺序或前后对照确认。对照现有 closePlayback 先释放 controller。备选最小设计为共享播放器最终释放时通知服务（按绑定的播放器实例比较），解绑并释放 MediaSession，同步清理已完成或未完成的 controller future，并守住主动退播、音乐、后台和快速重开。不要为此扩大到内核重绑。已用本机安装依赖 javap 确认 MediaController.releaseFuture 与 MediaSessionService.removeSession 存在。先用旧 Pad 红样和已有本地夹具；Pad 离线时可按登记在 K60 验证，UI 需等侧栏稳定。夹具源码、启动脚本与归还状态见 F:/Develop/code_data/qa/aurorama-v206/4a29007e/PC04-EOS-20261210。红证据见 F:/Develop/code_data/qa/aurorama-v206/4a29007e/R01-PC11-PC04-fix-20261209/pc04-natural-eos-session.txt。
-5. 后续：按 TEST_PLAN §8 对现存各轮证据逐行合并和补真实缺口，优先 PC-03/04 的 mpv 与后台、PC-06 字幕差异、PC-11 网络恢复。自由小窗和折叠需合适入口。N01 Pad 生产慢轮只在获得已授权的 12 月 8 日 23:39:06–23:39:45 上海时间只读日志时追具体节点，不拖住独立卡。
-6. 门禁与纪律：生产永久只读，禁止清数据、卸载、降级和改系统设置；适用构建、全仓格式、相关模块单测、真实设备或夹具和 Graphify 刷新；本地提交可做。禁止对齐 master、push、tag 或 Release，等待另行授权。
-7. 交接：把候选、真实结果、阻碍、设备归还和可粘贴续接提示写回当前台账。若剩余开发尚可推进，在本轮边界实际创建并确认一个新接续聊天。
+1. 角色与工作区：你是 2.0.6 当任主负责人。唯一开发工作树 F:/Develop/codex_data/work_tree/v2.0.6/Aurorama，分支 codex/v2.0.6。先附加已有树，仓库命令显式指定该路径，默认主检出只读。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V206_TASKS.md 顶部及 R01 矩阵 → docs/TEST_PLAN.md §1.2、§8 → 共享 Engramory。实查 HEAD、设备登记、机内 APK 哈希。每次准备派 DeepSeek 前实时查询共享开关，仅 enabled=true 时可派单。本轮普通模式查询失败，主会话处理。用户认为已开放完全访问，接续时实测工具权限。本轮默认模式写专用工作树和设备登记仍受沙箱限制。
+3. 现状：源码 dcd3d6c0，签名 ARM64 SHA-256 52D4EA71E967882EB2C59820205695E0CBE2389D0987F1AA7674E600650E679D。K60 同夹具修前见自绑定保持系统 PLAYING，修后真实 HLS A→直放 B、自然队尾和手动退出，系统会话、服务和通知均清理，播中通知正常。构建、格式、相关单测、签名双包、JNI、Graphify 完成。证据 F:/Develop/code_data/qa/aurorama-v206/dcd3d6c0/PC04-EOS-K60-20261210。K60 已还原生产 admin 首页并释放登记。Pad 离线，机内版本待上线核对。
+4. 首项：按矩阵优先补 PC-03/04 的 mpv 和后台片尾，顺带核对新会话生命周期下音乐真实播放、暂停、继续和通知。优先复用隔离夹具与已完成的同路径证据，适用时用 K60，改测试偏好用后还原。PC-06 仍缺主次并行、内嵌、侧载、图形轨和 HLS/mpv；PC-11 缺整机网络恢复与网络切换；其他行缺口见 R01。
+5. 产品边界：P01/P02 以既有定稿和已验证形态为准。自由小窗和折叠留到有可用入口后。N01 Pad 慢轮须有 12 月 8 日 23:39:06–23:39:45 上海时间对应只读日志才继续定位具体节点，独立卡并行推进。
+6. 门禁与纪律：生产永久只读，禁止清数据、卸载、降级及更改系统设置。源码改动需跑适用构建、格式、单测、真机或真实夹具验证及 Graphify。可本地提交。发布暂停，包括 master 对齐、远端 push、tag 和 Release。
+7. 交接：按候选与轮次保存证据和设备归还，更新台账、项目焦点和下一聊天提示词。完成本轮后按剩余独立事项实际启动并确认接续聊天。
 ```
 
 
@@ -152,3 +152,22 @@ K60 正式包从用户列表切到 Pad 同名账号时提示保存的登录已�
 2. 在同一候选上核对 P01、P02、V01、S01、S02、V02 与 N01 结论，检查手机和平板真机结果，记录所有未测项。用项目既有签名流程生成 ARM64 和 universal，验证版本、应用 ID、ABI、签名和 SHA-256。做正式包升级与关键路径抽验。源码变更后更新 Graphify，写真实发布说明。
 3. 全部门和必须的用户裁决闭合后，按本次推进到发布的授权先将候选分支合并或对齐到 master。核对远端 master 和被验证候选的源代码，再打 `v2.0.6`、创建 GitHub Release 并上传双 APK。重新下载两份资产对比哈希，核对远端分支、tag、Release 和在适用时 K60 的更新识别。出现需要用户处理的授权、认证或发布裁决时保留现场和证据。
 4. 更新台账顶部和项目焦点。保留发布 SHA、验收矩阵、双包指纹、发布链接和共享设备末态。按 Engramory 做收口检查。
+
+### PC-01 至 PC-12 已有证据与待补项
+
+按 [播放器核心发布门](TEST_PLAN.md#8-播放器核心发布门2026-11-09强制r042) 逐行核对。表中 SHA 指证据来源，跨候选证据用于缩小复验范围。整体仍为 `NOT_RUN`。上轮完整证据入口见 [233bc5b3 核对表](F:/Develop/code_data/qa/aurorama-v206/233bc5b3/R01-targeted-20261209/R01-MATRIX.md)。
+
+| 行 | 已取得的证据 | 仍待补的场景 |
+|---|---|---|
+| PC-01 续播 | `233bc5b3` K60 Exo 直放冷启读回真书签，从头播放不被旧书签抢占。 `4a29007e` Pad 实播和缓冲中强停都能手动续播。 | HLS 与 mpv 续播分支。 |
+| PC-02 缓冲控制 | `233bc5b3` Pad Exo 直放缓冲只有一个圈，后台继续取正文。 `ffaee627` Pad 回前台按原意图恢复，主动暂停保持。 | 慢转码缓冲。 |
+| PC-03 定位 | `233bc5b3` 双机直放进度条定位。 `d5799e3b` Pad Exo 直放与 HLS 的系统前后定位、HLS 重开失败后行内重试。 | mpv 和连续定位。 |
+| PC-04 片尾 | `233bc5b3` Pad Exo 直放自然续集。 `d5799e3b` Pad Exo HLS 定位后真实 A→B。 `4a29007e` Pad 跨服同 UUID 取新地址，队尾复现系统会话残留。 | mpv 与后台自然切集、换源防误跳，片尾修复见当前状态。 |
+| PC-05 停滞 | `a2af8313` Pad mpv 直放停供留在同位，错误卡一次重试后真实推进，正常供流对照自然结束。 `bea96494` Pad Exo 直放有恢复供流后推进。 | HLS、前后台和 Exo 停滞恢复动作。 |
+| PC-06 字幕 | `d5799e3b` Pad Exo 直放外挂 SUBRIP 已验证真实响应、主轨与画面文字。 | 主次并行、内嵌、侧载、图形字幕及 HLS/mpv。 |
+| PC-07 字幕设置 | `bea96494` 双机有入口。 `233bc5b3` Pad 主字幕和延迟控制。 | 即时生效和重进保持。 |
+| PC-08 账号切换 | `233bc5b3` Pad 同服在线 A→B 首帧无 A 内容，库与主动刷新属 B；收藏空库抽验。 `4a29007e` Pad 跨服同 UUID 剧集队列取流属 B。 | 跨服媒体目录、离线和地址切换首帧。 |
+| PC-09 播放返回 | `233bc5b3` 双机返回来源详情，K60 隔离夹具上报延迟 8 秒内保留详情且季页同集可重进。 | 长播返回列表滚动、错误返回与冷启重进的组合。 |
+| PC-10 音乐 | `bea96494` K60 与 `233bc5b3` Pad 均实测播放、暂停和继续。Pad 同时核对媒体会话、前台服务和系统通知。 | 新会话生命周期修复后的音乐回归、耳机、焦点和锁屏。 |
+| PC-11 异常恢复 | `4a29007e` Pad 播放及零正文缓冲两类强停，冷启无自动会话，手动起播恢复真实书签。 | 整机断网恢复和可用网络切换。 |
+| PC-12 可见失败 | `233bc5b3` Pad mpv 直放 503 后可见失败卡，恢复后一次重试实进。 `d5799e3b` Pad Exo HLS 定位失败行内可重试。 | 直放 Exo 与 HLS mpv 的协议失败、重试和退出。 |
