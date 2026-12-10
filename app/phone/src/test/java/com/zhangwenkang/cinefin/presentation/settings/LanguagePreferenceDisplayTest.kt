@@ -101,7 +101,8 @@ class LanguagePreferenceDisplayTest {
         preferences.setValue(preferences.preferredSubtitleLanguages, "zh-Hans,zh-Hant,zh,en")
         assertEquals(
             "zh-Hans,zh-Hant,zh,en",
-            AppPreferences.fromExistingStorage(storage).getValue(preferences.preferredSubtitleLanguages),
+            AppPreferences.fromExistingStorage(storage)
+                .getValue(preferences.preferredSubtitleLanguages),
         )
     }
 

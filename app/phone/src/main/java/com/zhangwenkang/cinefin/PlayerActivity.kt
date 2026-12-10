@@ -1603,13 +1603,24 @@ class PlayerActivity : BasePlayerActivity() {
     /**
      * 画面显示区（视频实际占用的像素矩形，相对字幕覆盖层坐标系）。
      *
-     * W16：libass 字幕层拿它当渲染分辨率——字幕定位跟视频画面走（与 mpv 一致），而不是跟整窗走。 取 `exo_content_frame`（PlayerView
-     * 已按视频比例排好的内容框），再叠加视图侧的旋转 / 缩放 （裁剪填满 / 去黑边改的都是视图变换），最后与画面区求交。
+     * mpv 以原生输出的画面留边为准。Exo 取 `exo_content_frame`，叠加视图的旋转和缩放后与画面区求交。
      */
     private fun currentVideoRect(): Rect {
         val view = binding.playerView
         val overlay = binding.subtitleOverlayCompose
         if (view.width <= 0 || view.height <= 0) return Rect()
+        val mpv = playerInstance.value as? MPVPlayer
+        if (mpv != null) {
+            val surface = view.videoSurfaceView ?: return Rect()
+            val bounds = mpv.videoBoundsInSurface(surface.width, surface.height) ?: return Rect()
+            val surfaceLocation = IntArray(2).also { surface.getLocationInWindow(it) }
+            val overlayLocation = IntArray(2).also { overlay.getLocationInWindow(it) }
+            bounds.offset(
+                surfaceLocation[0] - overlayLocation[0],
+                surfaceLocation[1] - overlayLocation[1],
+            )
+            return bounds
+        }
         val content = view.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame) ?: view
 
         val centerX = view.width / 2f

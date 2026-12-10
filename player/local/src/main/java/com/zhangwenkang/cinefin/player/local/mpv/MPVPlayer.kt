@@ -1,6 +1,7 @@
 package com.zhangwenkang.cinefin.player.local.mpv
 
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.media.AudioManager
 import android.net.Uri
@@ -64,6 +65,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.ln
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -295,6 +297,9 @@ class MPVPlayer(
         mpvLib.setOptionString("cache-pause-initial", "yes")
         mpvLib.setOptionString("demuxer-max-bytes", "64MiB")
         mpvLib.setOptionString("demuxer-max-back-bytes", "32MiB")
+        // Some Matroska files have bitmap subtitles without cue durations in their seek index.
+        mpvLib.setOptionString("demuxer-mkv-subtitle-preroll", "yes")
+        mpvLib.setOptionString("demuxer-mkv-subtitle-preroll-secs", "5")
         mpvLib.setOptionString("sub-scale-with-window", "yes")
         mpvLib.setOptionString("sub-use-margins", "no")
         trackSelectionParameters.preferredAudioLanguages
@@ -2728,6 +2733,26 @@ class MPVPlayer(
         val width = mpvLib.getPropertyInt("width")
         val height = mpvLib.getPropertyInt("height")
         return if (width != null && height != null) VideoSize(width, height) else VideoSize.UNKNOWN
+    }
+
+    fun videoBoundsInSurface(surfaceWidth: Int, surfaceHeight: Int): Rect? {
+        if (released || surfaceWidth <= 0 || surfaceHeight <= 0) return null
+        val width = mpvLib.getPropertyInt("osd-dimensions/w") ?: return null
+        val height = mpvLib.getPropertyInt("osd-dimensions/h") ?: return null
+        if (width <= 0 || height <= 0) return null
+        val left = mpvLib.getPropertyInt("osd-dimensions/ml") ?: return null
+        val top = mpvLib.getPropertyInt("osd-dimensions/mt") ?: return null
+        val right = mpvLib.getPropertyInt("osd-dimensions/mr") ?: return null
+        val bottom = mpvLib.getPropertyInt("osd-dimensions/mb") ?: return null
+        val scaleX = surfaceWidth.toFloat() / width
+        val scaleY = surfaceHeight.toFloat() / height
+        return Rect(
+                (left.coerceIn(0, width) * scaleX).roundToInt(),
+                (top.coerceIn(0, height) * scaleY).roundToInt(),
+                ((width - right).coerceIn(0, width) * scaleX).roundToInt(),
+                ((height - bottom).coerceIn(0, height) * scaleY).roundToInt(),
+            )
+            .takeUnless { it.isEmpty }
     }
 
     override fun getSurfaceSize(): Size {

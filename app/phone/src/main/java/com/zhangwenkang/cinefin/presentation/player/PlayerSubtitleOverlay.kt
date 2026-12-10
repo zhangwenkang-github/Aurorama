@@ -102,7 +102,7 @@ fun PlayerSubtitleOverlay(
     var secondaryText by remember { mutableStateOf("") }
     var assFrame by remember { mutableStateOf<LibassFrame?>(null) }
     var libassFailed by remember { mutableStateOf(false) }
-    var videoRect by remember { mutableStateOf(Rect()) }
+    var videoRect by remember(player) { mutableStateOf(Rect()) }
     var appliedReservationKey by remember { mutableStateOf<String?>(null) }
 
     val libassEnabled =
@@ -147,9 +147,10 @@ fun PlayerSubtitleOverlay(
         // 载入 / 重载标记：脚本来源 + 渲染分辨率 + 视频像素尺寸 + 字号档位
         var loadedKey: String? = null
         var loggedFailure = false
+        var nextVideoRectRead = 0L
 
         while (isActive) {
-            withFrameNanos {}
+            val frameTime = withFrameNanos { it }
             val positionMs = player.currentPosition
             if (positionMs < 0L) continue
 
@@ -169,12 +170,19 @@ fun PlayerSubtitleOverlay(
             if (nextPrimary != primaryText) primaryText = nextPrimary
             if (nextSecondary != secondaryText) secondaryText = nextSecondary
 
+            if (libassEnabled || nextPrimary.isNotEmpty() || nextSecondary.isNotEmpty()) {
+                if (!isMpv || frameTime >= nextVideoRectRead) {
+                    val bounds = videoRectProvider()
+                    if (bounds != videoRect) videoRect = bounds
+                    // The mpv bounds read several native properties; cue timing remains per frame.
+                    nextVideoRectRead = frameTime + 100_000_000L
+                }
+            }
             if (!libassEnabled || libassFailed) continue
 
             // ---- libass 层：画面矩形 / 视频像素尺寸变化时重排脚本 ----
-            val rect = videoRectProvider()
+            val rect = videoRect
             if (rect.width() < 2 || rect.height() < 2) continue
-            if (rect != videoRect) videoRect = rect
             val videoSize = player.videoSize
             if (videoSize.width <= 0 || videoSize.height <= 0) continue
             val storageWidth = videoSize.width
@@ -384,7 +392,7 @@ fun PlayerSubtitleOverlay(
             (!isMpv || appliedReservationKey == reservationKey) &&
             (!appPrimaryPlanned || appPrimaryActive)
     val hasText = showPrimaryText || showSecondaryText
-    val hasAss = libassEnabled && !libassFailed && assFrame != null
+    val hasAss = rectUsable && libassEnabled && !libassFailed && assFrame != null
     if (!hasText && !hasAss) return
 
     Box(modifier = modifier.fillMaxSize()) {
