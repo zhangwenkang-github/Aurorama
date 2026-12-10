@@ -3,9 +3,11 @@ package com.zhangwenkang.cinefin.presentation.settings.components
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinTheme
 import com.zhangwenkang.cinefin.settings.R
 import com.zhangwenkang.cinefin.settings.domain.models.Preference
@@ -55,7 +57,8 @@ class SettingsGroupCardTest {
         }
 
         compose.onNodeWithText("Chinese (Traditional)").assertIsDisplayed().performClick()
-        compose.onNodeWithText("Afar").performClick()
-        compose.onNodeWithText("Afar").assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("jpn")
+        compose.onNodeWithText("Japanese").performClick()
+        compose.onNodeWithText("Japanese").assertIsDisplayed()
     }
 }
