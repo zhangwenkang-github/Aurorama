@@ -558,6 +558,17 @@ constructor(
         (player as? MPVPlayer)?.setSeekIncrements(backMs, forwardMs)
     }
 
+    private val beforeReleaseListeners = mutableSetOf<(Player) -> Unit>()
+
+    /** 播放服务在最终释放前解绑会话，避免系统读到已释放内核的最后一帧状态。 */
+    fun addBeforeReleaseListener(listener: (Player) -> Unit) {
+        beforeReleaseListeners += listener
+    }
+
+    fun removeBeforeReleaseListener(listener: (Player) -> Unit) {
+        beforeReleaseListeners -= listener
+    }
+
     /** 释放实例。播放页关闭且不允许后台播放、或服务停止时调用。 */
     fun release() {
         /*
@@ -577,7 +588,11 @@ constructor(
         engine = null
         instanceBackend = null
         seekSink.onPlayerReleased()
-        runCatching { activeEngine.release() }
+        try {
+            beforeReleaseListeners.toList().forEach { it(activeEngine.media3Player) }
+        } finally {
+            runCatching { activeEngine.release() }
+        }
     }
 
     /** 新播放尝试从用户设置重新取内核；上一播放会话的自动接管不得泄漏到这里。 */

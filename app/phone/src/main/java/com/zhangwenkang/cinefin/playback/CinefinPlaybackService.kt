@@ -1,18 +1,15 @@
 package com.zhangwenkang.cinefin.playback
 
+import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
-import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
-import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
-import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.zhangwenkang.cinefin.core.R as CoreR
@@ -55,8 +52,15 @@ class CinefinPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var mediaSessionDelegate: Player? = null
 
-    /** 常驻控制者：只为让媒体通知有"控制来源"，不参与命令分发（见 [connectSelfController]） */
-    private var selfController: MediaController? = null
+    private val beforePlayerRelease: (Player) -> Unit = { player ->
+        if (mediaSessionDelegate === player) {
+            releaseMediaSession()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            getSystemService(NotificationManager::class.java)
+                ?.cancel(CinefinMediaNotificationProvider.NOTIFICATION_ID)
+            stopSelf()
+        }
+    }
 
     /** W68：当前会话点击路由是否指向音乐界面（只在媒体类型变化时才重设 sessionActivity）。 */
     private var sessionActivityIsMusicItem = false
@@ -80,39 +84,49 @@ class CinefinPlaybackService : MediaSessionService() {
         setMediaNotificationProvider(
             CinefinMediaNotificationProvider(this) { playerHolder.isCurrentItemMusic }
         )
-        // 优先复用"活动实例"：音乐会话期间实例已被 audioSession() 固定为 ExoPlayer，
-        // 若这里按偏好重建（例如偏好 mpv）会把正在播放的音乐换掉
-        val player = playerHolder.existingPlayer ?: playerHolder.player
-        mediaSession = buildMediaSession(player)
-        connectSelfController()
-        Timber.d("播放会话建立：backend=%s", playerHolder.backend)
+        playerHolder.addBeforeReleaseListener(beforePlayerRelease)
+        rebuildSessionIfPlayerChanged()
     }
 
     /**
      * 每次 `startService` 都会走到这里。
      *
      * 播放器实例可能已被切换（例如视频回退 mpv 之后再起音乐，`audioSession()` 会把实例重建为 ExoPlayer），这时旧 [MediaSession]
-     * 仍指向已释放的实例，通知 / 锁屏会失联；检测到实例不一致 就重建会话与常驻控制者。
+     * 仍指向旧实例。检测到实例变化时重新注册会话。
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         rebuildSessionIfPlayerChanged()
-        return super.onStartCommand(intent, flags, startId)
+        val result = super.onStartCommand(intent, flags, startId)
+        if (mediaSession == null) stopSelfResult(startId)
+        return result
     }
 
     private fun rebuildSessionIfPlayerChanged() {
-        val active = playerHolder.existingPlayer ?: return
+        val active = playerHolder.existingPlayer
+        if (active == null) {
+            releaseMediaSession()
+            return
+        }
         if (mediaSessionDelegate === active) {
             // 同一实例也可能在音乐 / 视频条目之间切换：同步点击路由（W68）
             syncSessionActivityTarget()
             return
         }
-        Timber.i("播放器实例已切换，重建播放会话")
-        selfController?.release()
-        selfController = null
+        releaseMediaSession()
+        val session = buildMediaSession(active)
+        mediaSession = session
+        // 注册后 Media3 会直接为该会话连接通知控制器。
+        addSession(session)
+        Timber.d("播放会话建立：backend=%s", playerHolder.backend)
+    }
+
+    private fun releaseMediaSession() {
+        val session = mediaSession ?: return
+        mediaSession = null
         mediaSessionDelegate?.removeListener(mediaTypeListener)
-        mediaSession?.release()
-        mediaSession = buildMediaSession(active)
-        connectSelfController()
+        mediaSessionDelegate = null
+        removeSession(session)
+        session.release()
     }
 
     private fun buildMediaSession(player: Player): MediaSession {
@@ -198,36 +212,13 @@ class CinefinPlaybackService : MediaSessionService() {
         super.onTaskRemoved(rootIntent)
     }
 
-    /**
-     * 自我连接一个 [MediaController]。
-     *
-     * Media3 的媒体通知只在该会话**有控制者连接**时才显示 （`MediaNotificationManager.shouldShowNotification` 会先取连接中的
-     * controller）。 播放页操作的是进程内共享的播放器实例，本身不产生 controller，所以由服务挂一个常驻控制者， 通知栏 / 锁屏 /
-     * 车机才会出现控制入口。它只维持"被控制"状态，不参与实际命令分发。
-     */
-    private fun connectSelfController() {
-        val token = SessionToken(this, ComponentName(this, CinefinPlaybackService::class.java))
-        val future = MediaController.Builder(this, token).buildAsync()
-        future.addListener(
-            {
-                runCatching { future.get() }
-                    .onSuccess { selfController = it }
-                    .onFailure { Timber.w(it, "建立会话控制者失败，通知栏可能不可见") }
-            },
-            ContextCompat.getMainExecutor(this),
-        )
-    }
-
     override fun onDestroy() {
-        mediaSessionDelegate?.removeListener(mediaTypeListener)
-        mediaSessionDelegate = null
-        selfController?.release()
-        selfController = null
-        mediaSession?.release()
-        mediaSession = null
-        // 会话结束即释放播放器：避免"服务没了、播放器还在"的半死状态。
-        // W68：音乐会话活跃时 [PlayerHolder.release] 内部会拒绝释放，保证退出 UI 后音乐继续可控。
-        playerHolder.release()
+        playerHolder.removeBeforeReleaseListener(beforePlayerRelease)
+        val delegate = mediaSessionDelegate
+        releaseMediaSession()
+        if (delegate != null && playerHolder.existingPlayer === delegate) {
+            playerHolder.release()
+        }
         Timber.d("播放服务已停止")
         super.onDestroy()
     }
@@ -270,10 +261,6 @@ class CinefinPlaybackService : MediaSessionService() {
             player?.stop()
             player?.clearMediaItems()
         }
-        // 常驻自控制器持有服务绑定：先释放，服务才能真正停止
-        selfController?.release()
-        selfController = null
-        // 停止服务并移除前台通知；MediaSessionService 会在有 controller 绑定（SystemUI）时做正确收尾
         pauseAllPlayersAndStopSelf()
     }
 }
