@@ -2,6 +2,8 @@
 
 ## 当前状态
 
+**2026-12-10 片尾会话接续。** 既有 Pad 红证据已确认末集真实 Stopped 和音轨释放，系统会话仍保留 PLAYING。已定位 Activity 停服务、PlayerHolder 释放与服务自绑定的边界，尚需验证自绑定是否阻止系统会话销毁。本轮源码未改。K60 签名 `d5799e3b` 已归还生产 admin 首页，Pad 离线。DeepSeek 共享开关当轮为停用。[接续卡](F:/Develop/code_data/qa/aurorama-v206/4a29007e/PC04-EOS-20261210/HANDOFF.md) · [设备归还](F:/Develop/code_data/qa/aurorama-v206/4a29007e/PC04-EOS-20261210/FINAL-STATE.json)
+
 **当前签名候选 `4a29007e`，Pad 修后通过两项补验。** 2.0.6（13）ARM64 机内 SHA-256 为 `60DD127C70EF5D40AABF4C65877DEE2EDCC78EF6997717DF45766360CCCED8E8`。Libre Debug、全仓 `ktfmtCheck`、data 557/557、player/local 806/806、签名双包和 mpv JNI 通过。R01 总体 `NOT_RUN`，2.0.6 暂停发布。[签名及复验](F:/Develop/code_data/qa/aurorama-v206/4a29007e/R01-PC11-PC04-fix-20261209/SUMMARY.md)
 
 **PC-11 · 电影实播和缓冲中强停。** `d5799e3b` 冷启后手动从库内重开，分别丢失 17.807 和 21.897 秒书签。修复候选从 22.723 和 27.591 秒的真实持久书签续播，两轮冷启首页均无播放会话，手动打开后画面分别推进至 27.055 和 31.719 秒。整机断网和更换网络仍待验证。[修前红样本](F:/Develop/code_data/qa/aurorama-v206/d5799e3b/R01-PC11-20261209/SUMMARY.md) · [修后设备时间线](F:/Develop/code_data/qa/aurorama-v206/4a29007e/R01-PC11-PC04-fix-20261209/pc11-device-events.jsonl)
@@ -49,13 +51,15 @@ Pad 同源原文件直放的慢轮在前 30 秒只读到 2.13 MB，健康轮为 
 ### 下会话开工提示词
 
 ```
-1. 角色与工作区：你是 Aurorama 2.0.6 当任主负责人。唯一开发工作树 F:/Develop/codex_data/work_tree/v2.0.6/Aurorama，分支 codex/v2.0.6。附加已有树，所有命令显式指定该路径，默认主检出只读。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V206_TASKS.md 顶部 → docs/TEST_PLAN.md §1.2 和 §8 → 共享 Engramory。实查 HEAD、APK 哈希和设备登记。
-3. 现状：签名源码 4a29007e，ARM64 SHA-256 60DD127C70EF5D40AABF4C65877DEE2EDCC78EF6997717DF45766360CCCED8E8。Pad 实播或缓冲强停后手动续播、同进程跨服换帐号后下一集取流均过。data 557/557、player/local 806/806、Libre Debug、全仓格式、签名双包和 JNI 已过。已通过的适用证据复用。
-4. 本会话任务：先定位自然片尾的 MediaSession 残留。Pad 4a29007e 在队尾 10.009 秒已送达 Stopped 并回 MainActivity，设备音轨已停止释放，系统会话仍显示 B 集 PLAYING 9.034 秒。单片手动退播读为 NONE。先在保存的双集夹具复现，过滤播放器结束、显式退出和服务会话释放顺序，再依据首差修复。先验原服务通知和恢复路径的行为。其他缺项按 TEST_PLAN §8 标记，PC-03/04/06 整行及 R01 暂为 NOT_RUN。
-5. 设计分权：P01/P02 用 docs/design/v206-player-controls-approved.png 定稿。自由小窗与折叠沿用已记录可验边界，V01 沿用既有证据。
-6. 门禁与纪律：生产服永久只读。按 AGENTS.md 登记，禁清数据、卸载、降级和更改系统设置。本轮 DeepSeek 独立 profile 正常，Gradle 门禁串行运行。只有获得已授权只读日志才接 N01 的 Pad 生产慢轮，待核时段为 12 月 8 日 23:39:06–23:39:45（上海时间）。
-7. 交接：验收、还原与证据见 F:/Develop/code_data/qa/aurorama-v206/4a29007e/R01-PC11-PC04-fix-20261209/SUMMARY.md 和 FINAL-STATE.json。K60 本轮未占用。按 AGENTS.md 收口，每轮至多一个接续聊天。发布暂停，等待另行授权。
+继续完成 Aurorama 2.0.6 剩余开发和适用验收。用户要求本会话未完成时实际创建并确认一个接续聊天，持续接续。发布暂停，单独等待用户授权。全程简体中文。
+
+1. 角色与工作区：你是 2.0.6 当任主负责人。唯一开发工作树 F:/Develop/codex_data/work_tree/v2.0.6/Aurorama，分支 codex/v2.0.6。先附加现有树，所有仓库命令显式指定该路径，默认主检出只读。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V206_TASKS.md 顶部 → docs/TEST_PLAN.md §1.2、§8 → 共享 Engramory。实查 HEAD、设备登记与机内 APK 哈希。每次准备派 DeepSeek 前实时执行 python -X utf8 "$env:LOCALAPPDATA/OpenAI/Codex/user-tools/agents.py" availability。刚才返回 enabled=false，停用或查询失败时主会话接手，不改开关。
+3. 现状：签名源码 4a29007e，ARM64 SHA-256 60DD127C70EF5D40AABF4C65877DEE2EDCC78EF6997717DF45766360CCCED8E8。上轮 Pad 两种强停续播与跨服同 UUID 队列取流已过；已有门禁证据复用。本轮用户要求现在交接，未改源码、未再次走片尾。旧签名 d5799e3b 的 K60 已回生产 admin 首页，三个层面复核本 App 会话、ADB reverse、59457 监听均空，未加夹具账号，登记已释放。Pad 当时离线，未操作。
+4. 首项：双集自然片尾后系统 MediaSession 停在 PLAYING。签名 4a29007e 的 Pad 实证为末集真实 Stopped 10.009 秒、MainActivity 前台、音轨释放，MediaSession 仍为 PLAYING 9.034 秒。源码已经定位到 BasePlayerActivity.completeExplicitVideoExit → PlayerViewModel.onExplicitVideoExit/finalizePlaybackSession → PlayerHolder.release → Activity.stopService。CinefinPlaybackService.connectSelfController 持有绑定，普通 stopService 不主动断开；是否为首因需用服务绑定/引擎释放顺序或前后对照确认。对照现有 closePlayback 先释放 controller。备选最小设计为共享播放器最终释放时通知服务（按绑定的播放器实例比较），解绑并释放 MediaSession，同步清理已完成或未完成的 controller future，并守住主动退播、音乐、后台和快速重开。不要为此扩大到内核重绑。已用本机安装依赖 javap 确认 MediaController.releaseFuture 与 MediaSessionService.removeSession 存在。先用旧 Pad 红样和已有本地夹具；Pad 离线时可按登记在 K60 验证，UI 需等侧栏稳定。夹具源码、启动脚本与归还状态见 F:/Develop/code_data/qa/aurorama-v206/4a29007e/PC04-EOS-20261210。红证据见 F:/Develop/code_data/qa/aurorama-v206/4a29007e/R01-PC11-PC04-fix-20261209/pc04-natural-eos-session.txt。
+5. 后续：按 TEST_PLAN §8 对现存各轮证据逐行合并和补真实缺口，优先 PC-03/04 的 mpv 与后台、PC-06 字幕差异、PC-11 网络恢复。自由小窗和折叠需合适入口。N01 Pad 生产慢轮只在获得已授权的 12 月 8 日 23:39:06–23:39:45 上海时间只读日志时追具体节点，不拖住独立卡。
+6. 门禁与纪律：生产永久只读，禁止清数据、卸载、降级和改系统设置；适用构建、全仓格式、相关模块单测、真实设备或夹具和 Graphify 刷新；本地提交可做。禁止对齐 master、push、tag 或 Release，等待另行授权。
+7. 交接：把候选、真实结果、阻碍、设备归还和可粘贴续接提示写回当前台账。若剩余开发尚可推进，在本轮边界实际创建并确认一个新接续聊天。
 ```
 
 
