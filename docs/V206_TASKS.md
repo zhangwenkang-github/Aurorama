@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-**2026-12-10 · 新增 [M05 音乐播放页布局](#m05--音乐播放页布局)。** 先审手机及 Pad 效果图，所有获批定稿本地保存后再实施和对图验收。用户指定以后用本机 `gpt_platform_api` 生图。已通过真实 `app_ui` 路由的 Sunburst 生成及取件测试。手机、Pad 提示词已备好，正式评审图由接续聊天生成。[本地出图记录](F:/Develop/code_data/qa/aurorama-v206/M05-20261210/STATUS.md)
+**2026-12-10 · [M05 音乐播放页布局](#m05--音乐播放页布局) 两笔正式生图待核账。** 本机 `gpt_platform_api` 的 Sunburst 测试已生成并取件。正式手机与 Pad 的 `app_ui` 任务均返回 `reconcile / uncertain`，未拿到官方请求 ID、用量或 PNG。先查询原任务结果并核账，再补缺失项。两张评审图获批后保存每张定稿原图，再实施与对图验收。[本地出图记录](F:/Develop/code_data/qa/aurorama-v206/M05-20261210/STATUS.md)
 
 旧签名 `c2bbbb0c` 的证据仍按对应候选记录。K60 机内哈希已核，手机字幕设置本轮仅准备夹具，在添加服务器前中止。临时监听、转发均已撤，K60 已归还。[设备末态](F:/Develop/code_data/qa/aurorama-v206/c2bbbb0c/R01-PC07-K60-20261210/FINAL-STATE.json)
 
@@ -50,7 +50,7 @@ Pad 同源原文件直放的慢轮在前 30 秒只读到 2.13 MB，健康轮为 
 | S02 · 已保存账号重新登录 | Pad 签名包真实 401 后入口可用，预填原账号、空密码夹具重登成功，原生产账号保留 | 区分凭据缺失与被拒绝，按原账号就地重新登录 |
 | V02 · 视频主页下拉刷新 | K60 正确夹具下的库卡和聚合均发起真实 Items 查询，并显示新库名；Pad 原夹具触发查询已验 | 默认库卡和聚合网格下拉实际刷新，旧内容可继续看 |
 | N01 · Pad 间歇超时与速度差 | 同集详情缓存缺陷已修，K60 签名夹具复验通过。Pad 慢播已确定发生在媒体 HTTP 响应体供流和读取阶段，具体故障节点待证 | 同条件详情回归、Pad 供流时序与剩余故障归属 |
-| M05 · 音乐播放页布局 | 本机平台真实出图通过，待接续聊天交评审图 | 手机、Pad 定稿，UI 实现与同状态真机逐项对照 |
+| M05 · 音乐播放页布局 | 正式手机与 Pad 生图待核账，暂无评审 PNG | 手机、Pad 定稿，UI 实现与同状态真机逐项对照 |
 | R01 · 2.0.6 正式发布 | `c2bbbb0c` 补 Pad 字幕和 503，K60 后台队尾与音乐通过。整体 `NOT_RUN`，已获门禁通过后的发布授权 | 按 [R01 核对表](#pc-01-至-pc-12-已有证据与待补项) 继续手机宽度字幕设置、其余适用分支及最终签名抽验 |
 
 术语见[项目词汇表](../GLOSSARY.md)。同一工作树由当任主会话管理，DeepSeek 按卡和文件所有权办事。P01 与 P02 共同修改播放器主控件，串行合入。出图取设备参照与 N01 使用同一设备时由主会话排程，设备归还后再交给下一卡。
@@ -63,7 +63,7 @@ Pad 同源原文件直放的慢轮在前 30 秒只读到 2.13 MB，健康轮为 
 1. 工作区唯一为 F:/Develop/codex_data/work_tree/v2.0.6/Aurorama，分支 codex/v2.0.6。附加既有工作树，仓库命令显式指定路径，主检出只读。
 2. 开工读 AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V206_TASKS.md 顶部及 R01 → docs/TEST_PLAN.md §1.2、§8 → 共享 Engramory。实查 HEAD、设备登记和机内哈希。派 DeepSeek 前实时查共享开关，上轮实查关闭。
 3. 当前签名源码 c2bbbb0c，版本 2.0.6（13），ARM64 SHA-256 38DAD7FAC3E93CDE9B796308196A668F4C7451DA0B7FC48D8EB405F48D2A9039。Libre Debug、全仓格式、player/local 806/806、手机全量加定向去重 765/765、签名双包、JNI 与 Graphify 已验。K60 和 Pad 均已归还，保留本候选、原 ExoPlayer 与生产 admin 首页；接入时重查。K60 后台 mpv HLS→MP4 自然续集和队尾清理、音乐通过，Pad 本轮证据在 F:/Develop/code_data/qa/aurorama-v206/c2bbbb0c/R01-PC06-PC07-Pad-20261210/SUMMARY.md。
-4. M05 使用 `F:/Develop/codex_work/project/gpt_platform_api` 的工作台或项目 CLI。先按本地出图记录生成并目检手机和 Pad 效果图，交用户审阅。批准后保存每张定稿原图，再按图改 UI 并对照真机画面。独立真机验收先补 PC-07 K60 手机宽度与语言顺序。可在新证据目录复制上一轮隔离夹具，复用双文本、PGS 和 HLS。Pad 已验证 ExoPlayer 直放/侧载、两内核 HLS 双轨、mpv 直放 PGS、延迟和颜色即时与重进、ExoPlayer 慢 HLS、ExoPlayer 直放和 mpv HLS 503 各一次重试恢复。复核 mpv 中途切核的图形 cue 与竖屏次轨碰进度条，只做可区分的抽验。可用合适的 H.264+PGS 或多 cue 样本剥离 MJPEG 与已过 cue 因素。然后按 R01 优先完成其余独立门，沿用已通过的候选证据。
+4. M05 使用 `F:/Develop/codex_work/project/gpt_platform_api` 的工作台或项目 CLI。先查手机 `88ae5ebf21704041a71d9636b0e651df` 与 Pad `aa87545ab20a48e694927067ad2efcae` 的状态和账目。取件按原 ID，确认原请求结果后才重新预览提交缺失项。两张正式图逐张目检并交用户批准后，把原 PNG 保存到 `F:/Develop/code_data/qa/aurorama-v206/M05-20261210/approved`，再按图改 UI 并对照真机画面。独立真机验收先补 PC-07 K60 手机宽度与语言顺序。可在新证据目录复制上一轮隔离夹具，复用双文本、PGS 和 HLS。Pad 已验证 ExoPlayer 直放/侧载、两内核 HLS 双轨、mpv 直放 PGS、延迟和颜色即时与重进、ExoPlayer 慢 HLS、ExoPlayer 直放和 mpv HLS 503 各一次重试恢复。复核 mpv 中途切核的图形 cue 与竖屏次轨碰进度条，只做可区分的抽验。可用合适的 H.264+PGS 或多 cue 样本剥离 MJPEG 与已过 cue 因素。然后按 R01 优先完成其余独立门，沿用已通过的候选证据。
 5. R01 整体仍 NOT_RUN。PC-11 整机断网和网络切换需要用户手动操作网络；未补前先推进独立门。N01 具体节点仍缺上海时间 12 月 8 日 23:39:06–23:39:45 的边缘或服务端只读日志，既有授权资料无日志入口。生产永久只读，App 自身播放请求按项目约定。
 6. 发布前重查 master 和 tag。最新核对 master 4ad980d2，v2.0.6 未占用，gh 权限 ADMIN。Git 代理 407 可用 git -c http.proxy= ls-remote。gh 查询时进程 NO_PROXY 包含 github.com,api.github.com,uploads.github.com。适用门通过后先 master 对齐并核源，再打 tag、建 Release、上传双 APK、重下载验哈希并抽验更新识别。
 7. 按 AGENTS.md 收口，更新台账、接续提示词和设备末态。需要用户操作时，继续所有独立事项。
