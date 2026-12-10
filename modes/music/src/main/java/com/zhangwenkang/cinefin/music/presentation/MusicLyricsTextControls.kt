@@ -27,7 +27,7 @@ import com.zhangwenkang.cinefin.music.data.lyrics.LyricsTextSettings
 /**
  * 歌词页 / 歌词面板共用的显示档位条（W79 · #37）。
  *
- * 三排 chip：字号、行距与对齐。各排共用一个 [LyricsTextSettings]（落偏好键，冷启保持），所以歌词页与面板里的选择永远一致。窄屏上 chip 行可横向滚动， 保证 4
+ * 三排 chip：字号、行距与对齐。各排共用一个 [LyricsTextSettings]（落偏好键，冷启保持），显式设置在歌词页与面板共用。窄屏上 chip 行可横向滚动， 保证 4
  * 档字号不会被裁切。
  */
 @Composable
@@ -61,7 +61,7 @@ fun LyricsTextSettingsBar(
             LyricsAlignment.entries.forEach { alignment ->
                 LyricsSettingsChip(
                     label = alignment.label,
-                    selected = alignment == settings.alignment,
+                    selected = alignment == settings.resolveAlignment(),
                     onClick = { onSelectAlignment(alignment) },
                 )
             }
@@ -119,9 +119,9 @@ internal fun TextStyle.lyricsScaled(settings: LyricsTextSettings): TextStyle {
     )
 }
 
-/** 歌词正文水平对齐：默认靠左，用户可持久切换为居中。 */
+/** 解析歌词正文水平对齐。全屏歌词页会提供自己的默认值。 */
 internal fun lyricsTextAlign(settings: LyricsTextSettings): TextAlign =
-    when (settings.alignment) {
+    when (settings.resolveAlignment()) {
         LyricsAlignment.START -> TextAlign.Start
         LyricsAlignment.CENTER -> TextAlign.Center
     }

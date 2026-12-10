@@ -473,8 +473,8 @@ class AppPreferences @Inject constructor(val sharedPreferences: SharedPreference
     /** 歌词页 / 歌词面板行距档位（`LyricsLineSpacing` 的 key；`standard` = 既有行高·默认）。 */
     val musicLyricsLineSpacing = Preference("pref_music_lyrics_line_spacing", "standard")
 
-    /** 歌词正文对齐档位（`LyricsAlignment` 的 key；`start` = 默认靠左，`center` = 居中）。 */
-    val musicLyricsAlignment = Preference("pref_music_lyrics_alignment", "start")
+    /** 空值随页面默认，用户选择后保存 `start` 或 `center`。 */
+    val musicLyricsAlignment = Preference("pref_music_lyrics_alignment", "")
 
     /**
      * 歌词双语对照（W79-MUSIC · #35，**三态**）：`""` = 从未显式设置 → 生效值默认**开**； `on` / `off` =

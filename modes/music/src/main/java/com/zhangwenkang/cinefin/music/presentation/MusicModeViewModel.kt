@@ -1127,7 +1127,7 @@ constructor(
         _lyricsState.update { it.copy(text = it.text.withLineSpacing(spacing)) }
     }
 
-    /** 歌词正文对齐（默认靠左）：即时生效并持久化，歌词页与面板共用。 */
+    /** 保存歌词正文对齐的显式选择，歌词页与面板共用。 */
     fun selectLyricsAlignment(alignment: LyricsAlignment) {
         appPreferences.setValue(appPreferences.musicLyricsAlignment, alignment.key)
         _lyricsState.update { it.copy(text = it.text.withAlignment(alignment)) }

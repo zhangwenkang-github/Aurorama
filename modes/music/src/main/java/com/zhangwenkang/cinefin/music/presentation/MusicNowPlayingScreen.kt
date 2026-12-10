@@ -89,7 +89,6 @@ import com.zhangwenkang.cinefin.core.presentation.theme.auroraGradientBrush
 import com.zhangwenkang.cinefin.music.R
 import com.zhangwenkang.cinefin.music.data.MusicPlayMode
 import com.zhangwenkang.cinefin.music.data.MusicSong
-import com.zhangwenkang.cinefin.music.data.lyrics.LyricsWindow
 import com.zhangwenkang.cinefin.player.core.domain.models.PlayerItem
 import java.util.UUID
 import kotlin.math.roundToLong
@@ -330,7 +329,7 @@ internal fun TrackTitles(
         },
         label = "musicTitleChange",
     ) { title ->
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(horizontalAlignment = Alignment.Start) {
             TrackTitleText(key = title, compact = compact, onOpenArtist = onOpenArtist)
         }
     }
@@ -360,13 +359,13 @@ private fun TrackTitleText(
         )
     Text(
         text = key.title,
-        // 设计定稿一 §1：曲名 18sp / 500（紧凑横屏沿用旧档）
+        // 矮屏缩成单行，其他形态给曲名两行空间。
         style =
-            if (compact) CinefinType.TitleLarge else CinefinType.TitleMedium.copy(fontSize = 18.sp),
+            if (compact) CinefinType.TitleLarge else CinefinType.TitleMedium.copy(fontSize = 22.sp),
         color = colors.onSurface,
         maxLines = if (compact) 1 else 2,
         overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
+        textAlign = TextAlign.Start,
     )
     if (compact) {
         val subtitle = listOfNotNull(key.artist, key.album).distinct().joinToString(" · ")
@@ -378,7 +377,7 @@ private fun TrackTitleText(
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
+                textAlign = TextAlign.Start,
                 modifier = Modifier.graphicsLayer { alpha = subtitleAlpha },
             )
         }
@@ -388,7 +387,7 @@ private fun TrackTitleText(
         Spacer(modifier = Modifier.height(CinefinSpacing.Space1))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+            horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space1),
             // W3-T18 · §4.5：整行占满可用宽，两段文字各分权重并省略，长标题不再重叠。
             modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = subtitleAlpha },
         ) {
@@ -406,10 +405,7 @@ private fun TrackTitleText(
                                 if (onOpenArtist != null) {
                                     Modifier.clip(CinefinShapes.Button)
                                         .clickable { onOpenArtist(key.artist) }
-                                        .padding(
-                                            horizontal = CinefinSpacing.Space2,
-                                            vertical = CinefinSpacing.Space1,
-                                        )
+                                        .padding(vertical = CinefinSpacing.Space1)
                                 } else {
                                     Modifier
                                 }
@@ -443,7 +439,7 @@ private fun TrackTitleText(
             style = CinefinType.MonoDataSmall,
             color = colors.onSurfaceVariant,
             maxLines = 1,
-            textAlign = TextAlign.Center,
+            textAlign = TextAlign.Start,
             modifier = Modifier.graphicsLayer { alpha = subtitleAlpha },
         )
     }
@@ -497,30 +493,22 @@ internal fun PlayerIconButton(
     }
 }
 
-private val COMPACT_PLAYER_HEIGHT = 620.dp
+private val WIDE_PLAYER_MIN_HEIGHT = 435.dp
 
 /** 宽屏分栏阈值（W5 T1 · 设计定稿一 §1：`maxWidth ≥ 840dp`）。 */
 private val WIDE_PLAYER_WIDTH = 840.dp
 
-/** 封面边长 = `min(可用宽 × 0.80, 360dp)`（MUSIC-20：占手机宽 78–82%）。 */
-internal fun nowPlayingCoverSize(availableWidth: Dp): Dp = minOf(availableWidth * 0.80f, 360.dp)
-
-/** 全屏播放页三种布局（W5 T1）：宽屏分栏 / 横屏手机紧凑两栏 / 常规单列。 */
+/** 全屏歌曲页的宽屏、横屏紧凑与纵向布局。 */
 internal enum class PlayerLayoutMode {
     Wide,
     Compact,
     Regular,
 }
 
-/**
- * 布局选择（纯函数）：矮屏（可用高 < 620dp，含 K60 横屏 411dp）一律保留紧凑两栏；否则宽 ≥ 840dp 走宽屏分栏，其余常规单列。
- *
- * 顺序有意如此：横屏手机宽 891dp 已越过 840dp 阈值，但按设计定稿一 §1「横屏手机保留现有紧凑两栏不动」必须先命中矮屏分支。
- */
 internal fun playerLayoutMode(width: Dp, height: Dp): PlayerLayoutMode =
     when {
-        height < COMPACT_PLAYER_HEIGHT -> PlayerLayoutMode.Compact
-        width >= WIDE_PLAYER_WIDTH -> PlayerLayoutMode.Wide
+        width >= WIDE_PLAYER_WIDTH && height >= WIDE_PLAYER_MIN_HEIGHT -> PlayerLayoutMode.Wide
+        width > height -> PlayerLayoutMode.Compact
         else -> PlayerLayoutMode.Regular
     }
 
@@ -535,76 +523,6 @@ internal fun MusicPlayMode.iconRes(): Int =
         MusicPlayMode.SHUFFLE_CURRENT_FIRST -> R.drawable.ic_music_shuffle
     }
 
-/** 歌曲页歌词预览：当前行 ±1；点击整块预览切换到歌词栏。 */
-@Composable
-internal fun LyricsPreview(
-    window: LyricsWindow,
-    message: String?,
-    modifier: Modifier = Modifier,
-    onOpenLyrics: (() -> Unit)? = null,
-) {
-    val colors = LocalCinefinColors.current
-    Column(
-        modifier =
-            modifier
-                .then(
-                    if (onOpenLyrics != null) {
-                        Modifier.clip(CinefinShapes.Button)
-                            .clickable(onClick = onOpenLyrics)
-                            .semantics { contentDescription = "歌词预览，打开歌词" }
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(
-                    horizontal = CinefinSpacing.Space4,
-                    vertical = CinefinSpacing.Space1,
-                ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        val current = window.current
-        if (current == null) {
-            Text(
-                text = message ?: "暂无歌词",
-                style = CinefinType.BodyMedium,
-                color = colors.aurora1,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-        } else {
-            window.previous?.let { previous ->
-                Text(
-                    text = previous,
-                    style = CinefinType.BodySmall,
-                    color = colors.onSurfaceVariant.copy(alpha = 0.55f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            Text(
-                text = current,
-                style = CinefinType.TitleSmall.copy(fontSize = 17.sp),
-                color = colors.aurora1,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-            window.next?.let { next ->
-                Text(
-                    text = next,
-                    style = CinefinType.BodySmall,
-                    color = colors.onSurfaceVariant.copy(alpha = 0.82f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-    }
-}
-
 /**
  * W5-T8（MUSIC-49）：进度区时间行。
  *
@@ -615,10 +533,11 @@ internal fun PlaybackTimeRow(
     currentText: String,
     totalText: String,
     isBuffering: Boolean,
+    inline: Boolean = false,
 ) {
     val colors = LocalCinefinColors.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = if (inline) Modifier else Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -638,7 +557,7 @@ internal fun PlaybackTimeRow(
             )
         }
         Text(
-            text = totalText,
+            text = if (inline) " / $totalText" else totalText,
             style = CinefinType.MonoDataSmall,
             color = colors.onSurfaceVariant,
         )

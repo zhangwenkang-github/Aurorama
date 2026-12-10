@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -24,10 +23,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,21 +46,20 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.zhangwenkang.cinefin.core.R as CoreR
-import com.zhangwenkang.cinefin.core.presentation.components.CinefinIconButton
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinMotion
-import com.zhangwenkang.cinefin.core.presentation.theme.CinefinShapes
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinType
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalCinefinColors
+import com.zhangwenkang.cinefin.music.R
 import com.zhangwenkang.cinefin.music.data.MusicPlayMode
 import com.zhangwenkang.cinefin.music.data.MusicSong
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsAlignment
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsDisplayLanguage
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsFontScale
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsLineSpacing
-import com.zhangwenkang.cinefin.music.data.lyrics.LyricsPresenter
 import com.zhangwenkang.cinefin.player.core.domain.models.MusicQueue
 import kotlin.math.roundToLong
 import kotlinx.coroutines.launch
@@ -126,6 +122,18 @@ fun MusicNowPlayingScreen(
     }
     val scope = rememberCoroutineScope()
     var lyricsEntryToken by rememberSaveable { mutableLongStateOf(0L) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var followState by
+        remember(lyricsEntryToken) {
+            mutableStateOf(LyricsFollowUiState().onPageEntered(lyricsState.display.follow))
+        }
+    val lyricsPageState =
+        lyricsState.copy(
+            text =
+                lyricsState.text.withAlignment(
+                    lyricsState.text.resolveAlignment(LyricsAlignment.CENTER)
+                )
+        )
     val totalMs = durationMs.takeIf { it > 0L } ?: (meta?.runtimeTicks?.div(TICKS_PER_MS) ?: 0L)
     val currentMs = if (isRestored) item.playbackPosition else positionMs
     var dragValue by remember(item.itemId) { mutableStateOf<Float?>(null) }
@@ -154,6 +162,7 @@ fun MusicNowPlayingScreen(
                 lyricsOverlayEnabled = lyricsOverlayEnabled,
                 onSelectTab = ::selectTab,
                 onClose = onClose,
+                onOpenLyricsSettings = { settingsOpen = true },
                 onToggleFavorite = onToggleFavorite,
                 onToggleLyricsOverlay = onToggleLyricsOverlay,
                 onOpenEffects = onOpenEffects,
@@ -174,14 +183,9 @@ fun MusicNowPlayingScreen(
                         )
                     NowPlayingTab.LYRICS ->
                         MusicLyricsPage(
-                            state = lyricsState,
-                            entryToken = lyricsEntryToken,
-                            onSelectLanguage = onSelectLyricsLanguage,
-                            onToggleBilingual = onToggleLyricsBilingual,
-                            onToggleFollow = onToggleLyricsFollow,
-                            onSelectFontScale = onSelectLyricsFontScale,
-                            onSelectLineSpacing = onSelectLyricsLineSpacing,
-                            onSelectAlignment = onSelectLyricsAlignment,
+                            state = lyricsPageState,
+                            followState = followState,
+                            onFollowStateChange = { followState = it },
                             onLineClick = onSeekLyricLine,
                         )
                 }
@@ -208,6 +212,23 @@ fun MusicNowPlayingScreen(
                 onOpenQueue = onOpenQueue,
             )
         }
+        if (settingsOpen) {
+            LyricsDisplaySettingsSheet(
+                state = lyricsPageState,
+                followPausedByUser = followState.manualPause,
+                onDismiss = { settingsOpen = false },
+                onSelectLanguage = onSelectLyricsLanguage,
+                onToggleBilingual = onToggleLyricsBilingual,
+                onToggleFollow = onToggleLyricsFollow,
+                onContinueFollow = {
+                    followState = followState.copy(manualPause = false)
+                    if (!lyricsPageState.display.follow) onToggleLyricsFollow()
+                },
+                onSelectFontScale = onSelectLyricsFontScale,
+                onSelectLineSpacing = onSelectLyricsLineSpacing,
+                onSelectAlignment = onSelectLyricsAlignment,
+            )
+        }
     }
 }
 
@@ -218,35 +239,21 @@ private fun NowPlayingTopBar(
     lyricsOverlayEnabled: Boolean,
     onSelectTab: (NowPlayingTab) -> Unit,
     onClose: () -> Unit,
+    onOpenLyricsSettings: () -> Unit,
     onToggleFavorite: (MusicSong) -> Unit,
     onToggleLyricsOverlay: () -> Unit,
     onOpenEffects: () -> Unit,
     onOpenSleepTimer: () -> Unit,
 ) {
-    Box(
+    Row(
         modifier =
             Modifier.fillMaxWidth()
                 .height(NOW_PLAYING_TOP_BAR_HEIGHT)
-                .padding(horizontal = CinefinSpacing.Space2)
+                .padding(horizontal = CinefinSpacing.Space2),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        NowPlayingTabBar(
-            selectedTab = selectedTab,
-            onSelectTab = onSelectTab,
-            modifier = Modifier.align(Alignment.Center),
-        )
-        Row(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlayerContextMenu(
-                meta = meta,
-                lyricsOverlayEnabled = lyricsOverlayEnabled,
-                onToggleFavorite = onToggleFavorite,
-                onToggleLyricsOverlay = onToggleLyricsOverlay,
-                onOpenSleepTimer = onOpenSleepTimer,
-                onOpenEffects = onOpenEffects,
-            )
-            CinefinIconButton(onClick = onClose) { tint ->
+        Box(modifier = Modifier.width(96.dp)) {
+            PlayerIconButton(onClick = onClose) { tint ->
                 Icon(
                     painter = painterResource(CoreR.drawable.ic_chevron_down),
                     contentDescription = "收起播放器",
@@ -255,48 +262,61 @@ private fun NowPlayingTopBar(
                 )
             }
         }
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            NowPlayingTabBar(selectedTab = selectedTab, onSelectTab = onSelectTab)
+        }
+        PlayerIconButton(onClick = onOpenLyricsSettings) { tint ->
+            Icon(
+                painter = painterResource(R.drawable.ic_music_lyrics_settings),
+                contentDescription = "歌词显示设置",
+                tint = tint,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        PlayerContextMenu(
+            meta = meta,
+            lyricsOverlayEnabled = lyricsOverlayEnabled,
+            onToggleFavorite = onToggleFavorite,
+            onToggleLyricsOverlay = onToggleLyricsOverlay,
+            onOpenSleepTimer = onOpenSleepTimer,
+            onOpenEffects = onOpenEffects,
+        )
     }
 }
 
 @Composable
-private fun NowPlayingTabBar(
-    selectedTab: NowPlayingTab,
-    onSelectTab: (NowPlayingTab) -> Unit,
-    modifier: Modifier = Modifier,
-) {
+private fun NowPlayingTabBar(selectedTab: NowPlayingTab, onSelectTab: (NowPlayingTab) -> Unit) {
     val colors = LocalCinefinColors.current
-    Row(
-        modifier =
-            modifier
-                .clip(CinefinShapes.Button)
-                .background(colors.surfaceContainerHigh)
-                .padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
+    Row(modifier = Modifier.widthIn(max = 160.dp).fillMaxWidth()) {
         NowPlayingTab.entries.forEach { tab ->
             val selected = tab == selectedTab
             Box(
                 modifier =
-                    Modifier.widthIn(min = 68.dp)
+                    Modifier.weight(1f)
                         .height(48.dp)
-                        .clip(CinefinShapes.Button)
-                        .background(
-                            if (selected) colors.surfaceContainerHighest else Color.Transparent
-                        )
                         .selectable(
                             selected = selected,
                             role = Role.Tab,
                             onClick = { onSelectTab(tab) },
-                        )
-                        .padding(horizontal = CinefinSpacing.Space3),
+                        ),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = tab.label,
                     style = CinefinType.LabelLarge,
                     color = if (selected) colors.aurora1 else colors.onSurfaceVariant,
+                    fontWeight = if (selected) FontWeight.SemiBold else null,
                     maxLines = 1,
                 )
+                if (selected) {
+                    Spacer(
+                        modifier =
+                            Modifier.align(Alignment.BottomCenter)
+                                .padding(bottom = CinefinSpacing.Space1)
+                                .size(width = 28.dp, height = 2.dp)
+                                .background(colors.aurora1, CircleShape)
+                    )
+                }
             }
         }
     }
@@ -311,127 +331,78 @@ private fun SongTabContent(
     onOpenLyrics: () -> Unit,
 ) {
     val item = queue.currentItem ?: return
-    val lyricsWindow = LyricsPresenter.window(lyricsState.rows, lyricsState.activeIndex)
     BoxWithConstraints(
         modifier =
             Modifier.fillMaxSize()
                 .padding(horizontal = CinefinSpacing.Space5, vertical = CinefinSpacing.Space2)
     ) {
-        when (playerLayoutMode(maxWidth, maxHeight)) {
-            PlayerLayoutMode.Compact -> {
-                val cover =
-                    minOf(maxWidth * 0.30f, maxHeight * 0.82f, NOW_PLAYING_COMPACT_COVER_MAX)
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TrackCover(
-                        item = item,
-                        index = queue.currentIndex,
-                        size = cover,
-                        imageUri = meta?.imageUri ?: item.thumbnailUri,
-                    )
-                    Spacer(modifier = Modifier.width(CinefinSpacing.Space5))
-                    Column(
-                        modifier =
-                            Modifier.weight(1f).fillMaxSize().verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        TrackTitles(
+        val layout = playerLayoutMode(maxWidth, maxHeight)
+        if (layout == PlayerLayoutMode.Regular) {
+            Column(
+                modifier =
+                    Modifier.align(Alignment.TopCenter)
+                        .widthIn(max = NOW_PLAYING_PORTRAIT_CONTENT_MAX)
+                        .fillMaxSize()
+            ) {
+                TrackTitles(item = item, meta = meta, compact = false, onOpenArtist = onOpenArtist)
+                Spacer(modifier = Modifier.height(CinefinSpacing.Space2))
+                BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    val cover = minOf(maxWidth, maxHeight * 0.76f, NOW_PLAYING_REGULAR_COVER_MAX)
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        TrackCover(
                             item = item,
-                            meta = meta,
-                            compact = true,
-                            onOpenArtist = onOpenArtist,
+                            index = queue.currentIndex,
+                            size = cover,
+                            imageUri = meta?.imageUri ?: item.thumbnailUri,
                         )
-                        Spacer(modifier = Modifier.height(CinefinSpacing.Space2))
+                        Spacer(modifier = Modifier.height(CinefinSpacing.Space3))
                         LyricsPreview(
-                            window = lyricsWindow,
-                            message = lyricsState.message,
-                            modifier = Modifier.fillMaxWidth(),
+                            state = lyricsState,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
                             onOpenLyrics = onOpenLyrics,
                         )
                     }
                 }
             }
-            PlayerLayoutMode.Wide -> {
-                val cover = minOf(maxWidth * 0.34f, maxHeight * 0.72f, NOW_PLAYING_WIDE_COVER_MAX)
-                Row(
-                    modifier =
-                        Modifier.widthIn(max = NOW_PLAYING_WIDE_CONTENT_MAX)
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    TrackCover(
-                        item = item,
-                        index = queue.currentIndex,
-                        size = cover,
-                        imageUri = meta?.imageUri ?: item.thumbnailUri,
-                    )
-                    Spacer(modifier = Modifier.width(CinefinSpacing.Space8))
-                    Column(
-                        modifier =
-                            Modifier.weight(1f)
-                                .heightIn(max = this@BoxWithConstraints.maxHeight)
-                                .verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        TrackTitles(
-                            item = item,
-                            meta = meta,
-                            compact = false,
-                            onOpenArtist = onOpenArtist,
-                        )
-                        Spacer(modifier = Modifier.height(CinefinSpacing.Space4))
-                        LyricsPreview(
-                            window = lyricsWindow,
-                            message = lyricsState.message,
-                            modifier = Modifier.fillMaxWidth(),
-                            onOpenLyrics = onOpenLyrics,
-                        )
-                    }
-                }
-            }
-            PlayerLayoutMode.Regular -> {
-                val cover =
-                    minOf(
-                        nowPlayingCoverSize(maxWidth),
-                        maxHeight * 0.62f,
-                        NOW_PLAYING_REGULAR_COVER_MAX,
-                    )
-                Column(
-                    modifier =
-                        Modifier.fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .heightIn(min = maxHeight),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    TrackCover(
-                        item = item,
-                        index = queue.currentIndex,
-                        size = cover,
-                        imageUri = meta?.imageUri ?: item.thumbnailUri,
-                    )
-                    Spacer(modifier = Modifier.height(CinefinSpacing.Space4))
+        } else {
+            val compact = layout == PlayerLayoutMode.Compact
+            val trackWidth =
+                minOf(
+                    maxWidth * if (compact) 0.36f else 0.34f,
+                    if (compact) NOW_PLAYING_COMPACT_COVER_MAX else NOW_PLAYING_WIDE_COVER_MAX,
+                )
+            Row(
+                modifier =
+                    Modifier.align(Alignment.TopCenter)
+                        .widthIn(max = NOW_PLAYING_WIDE_CONTENT_MAX)
+                        .fillMaxSize(),
+                horizontalArrangement =
+                    Arrangement.spacedBy(
+                        if (compact) CinefinSpacing.Space5 else CinefinSpacing.Space8
+                    ),
+            ) {
+                Column(modifier = Modifier.width(trackWidth).fillMaxHeight()) {
                     TrackTitles(
                         item = item,
                         meta = meta,
-                        compact = false,
+                        compact = compact,
                         onOpenArtist = onOpenArtist,
                     )
-                    Spacer(modifier = Modifier.height(CinefinSpacing.Space4))
-                    LyricsPreview(
-                        window = lyricsWindow,
-                        message = lyricsState.message,
-                        modifier = Modifier.fillMaxWidth(),
-                        onOpenLyrics = onOpenLyrics,
-                    )
+                    Spacer(modifier = Modifier.height(CinefinSpacing.Space2))
+                    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        TrackCover(
+                            item = item,
+                            index = queue.currentIndex,
+                            size = minOf(maxWidth, maxHeight),
+                            imageUri = meta?.imageUri ?: item.thumbnailUri,
+                        )
+                    }
                 }
+                LyricsPreview(
+                    state = lyricsState,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onOpenLyrics = onOpenLyrics,
+                )
             }
         }
     }
@@ -466,23 +437,40 @@ private fun SharedPlaybackControls(
                     bottom = CinefinSpacing.Space2,
                 )
     ) {
-        MusicWaveProgressBar(
-            value = value,
-            valueRange = valueRange,
-            enabled = enabled,
-            isPlaying = isPlaying,
-            resetKey = resetKey,
-            onValueChange = onSeekChange,
-            onValueChangeFinished = onSeekFinished,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        PlaybackTimeRow(
-            currentText = currentText,
-            totalText = totalText,
-            isBuffering = isBuffering,
-        )
+        val progress: @Composable (Modifier) -> Unit = { modifier ->
+            MusicWaveProgressBar(
+                value = value,
+                valueRange = valueRange,
+                enabled = enabled,
+                isPlaying = isPlaying,
+                resetKey = resetKey,
+                onValueChange = onSeekChange,
+                onValueChangeFinished = onSeekFinished,
+                modifier = modifier,
+            )
+        }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            if (maxWidth >= NOW_PLAYING_INLINE_TIME_MIN_WIDTH) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space3),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    progress(Modifier.weight(1f))
+                    PlaybackTimeRow(currentText, totalText, isBuffering, inline = true)
+                }
+            } else {
+                Column {
+                    progress(Modifier.fillMaxWidth())
+                    PlaybackTimeRow(currentText, totalText, isBuffering)
+                }
+            }
+        }
         Row(
-            modifier = Modifier.fillMaxWidth().height(NOW_PLAYING_CONTROL_ROW_HEIGHT),
+            modifier =
+                Modifier.align(Alignment.CenterHorizontally)
+                    .widthIn(max = NOW_PLAYING_CONTROLS_MAX_WIDTH)
+                    .fillMaxWidth()
+                    .height(NOW_PLAYING_CONTROL_ROW_HEIGHT),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -577,8 +565,11 @@ private fun OutlinedPlayPauseButton(isPlaying: Boolean, onClick: () -> Unit) {
 
 private val NOW_PLAYING_TOP_BAR_HEIGHT = 56.dp
 private val NOW_PLAYING_CONTROL_ROW_HEIGHT = 56.dp
+private val NOW_PLAYING_CONTROLS_MAX_WIDTH = 500.dp
+private val NOW_PLAYING_INLINE_TIME_MIN_WIDTH = 720.dp
 private val NOW_PLAYING_PRIMARY_BUTTON_SIZE = 52.dp
-private val NOW_PLAYING_COMPACT_COVER_MAX = 180.dp
+private val NOW_PLAYING_COMPACT_COVER_MAX = 220.dp
 private val NOW_PLAYING_WIDE_COVER_MAX = 360.dp
 private val NOW_PLAYING_REGULAR_COVER_MAX = 360.dp
 private val NOW_PLAYING_WIDE_CONTENT_MAX = 920.dp
+private val NOW_PLAYING_PORTRAIT_CONTENT_MAX = 520.dp

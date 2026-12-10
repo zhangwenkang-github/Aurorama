@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinTheme
 import com.zhangwenkang.cinefin.music.data.MusicPlayMode
@@ -83,6 +84,107 @@ class MusicNowPlayingTitleTest {
         compose.onNodeWithContentDescription("歌词显示设置").assertIsDisplayed()
         compose.onNodeWithContentDescription("播放队列").assertIsDisplayed()
         compose.onNodeWithContentDescription("上一曲").assertIsDisplayed()
+    }
+
+    @Test
+    fun `song preview stays left aligned and lyrics page defaults to center`() {
+        val lyric = "潮汐之后的第一句"
+        setNowPlaying(
+            title = "Alignment",
+            lyricsState =
+                MusicModeViewModel.LyricsUiState(
+                    rows = listOf(LyricsRow(startMs = 0L, mainText = lyric)),
+                    activeIndex = 0,
+                ),
+        )
+
+        fun currentAlignment(): TextAlign {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(lyric, useUnmergedTree = true).performSemanticsAction(
+                SemanticsActions.GetTextLayoutResult
+            ) {
+                it(layouts)
+            }
+            return layouts.single().layoutInput.style.textAlign
+        }
+
+        assertEquals(TextAlign.Start, currentAlignment())
+        compose.onNodeWithContentDescription("歌词预览，打开歌词").performClick()
+        assertEquals(TextAlign.Center, currentAlignment())
+    }
+
+    @Test
+    fun `collapse and lyrics settings share the top bar with the tabs and menu`() {
+        setNowPlaying(title = "Toolbar")
+
+        val close =
+            compose
+                .onNodeWithContentDescription("收起播放器")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val songs =
+            compose.onNodeWithText("歌曲").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val settings =
+            compose
+                .onNodeWithContentDescription("歌词显示设置")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val menu =
+            compose
+                .onNodeWithContentDescription("上下文菜单")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+
+        assertTrue(close.center.x < songs.center.x)
+        assertTrue(songs.center.x < settings.center.x)
+        assertTrue(settings.center.x < menu.center.x)
+        assertTrue(settings.center.y in close.top..close.bottom)
+        assertTrue(settings.center.y in menu.top..menu.bottom)
+
+        compose.onNodeWithContentDescription("歌词显示设置").performClick()
+        compose.onNodeWithText("显示设置").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w1138dp-h711dp-land")
+    fun `Pad shows seven adjacent lyrics beside the track above the controls`() {
+        val title = "Pad song"
+        setNowPlaying(
+            title = title,
+            lyricsState =
+                MusicModeViewModel.LyricsUiState(
+                    rows =
+                        List(31) { index ->
+                            LyricsRow(startMs = 1000L * index, mainText = "第 ${index + 1} 句")
+                        },
+                    activeIndex = 15,
+                ),
+        )
+
+        val titleBounds =
+            compose.onNodeWithText(title).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val progressBounds =
+            compose
+                .onNodeWithContentDescription("播放进度")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        var previousBottom = 0f
+        for (line in 13..19) {
+            val bounds =
+                compose
+                    .onNodeWithText("第 $line 句", useUnmergedTree = true)
+                    .assertIsDisplayed()
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+            assertTrue(bounds.left > titleBounds.left)
+            assertTrue(bounds.top >= previousBottom)
+            assertTrue(bounds.bottom < progressBounds.top)
+            previousBottom = bounds.bottom
+        }
     }
 
     @Test

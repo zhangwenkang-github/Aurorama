@@ -37,8 +37,14 @@ class LyricsDisplayPreferencesTest {
     @Test
     fun `alignment defaults to start and restores center`() {
         assertEquals(LyricsAlignment.START, LyricsAlignment.DEFAULT)
-        assertEquals(LyricsAlignment.START, LyricsAlignment.fromKey(null))
-        assertEquals(LyricsAlignment.START, LyricsAlignment.fromKey("unknown"))
+        assertEquals(null, LyricsAlignment.fromKey(null))
+        assertEquals(null, LyricsAlignment.fromKey("unknown"))
+        assertEquals(LyricsAlignment.START, LyricsAlignment.fromKey("start"))
+        assertEquals(
+            LyricsAlignment.START,
+            LyricsTextSettings.fromKeys(null, null, "start")
+                .resolveAlignment(LyricsAlignment.CENTER),
+        )
         assertEquals(LyricsAlignment.CENTER, LyricsAlignment.fromKey("center"))
     }
 

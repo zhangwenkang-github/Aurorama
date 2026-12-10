@@ -4,8 +4,8 @@ package com.zhangwenkang.cinefin.music.data.lyrics
  * 歌词显示偏好（W79 · #35 / #37，纯数据 + 纯函数，可 JVM 单测）。
  *
  * 四组值都落 `AppPreferences` 的 `pref_music_lyrics_*` 键（键值 = 这里的 [LyricsFontScale.key] /
- * [LyricsLineSpacing.key] / [LyricsAlignment.key] / [LyricsBilingualPreference]）；歌词页与底栏歌词面板共用同一套读数，
- * 桌面歌词悬浮窗保留自己的字号档位（W23 既有，本波不合并）。
+ * [LyricsLineSpacing.key] / [LyricsAlignment.key] /
+ * [LyricsBilingualPreference]）；歌词页与底栏歌词面板共用显式设置，各自决定未设置时的默认值， 桌面歌词悬浮窗保留自己的字号档位（W23 既有，本波不合并）。
  */
 
 /**
@@ -57,7 +57,7 @@ enum class LyricsLineSpacing(
     }
 }
 
-/** 歌词正文水平对齐；默认靠左，用户选择后落偏好键。 */
+/** 歌词正文水平对齐；用户选择后落偏好键。 */
 enum class LyricsAlignment(val key: String, val label: String) {
     START("start", "靠左"),
     CENTER("center", "居中");
@@ -65,8 +65,7 @@ enum class LyricsAlignment(val key: String, val label: String) {
     companion object {
         val DEFAULT = START
 
-        fun fromKey(key: String?): LyricsAlignment =
-            entries.firstOrNull { it.key == key } ?: DEFAULT
+        fun fromKey(key: String?): LyricsAlignment? = entries.firstOrNull { it.key == key }
     }
 }
 
@@ -74,7 +73,7 @@ enum class LyricsAlignment(val key: String, val label: String) {
 data class LyricsTextSettings(
     val fontScale: LyricsFontScale = LyricsFontScale.DEFAULT,
     val lineSpacing: LyricsLineSpacing = LyricsLineSpacing.DEFAULT,
-    val alignment: LyricsAlignment = LyricsAlignment.DEFAULT,
+    val alignment: LyricsAlignment? = null,
 ) {
     fun withFontScale(scale: LyricsFontScale): LyricsTextSettings = copy(fontScale = scale)
 
@@ -82,6 +81,9 @@ data class LyricsTextSettings(
         copy(lineSpacing = spacing)
 
     fun withAlignment(alignment: LyricsAlignment): LyricsTextSettings = copy(alignment = alignment)
+
+    fun resolveAlignment(default: LyricsAlignment = LyricsAlignment.DEFAULT): LyricsAlignment =
+        alignment ?: default
 
     /** 基准字号 → 实际字号（sp）。 */
     fun fontSp(baseFontSp: Float): Float = baseFontSp * fontScale.multiplier

@@ -2,7 +2,6 @@ package com.zhangwenkang.cinefin.music.presentation
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -35,7 +33,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -47,7 +44,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -61,9 +57,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zhangwenkang.cinefin.core.R as CoreR
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinFilterChip
-import com.zhangwenkang.cinefin.core.presentation.components.CinefinIconButton
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinShapes
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinType
@@ -101,38 +95,16 @@ internal fun lyricsLineClickFollowOutcome(
     )
 }
 
-/**
- * 全屏歌词页（W23-MUSIC · B 组）。
- *
- * 顶栏与收起动作由全屏播放器统一承载；本组件只显示歌词正文和显示设置入口。语言、双语、跟随、字号、行距与对齐收进底部抽屉。 跟随播放进度高亮当前行并居中滚动；点某一行跳到该行时间戳。
- *
- * 默认正文靠左，用户可持久切换居中；原文 18sp、译文 15sp，高亮只改字重与颜色，不改变字号。
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 全屏歌词正文。跟随播放高亮当前行，点歌词可跳转。 */
 @Composable
-fun MusicLyricsPage(
+internal fun MusicLyricsPage(
     state: MusicModeViewModel.LyricsUiState,
-    entryToken: Long,
-    onSelectLanguage: (LyricsDisplayLanguage) -> Unit,
-    onToggleBilingual: () -> Unit,
-    onToggleFollow: () -> Unit,
-    onSelectFontScale: (LyricsFontScale) -> Unit,
-    onSelectLineSpacing: (LyricsLineSpacing) -> Unit,
-    onSelectAlignment: (LyricsAlignment) -> Unit,
+    followState: LyricsFollowUiState,
+    onFollowStateChange: (LyricsFollowUiState) -> Unit,
     onLineClick: (Long) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val colors = LocalCinefinColors.current
-    var settingsOpen by rememberSaveable { mutableStateOf(false) }
-    var followState by
-        remember(entryToken) {
-            mutableStateOf(LyricsFollowUiState().onPageEntered(state.display.follow))
-        }
-    val continueFollow = {
-        followState = followState.copy(manualPause = false)
-        if (!state.display.follow) onToggleFollow()
-    }
-    Box(modifier = modifier.fillMaxSize().background(colors.surface)) {
+    Box(modifier = Modifier.fillMaxSize()) {
         when {
             state.loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             state.rows.isEmpty() ->
@@ -149,43 +121,16 @@ fun MusicLyricsPage(
                 LyricsLines(
                     state = state,
                     followState = followState,
-                    onFollowStateChange = { followState = it },
+                    onFollowStateChange = onFollowStateChange,
                     onLineClick = onLineClick,
                 )
-        }
-        CinefinIconButton(
-            onClick = { settingsOpen = true },
-            modifier =
-                Modifier.align(Alignment.TopEnd)
-                    .padding(top = CinefinSpacing.Space2, end = CinefinSpacing.Space3),
-        ) { tint ->
-            Icon(
-                painter = painterResource(CoreR.drawable.ic_settings),
-                contentDescription = "歌词显示设置",
-                tint = tint,
-                modifier = Modifier.size(22.dp),
-            )
-        }
-        if (settingsOpen) {
-            LyricsDisplaySettingsSheet(
-                state = state,
-                followPausedByUser = followState.manualPause,
-                onDismiss = { settingsOpen = false },
-                onSelectLanguage = onSelectLanguage,
-                onToggleBilingual = onToggleBilingual,
-                onToggleFollow = onToggleFollow,
-                onContinueFollow = continueFollow,
-                onSelectFontScale = onSelectFontScale,
-                onSelectLineSpacing = onSelectLineSpacing,
-                onSelectAlignment = onSelectAlignment,
-            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LyricsDisplaySettingsSheet(
+internal fun LyricsDisplaySettingsSheet(
     state: MusicModeViewModel.LyricsUiState,
     followPausedByUser: Boolean,
     onDismiss: () -> Unit,
@@ -551,7 +496,7 @@ internal fun LyricsLines(
  * 必须与 [LyricsLines] 的 Column + Text 布局逐项对应：主行样式、双语副行样式及间距、行块上下 padding。远跳只累加这里的真实高度，
  * 不再用上一行或可见行平均值估算。
  */
-private fun measureLyricsRowHeight(
+internal fun measureLyricsRowHeight(
     textMeasurer: TextMeasurer,
     row: LyricsRow,
     active: Boolean,
@@ -604,7 +549,7 @@ internal const val LYRICS_MAIN_BASE_SP = 18f
 internal const val LYRICS_TRANSLATION_BASE_SP = 15f
 internal const val LYRICS_ROW_GAP_BASE_DP = 12f
 internal const val LYRICS_SUB_GAP_BASE_DP = 2f
-private val LYRICS_ROW_VERTICAL_PADDING = 2.dp
+internal val LYRICS_ROW_VERTICAL_PADDING = 2.dp
 
 internal fun lyricsMainTextSizeSp(@Suppress("UNUSED_PARAMETER") active: Boolean): Float =
     LYRICS_MAIN_BASE_SP

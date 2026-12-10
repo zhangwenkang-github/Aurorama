@@ -7,32 +7,20 @@ import com.zhangwenkang.cinefin.music.data.lyrics.LyricsTextSettings
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/**
- * W5 T1：全屏播放页布局选择与封面尺寸纯函数单测（设计定稿一 §1）。
- *
- * 封面 = `min(宽 × 0.80, 360dp)`（MUSIC-20 需求 78–82% 手机宽）； 布局 = 宽 ≥840dp 分栏、高 <620dp 紧凑两栏（横屏手机 K60
- * 411dp 高）、其余常规单列。M04 另钉住双页签顺序和歌词默认字号 / 对齐。
- */
+/** M05 的布局断点、完整歌词预览、字号与对齐。 */
 class MusicNowPlayingLayoutTest {
-
     @Test
-    fun phonePortraitCoverIsEightyPercentOfWidth() {
-        // K60 竖屏可用宽 411dp：0.80 × 411 = 328.8dp，占屏宽 80%（需求 78–82%）
-        val cover = nowPlayingCoverSize(411.dp)
-        assertEquals(328.8f, cover.value, 0.01f)
-        assertEquals(80f, cover.value / 411f * 100f, 0.01f)
-    }
-
-    @Test
-    fun coverCapsAt360DpOnTablets() {
-        assertEquals(360.dp, nowPlayingCoverSize(1280.dp))
-        assertEquals(360.dp, nowPlayingCoverSize(450.dp))
+    fun previewUsesActualSpaceAndKeepsLyricsInOrder() {
+        val heights = listOf(18, 42, 18, 30, 18)
+        assertEquals(2..3, fittingLyricsPreviewRange(5, 2, 67, 8, heights::get))
+        assertEquals(0..4, fittingLyricsPreviewRange(5, 2, 158, 8, heights::get))
+        assertEquals(IntRange.EMPTY, fittingLyricsPreviewRange(5, 2, 17, 8, heights::get))
     }
 
     @Test
     fun wideScreenUsesSplitLayout() {
         assertEquals(PlayerLayoutMode.Wide, playerLayoutMode(width = 840.dp, height = 800.dp))
-        assertEquals(PlayerLayoutMode.Wide, playerLayoutMode(width = 1280.dp, height = 800.dp))
+        assertEquals(PlayerLayoutMode.Wide, playerLayoutMode(width = 1090.dp, height = 510.dp))
     }
 
     @Test
@@ -43,7 +31,7 @@ class MusicNowPlayingLayoutTest {
     @Test
     fun phonePortraitUsesRegularLayout() {
         assertEquals(PlayerLayoutMode.Regular, playerLayoutMode(width = 411.dp, height = 891.dp))
-        assertEquals(PlayerLayoutMode.Regular, playerLayoutMode(width = 600.dp, height = 900.dp))
+        assertEquals(PlayerLayoutMode.Regular, playerLayoutMode(width = 393.dp, height = 500.dp))
     }
 
     @Test
