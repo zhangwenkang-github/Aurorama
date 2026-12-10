@@ -1,6 +1,7 @@
 package com.zhangwenkang.cinefin.settings.domain
 
 import android.content.SharedPreferences
+import com.zhangwenkang.cinefin.language.LanguageMatcher
 import com.zhangwenkang.cinefin.settings.domain.models.Preference
 import com.zhangwenkang.cinefin.settings.domain.models.VideoDisplayMode
 import javax.inject.Inject
@@ -17,6 +18,10 @@ class AppPreferences @Inject constructor(val sharedPreferences: SharedPreference
     // Language - 字幕/音轨语言优先级（逗号分隔，越靠前优先级越高）
     val preferredSubtitleLanguages = Preference("pref_subtitle_languages", "zh-Hans,zh-Hant,zh,en")
     val preferredAudioLanguages = Preference("pref_audio_languages", "zh-Hans,zh-Hant,zh,ja,en")
+
+    init {
+        migrateLegacyLanguagePriorities()
+    }
 
     /** 字幕显示模式：auto / always / off */
     val subtitleMode = Preference("pref_subtitle_mode", Constants.SubtitleMode.AUTO)
@@ -593,6 +598,45 @@ class AppPreferences @Inject constructor(val sharedPreferences: SharedPreference
 
     fun recordSuccessfulUpdateCheck(epochMs: Long): Boolean =
         sharedPreferences.edit().putLong(updateLastSuccessfulCheckAt.backendName, epochMs).commit()
+
+    private fun migrateLegacyLanguagePriorities() {
+        val migration = "pref_language_priority_codes_migrated"
+        if (sharedPreferences.getBoolean(migration, false)) return
+
+        val audio = getValue(preferredAudioLanguage)
+        val subtitle = getValue(preferredSubtitleLanguage)
+        if (audio == null && subtitle == null) return
+
+        val editor = sharedPreferences.edit()
+        fun repair(raw: String?, preference: Preference<String>, defaults: List<String>) {
+            val tag = LanguageMatcher.normalize(raw) ?: return
+            val current = getValue(preference)
+            val oldWrongTag =
+                when (raw?.trim()?.lowercase()) {
+                    "ben",
+                    "ven" -> LanguageMatcher.ENGLISH
+                    "jav" -> LanguageMatcher.JAPANESE
+                    "kom",
+                    "kon" -> LanguageMatcher.KOREAN
+                    "zha" -> LanguageMatcher.CHINESE
+                    else -> null
+                }
+            val oldPriority =
+                LanguageMatcher.priorityToString(
+                    LanguageMatcher.buildPriority(oldWrongTag, defaults)
+                )
+            // A different persisted list can come from a later manual track change or preset.
+            if (current == oldPriority || !sharedPreferences.contains(preference.backendName)) {
+                val corrected =
+                    LanguageMatcher.priorityToString(LanguageMatcher.buildPriority(tag, defaults))
+                editor.putString(preference.backendName, corrected)
+            }
+        }
+
+        repair(audio, preferredAudioLanguages, LanguageMatcher.DEFAULT_AUDIO_PRIORITY)
+        repair(subtitle, preferredSubtitleLanguages, LanguageMatcher.DEFAULT_SUBTITLE_PRIORITY)
+        editor.putBoolean(migration, true).apply()
+    }
 
     inline fun <reified T> getValue(preference: Preference<T>): T {
         return try {

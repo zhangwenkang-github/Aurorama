@@ -1462,10 +1462,13 @@ constructor(
                                                             },
                                                     // W74 U7：首选语言这类项由优先级列表派生显示值
                                                     value =
-                                                        preference.valueProvider?.invoke()
-                                                            ?: appPreferences.getValue(
+                                                        if (preference.valueProvider != null) {
+                                                            preference.valueProvider.invoke()
+                                                        } else {
+                                                            appPreferences.getValue(
                                                                 preference.backendPreference
-                                                            ),
+                                                            )
+                                                        },
                                                 )
                                             }
                                             // W4-T23：码率行每次重建都从偏好重读，否则选中后行值停在模板里的旧档

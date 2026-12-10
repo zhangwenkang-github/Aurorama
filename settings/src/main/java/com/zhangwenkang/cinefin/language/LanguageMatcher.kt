@@ -1,5 +1,8 @@
 package com.zhangwenkang.cinefin.language
 
+import java.util.Locale
+import java.util.MissingResourceException
+
 /**
  * 语言标签归一化与匹配。
  *
@@ -129,81 +132,79 @@ object LanguageMatcher {
             .map { (keyword, tag) -> keyword.replace(" ", "") to tag }
             .sortedByDescending { it.first.length }
 
-    /** ISO 639-2/B 与 639-2/T 到 639-1 的映射（常见语言） */
-    private val ISO_639_2_TO_1 =
-        mapOf(
-            "chi" to "zh",
-            "zho" to "zh",
-            "cmn" to "zh",
-            "eng" to "en",
-            "jpn" to "ja",
-            "kor" to "ko",
-            "fra" to "fr",
-            "fre" to "fr",
-            "deu" to "de",
-            "ger" to "de",
-            "spa" to "es",
-            "por" to "pt",
-            "rus" to "ru",
-            "ita" to "it",
-            "ara" to "ar",
-            "hin" to "hi",
-            "tha" to "th",
-            "vie" to "vi",
-            "ind" to "id",
-            "tur" to "tr",
-            "nld" to "nl",
-            "dut" to "nl",
-            "pol" to "pl",
-            "swe" to "sv",
-            "dan" to "da",
-            "nor" to "no",
-            "fin" to "fi",
-            "ces" to "cs",
-            "cze" to "cs",
-            "ell" to "el",
-            "gre" to "el",
-            "heb" to "he",
-            "ukr" to "uk",
-            "ron" to "ro",
-            "rum" to "ro",
-            "bul" to "bg",
-            "hun" to "hu",
-            "rus " to "ru",
+    private val languageCodes = buildMap {
+        for (code in Locale.getISOLanguages()) {
+            val locale = Locale.forLanguageTag(code)
+            val canonical = locale.toLanguageTag()
+            put(code, canonical)
+            try {
+                put(locale.getISO3Language(), canonical)
+            } catch (_: MissingResourceException) {
+                // The two-letter code is still usable on platforms without an ISO 639-2 alias.
+            }
+        }
+        // ISO 639-2 bibliographic and terminology aliases can differ between platforms.
+        putAll(
+            mapOf(
+                "alb" to "sq",
+                "sqi" to "sq",
+                "arm" to "hy",
+                "hye" to "hy",
+                "baq" to "eu",
+                "eus" to "eu",
+                "bur" to "my",
+                "mya" to "my",
+                "chi" to "zh",
+                "zho" to "zh",
+                "cze" to "cs",
+                "ces" to "cs",
+                "dut" to "nl",
+                "nld" to "nl",
+                "fre" to "fr",
+                "fra" to "fr",
+                "geo" to "ka",
+                "kat" to "ka",
+                "ger" to "de",
+                "deu" to "de",
+                "gre" to "el",
+                "ell" to "el",
+                "ice" to "is",
+                "isl" to "is",
+                "mac" to "mk",
+                "mkd" to "mk",
+                "mao" to "mi",
+                "mri" to "mi",
+                "may" to "ms",
+                "msa" to "ms",
+                "per" to "fa",
+                "fas" to "fa",
+                "rum" to "ro",
+                "ron" to "ro",
+                "slo" to "sk",
+                "slk" to "sk",
+                "tib" to "bo",
+                "bod" to "bo",
+                "wel" to "cy",
+                "cym" to "cy",
+                "iw" to "he",
+                "in" to "id",
+                "ji" to "yi",
+                "bih" to "bih",
+                "bh" to "bih",
+                "cmn" to "zh",
+            )
+        )
+    }
+
+    private val languageTag =
+        Regex(
+            """([a-z]{2,3})(?:-([a-z]{4}))?(?:-([a-z]{2}|[0-9]{3}))?(?:-(?:[a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*"""
         )
 
-    private val KNOWN_BASE_LANGUAGES =
-        setOf(
-            "zh",
-            "en",
-            "ja",
-            "ko",
-            "fr",
-            "de",
-            "es",
-            "pt",
-            "ru",
-            "it",
-            "ar",
-            "hi",
-            "th",
-            "vi",
-            "id",
-            "tr",
-            "nl",
-            "pl",
-            "sv",
-            "da",
-            "no",
-            "fi",
-            "cs",
-            "el",
-            "he",
-            "uk",
-            "ro",
-            "bg",
-            "hu",
-        )
+    private val legacyHintBases =
+        "zh en ja ko fr de es pt ru it ar hi th vi id tr nl pl sv da no fi cs el he uk ro bg hu"
+            .split(' ')
+            .toSet()
 
     /** 语言标签的中文显示名，用于设置页与轨道列表 */
     private val DISPLAY_NAMES =
@@ -243,15 +244,15 @@ object LanguageMatcher {
      * 把优先级列表项（归一化 BCP-47 标签）映射回设置页下拉的选项值（W74 U7）。
      *
      * 设置页「首选语言」下拉的候选值域是 ISO 639-2 与 BCP-47 的混合（`chi` / `zh-Hans` / `eng` …）， 而优先级列表存的是归一化标签（`zh` /
-     * `zh-Hans` / `en` …）：先归一化再在候选值域里找第一项， 找不到时返回 null（下拉显示「未设置」）。这样手动选轨只改 `pref_*_languages`
-     * 也不会让设置页读数滞后。
+     * `zh-Hans` / `en` …）。优先使用选项原值，其次匹配规范码。手动选轨只改 `pref_*_languages` 时，设置页也能回显同一语言。
      */
     fun optionValueFor(
         tag: String?,
         optionValues: List<String>,
     ): String? {
         val target = normalize(tag) ?: return null
-        return optionValues.firstOrNull { normalize(it) == target }
+        return optionValues.firstOrNull { it.equals(tag?.trim(), ignoreCase = true) }
+            ?: optionValues.firstOrNull { normalize(it) == target }
     }
 
     /** 取语言基础码，例如 zh-Hans → zh、en-US → en */
@@ -259,30 +260,41 @@ object LanguageMatcher {
 
     /** 把任意语言线索归一化为规范标签；无法识别时返回 null。 */
     fun normalize(raw: String?): String? {
-        if (raw.isNullOrBlank()) return null
-        val compact = raw.trim().lowercase().replace('_', '-')
-        if (compact == "und" || compact == "unknown" || compact == "未指定") return null
+        val compact = languageHint(raw) ?: return null
+        return normalizeCode(compact) ?: guessFromHint(compact)
+    }
 
-        // 1. 关键字命中（含中文/英文描述、常见缩写）
+    private fun languageHint(raw: String?): String? =
+        raw?.trim()?.lowercase()?.replace('_', '-')?.takeUnless {
+            it.isEmpty() || it == "und" || it == "unknown" || it == "未指定"
+        }
+
+    private fun normalizeCode(compact: String): String? {
+        val match = languageTag.matchEntire(compact) ?: return null
+        val (language, script, region) = match.destructured
+        val base = languageCodes[language] ?: return null
+        return when {
+            base == CHINESE && script == "hans" -> CHINESE_SIMPLIFIED
+            base == CHINESE && script == "hant" -> CHINESE_TRADITIONAL
+            script.isNotEmpty() -> "$base-${script.replaceFirstChar { it.uppercase() }}"
+            base == CHINESE && region in setOf("cn", "sg", "my") -> CHINESE_SIMPLIFIED
+            base == CHINESE && region in setOf("tw", "hk", "mo") -> CHINESE_TRADITIONAL
+            else -> base
+        }
+    }
+
+    private fun guessFromHint(compact: String): String? {
         val flat = compact.replace(" ", "")
         KEYWORDS.firstOrNull { flat.contains(it.first) }
             ?.let {
                 return it.second
             }
-
-        // 2. BCP-47 结构：语言[-文字][-地区]
         val parts = compact.split('-').filter { it.isNotBlank() }
-        if (parts.isEmpty()) return null
-        val base = ISO_639_2_TO_1[parts[0]] ?: parts[0]
-        if (base.length != 2 || base !in KNOWN_BASE_LANGUAGES) return null
-
+        val token = parts.firstOrNull() ?: return null
+        val base = languageCodes[token] ?: return null
+        if (base !in legacyHintBases) return null
         val script = parts.drop(1).firstOrNull { it.length == 4 }
-        return when {
-            base == "zh" && script == "hans" -> CHINESE_SIMPLIFIED
-            base == "zh" && script == "hant" -> CHINESE_TRADITIONAL
-            script != null -> "$base-${script.replaceFirstChar { it.uppercase() }}"
-            else -> base
-        }
+        return if (script == null) base else "$base-${script.replaceFirstChar { it.uppercase() }}"
     }
 
     /**
@@ -294,8 +306,10 @@ object LanguageMatcher {
      * 规则：语言码已经给出具体变体（`zh-Hans` / `zh-Hant`）时以它为准；只是泛化值时， 允许**同一语言族**里更具体的线索（标题 /
      * 文件名）覆盖它。不同语言族之间保持「先给的线索优先」， 避免标题里的杂词把语言整个改掉。
      */
-    fun detect(vararg hints: String?): String? {
-        val tags = hints.mapNotNull { normalize(it) }
+    fun detect(language: String?, vararg hints: String?): String? {
+        val tags =
+            listOfNotNull(normalize(language)) +
+                hints.mapNotNull { languageHint(it)?.let(::guessFromHint) }
         val first = tags.firstOrNull() ?: return null
         if (first.contains('-')) return first
         return tags.firstOrNull { it != first && baseOf(it) == baseOf(first) } ?: first
@@ -305,7 +319,7 @@ object LanguageMatcher {
     fun fromFileName(fileName: String?): String? {
         if (fileName.isNullOrBlank()) return null
         val name = fileName.substringAfterLast('/').substringAfterLast('\\')
-        return normalize(name)
+        return languageHint(name)?.let(::guessFromHint)
     }
 
     /**

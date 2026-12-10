@@ -39,7 +39,8 @@ class PlayerSubtitleSelectionTest {
             source(index = 5, title = "繁日雙語", language = detect("zho", "繁日雙語")!!),
         )
 
-    private fun detect(vararg hints: String?): String? = LanguageMatcher.detect(*hints)
+    private fun detect(language: String?, vararg hints: String?): String? =
+        LanguageMatcher.detect(language, *hints)
 
     @Test
     fun `语言码泛化时标题里的简繁线索生效`() {
