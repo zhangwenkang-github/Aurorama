@@ -31,7 +31,6 @@ import com.zhangwenkang.cinefin.player.local.domain.SeekState
 import com.zhangwenkang.cinefin.player.local.domain.SleepTimerController
 import com.zhangwenkang.cinefin.player.local.mpv.MPVPlayer
 import com.zhangwenkang.cinefin.player.local.presentation.PlaybackSeekSink
-import com.zhangwenkang.cinefin.player.local.presentation.PlayerEvents
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerHolder
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerViewModel
 import com.zhangwenkang.cinefin.player.local.subtitle.SideloadedSubtitleStore
@@ -1081,7 +1080,7 @@ class PlayerSourceFailureRecoveryTest {
             try {
                 val event =
                     async(start = CoroutineStart.UNDISPATCHED) {
-                        withTimeoutOrNull(100) { harness.viewModel.eventsChannelFlow.first() }
+                        withTimeoutOrNull(100) { harness.viewModel.queueEndCloseRequests.first() }
                     }
 
                 harness.viewModel.onPlaybackStateChanged(Player.STATE_ENDED)
@@ -1109,14 +1108,14 @@ class PlayerSourceFailureRecoveryTest {
         try {
             val event =
                 async(start = CoroutineStart.UNDISPATCHED) {
-                    withTimeout(1_000) { harness.viewModel.eventsChannelFlow.first() }
+                    withTimeout(1_000) { harness.viewModel.queueEndCloseRequests.first() }
                 }
 
             harness.viewModel.onPlaybackStateChanged(Player.STATE_ENDED)
 
             assertEquals(
                 "A genuinely ended single-item queue must retain the normal close policy",
-                PlayerEvents.NavigateBack,
+                Unit,
                 event.await(),
             )
         } finally {

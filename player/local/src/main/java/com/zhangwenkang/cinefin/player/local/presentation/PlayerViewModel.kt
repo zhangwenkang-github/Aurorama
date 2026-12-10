@@ -349,6 +349,9 @@ constructor(
     private val eventsChannel = Channel<PlayerEvents>(capacity = Channel.BUFFERED)
     val eventsChannelFlow = eventsChannel.receiveAsFlow()
 
+    private val queueEndCloseChannel = Channel<Unit>(capacity = Channel.CONFLATED)
+    val queueEndCloseRequests = queueEndCloseChannel.receiveAsFlow()
+
     private val automaticDecodeFallbackGate = AutomaticDecodeFallbackGate()
     private val automaticRecoveryRequestsChannel =
         Channel<AutomaticPlaybackRecoveryRequest>(capacity = Channel.BUFFERED)
@@ -2063,7 +2066,7 @@ constructor(
                         Timber.d("queue end: stay at end frame (停在结束帧)")
                     PlayerQueueEndAction.CLOSE_PLAYER -> {
                         Timber.d("queue end: close player (队列播完)")
-                        eventsChannel.trySend(PlayerEvents.NavigateBack)
+                        queueEndCloseChannel.trySend(Unit)
                     }
                 }
                 return
@@ -2142,8 +2145,7 @@ constructor(
                             appPreferences.getValue(PlayerExtraPreferences.stayAtEndOfFrame)
                         )
                     ) {
-                        PlayerQueueEndAction.CLOSE_PLAYER ->
-                            eventsChannel.trySend(PlayerEvents.NavigateBack)
+                        PlayerQueueEndAction.CLOSE_PLAYER -> queueEndCloseChannel.trySend(Unit)
                         PlayerQueueEndAction.STAY_AT_END ->
                             Timber.d("queue end: stay at end frame (停在结束帧)")
                     }
@@ -5252,8 +5254,6 @@ private fun nativeSubtitleMimeType(codec: String): String =
     }
 
 sealed interface PlayerEvents {
-    data object NavigateBack : PlayerEvents
-
     data class IsPlayingChanged(val isPlaying: Boolean) : PlayerEvents
 
     /** 当前内核解不了这个片源：静默换 mpv 软解重播（播放页收到后直接重启播放页；保留给 MPV 兜底路径） */

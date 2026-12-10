@@ -709,6 +709,11 @@ class PlayerActivity : BasePlayerActivity() {
             }
         }
 
+        // 队尾退出也要在 Home、锁屏等播放页不可见的情况下立即完成。
+        lifecycleScope.launch {
+            viewModel.queueEndCloseRequests.collect { if (!isFinishing) finishPlayback() }
+        }
+
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
@@ -756,7 +761,6 @@ class PlayerActivity : BasePlayerActivity() {
                 playbackEventsJob = launch {
                     viewModel.eventsChannelFlow.collect { event ->
                         when (event) {
-                            is PlayerEvents.NavigateBack -> finishPlayback()
                             is PlayerEvents.FallbackToMpv,
                             is PlayerEvents.RestartWithServerTranscode,
                             is PlayerEvents.FallbackToSoftware,
