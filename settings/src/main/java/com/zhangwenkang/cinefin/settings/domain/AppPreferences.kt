@@ -8,6 +8,11 @@ import javax.inject.Inject
 import timber.log.Timber
 
 class AppPreferences @Inject constructor(val sharedPreferences: SharedPreferences) {
+    companion object {
+        fun fromExistingStorage(sharedPreferences: SharedPreferences): AppPreferences =
+            AppPreferences(sharedPreferences).apply { migrateLegacyLanguagePriorities() }
+    }
+
     // Server
     val currentServer = Preference<String?>("pref_current_server", null)
 
@@ -18,10 +23,6 @@ class AppPreferences @Inject constructor(val sharedPreferences: SharedPreference
     // Language - 字幕/音轨语言优先级（逗号分隔，越靠前优先级越高）
     val preferredSubtitleLanguages = Preference("pref_subtitle_languages", "zh-Hans,zh-Hant,zh,en")
     val preferredAudioLanguages = Preference("pref_audio_languages", "zh-Hans,zh-Hant,zh,ja,en")
-
-    init {
-        migrateLegacyLanguagePriorities()
-    }
 
     /** 字幕显示模式：auto / always / off */
     val subtitleMode = Preference("pref_subtitle_mode", Constants.SubtitleMode.AUTO)

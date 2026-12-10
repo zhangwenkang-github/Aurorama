@@ -88,7 +88,7 @@ class LanguagePreferenceDisplayTest {
             .putString("pref_subtitle_languages", "zh-Hans,zh-Hant,zh,en")
             .commit()
 
-        val preferences = AppPreferences(storage)
+        val preferences = AppPreferences.fromExistingStorage(storage)
         assertEquals(
             "bn,zh-Hans,zh-Hant,zh,ja,en",
             preferences.getValue(preferences.preferredAudioLanguages),
@@ -101,7 +101,7 @@ class LanguagePreferenceDisplayTest {
         preferences.setValue(preferences.preferredSubtitleLanguages, "zh-Hans,zh-Hant,zh,en")
         assertEquals(
             "zh-Hans,zh-Hant,zh,en",
-            AppPreferences(storage).getValue(preferences.preferredSubtitleLanguages),
+            AppPreferences.fromExistingStorage(storage).getValue(preferences.preferredSubtitleLanguages),
         )
     }
 
@@ -117,7 +117,7 @@ class LanguagePreferenceDisplayTest {
             .putString("pref_subtitle_language", "nob")
             .commit()
 
-        val preferences = AppPreferences(storage)
+        val preferences = AppPreferences.fromExistingStorage(storage)
         assertEquals(
             "ja,zh-Hans,zh-Hant,zh,en",
             preferences.getValue(preferences.preferredAudioLanguages),

@@ -14,6 +14,6 @@ object AppPreferencesModule {
     @Singleton
     @Provides
     fun provideAppPreferences(sp: SharedPreferences): AppPreferences {
-        return AppPreferences(sp)
+        return AppPreferences.fromExistingStorage(sp)
     }
 }
