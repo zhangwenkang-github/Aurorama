@@ -112,10 +112,10 @@ fun SettingsGroupCard(
                             SettingsSelectCard(
                                 preference = preference,
                                 onUpdate = { value ->
+                                    preference.onUpdate(value)
                                     onAction(
                                         SettingsAction.OnUpdate(preference.copy(value = value))
                                     )
-                                    preference.onUpdate(value)
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             )
