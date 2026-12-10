@@ -297,9 +297,6 @@ class MPVPlayer(
         mpvLib.setOptionString("cache-pause-initial", "yes")
         mpvLib.setOptionString("demuxer-max-bytes", "64MiB")
         mpvLib.setOptionString("demuxer-max-back-bytes", "32MiB")
-        // Some Matroska files have bitmap subtitles without cue durations in their seek index.
-        mpvLib.setOptionString("demuxer-mkv-subtitle-preroll", "yes")
-        mpvLib.setOptionString("demuxer-mkv-subtitle-preroll-secs", "5")
         mpvLib.setOptionString("sub-scale-with-window", "yes")
         mpvLib.setOptionString("sub-use-margins", "no")
         trackSelectionParameters.preferredAudioLanguages
@@ -925,7 +922,7 @@ class MPVPlayer(
     private fun dispatchInitialSeek(targetMs: Long) {
         val seek = InitialSeek(targetMs)
         initialSeekInFlight = seek
-        postCommand(absoluteSeekCommand(targetMs)) { success ->
+        postAbsoluteSeek(targetMs) { success ->
             if (!success) {
                 eventPoster {
                     if (!released && initialSeekInFlight === seek) {
@@ -942,8 +939,27 @@ class MPVPlayer(
         }
     }
 
-    private fun absoluteSeekCommand(positionMs: Long): Array<String> =
-        arrayOf("seek", (positionMs.toDouble() / C.MILLIS_PER_SECOND).toString(), "absolute")
+    private fun postAbsoluteSeek(positionMs: Long, onComplete: ((Boolean) -> Unit)? = null) {
+        runCatching {
+            val codec = mpvLib.getPropertyString("current-tracks/sub/codec")
+            val offset =
+                when (codec) {
+                    "hdmv_pgs_subtitle",
+                    "pgssub",
+                    "pgs" -> 5.0
+                    else -> 0.0
+                }
+            val option = "file-local-options/hr-seek-demuxer-offset"
+            // Cached seeks also need an earlier decode position when a PGS cue is already active.
+            if (mpvLib.getPropertyDouble(option) != offset) {
+                mpvLib.setPropertyDouble(option, offset)
+            }
+        }
+        postCommand(
+            arrayOf("seek", (positionMs.toDouble() / C.MILLIS_PER_SECOND).toString(), "absolute"),
+            onComplete,
+        )
+    }
 
     private fun resolveSourceStartEvent(
         eventId: Int,
@@ -2470,7 +2486,7 @@ class MPVPlayer(
                 val target = targetMs.coerceAtLeast(0L)
                 sourcePosition =
                     sourcePosition.seekStarted(sourceEpoch.get(), target) ?: sourcePosition
-                postCommand(absoluteSeekCommand(target))
+                postAbsoluteSeek(target)
                 initialSeekTo = 0L
             } else {
                 setInitialPosition(targetMs)
