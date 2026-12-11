@@ -18,15 +18,16 @@ internal fun LazyListScope.browseReturnListItems(
     showRetainedItems: Boolean,
     itemContent: @Composable (FindroidItem, Int, Modifier) -> Unit,
 ) {
-    items(count = pagingItems.itemCount, key = pagingItems.itemKey { it.id }) { index ->
-        pagingItems[index]?.let { item -> itemContent(item, index, Modifier.animateItem()) }
-    }
     if (showRetainedItems) {
         items(
             count = retainedItems.size,
             key = { index -> retainedItems[index].id },
         ) { index ->
             itemContent(retainedItems[index], index, Modifier.animateItem())
+        }
+    } else {
+        items(count = pagingItems.itemCount, key = pagingItems.itemKey { it.id }) { index ->
+            pagingItems[index]?.let { item -> itemContent(item, index, Modifier.animateItem()) }
         }
     }
 }
@@ -37,15 +38,16 @@ internal fun LazyGridScope.browseReturnGridItems(
     showRetainedItems: Boolean,
     itemContent: @Composable (FindroidItem, Int, Modifier) -> Unit,
 ) {
-    items(count = pagingItems.itemCount, key = pagingItems.itemKey { it.id }) { index ->
-        pagingItems[index]?.let { item -> itemContent(item, index, Modifier.animateItem()) }
-    }
     if (showRetainedItems) {
         items(
             count = retainedItems.size,
             key = { index -> retainedItems[index].id },
         ) { index ->
             itemContent(retainedItems[index], index, Modifier.animateItem())
+        }
+    } else {
+        items(count = pagingItems.itemCount, key = pagingItems.itemKey { it.id }) { index ->
+            pagingItems[index]?.let { item -> itemContent(item, index, Modifier.animateItem()) }
         }
     }
 }

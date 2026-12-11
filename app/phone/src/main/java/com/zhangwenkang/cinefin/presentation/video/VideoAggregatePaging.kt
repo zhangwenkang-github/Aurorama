@@ -70,6 +70,9 @@ internal class VideoAggregatePagingSource(
     private val refreshFromServer: Boolean = false,
 ) : PagingSource<VideoAggregateCursor, FindroidItem>() {
 
+    // 混合库或重叠库可能返回同一条目。每个分页实例只发布一个位置，重试或 prepend 仍可重读该位置。
+    private val positionsById = mutableMapOf<UUID, Int>()
+
     override suspend fun load(
         params: LoadParams<VideoAggregateCursor>
     ): LoadResult<VideoAggregateCursor, FindroidItem> =
@@ -155,8 +158,15 @@ internal class VideoAggregatePagingSource(
                 ?: cursor
                     .takeUnless { isVideoAggregateFinished(it, libraryIds.size) }
                     ?.copy(loadedCount = start.loadedCount + items.size, previousPage = pageStart)
+        val uniqueItems =
+            synchronized(positionsById) {
+                items.filterIndexed { index, item ->
+                    val position = start.loadedCount + index
+                    positionsById.getOrPut(item.id) { position } == position
+                }
+            }
         return LoadResult.Page(
-            data = items,
+            data = uniqueItems,
             prevKey = pageStart.takeIf { it.previousPage != null },
             nextKey = next,
         )

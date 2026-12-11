@@ -31,6 +31,32 @@ import org.junit.Test
 
 class VideoCatalogConsumerTest {
     @Test
+    fun overlappingLibrariesPublishEachItemOnceAcrossCacheAndAppend() = runBlocking {
+        val shared = collection("shared")
+        val tail = collection("tail")
+        val port =
+            FakePagePort(SCOPE) { query ->
+                val rows = if (query.parentId == LIBRARY_A) listOf(shared) else listOf(shared, tail)
+                available(
+                    SCOPE,
+                    7L,
+                    rows.drop(query.startIndex ?: 0).take(query.limit ?: rows.size),
+                )
+            }
+        val source = VideoAggregatePagingSource(port, SCOPE, listOf(LIBRARY_A, LIBRARY_B))
+        val first = source.load(refresh(2)) as PagingSource.LoadResult.Page
+        val append = PagingSource.LoadParams.Append(requireNotNull(first.nextKey), 2, false)
+        val second = source.load(append) as PagingSource.LoadResult.Page
+        assertEquals(listOf(shared, tail), first.data + second.data)
+        assertEquals(second.data, (source.load(append) as PagingSource.LoadResult.Page).data)
+        val cached = VideoAggregatePagingSource(port, SCOPE, listOf(LIBRARY_A, LIBRARY_B))
+        assertEquals(
+            listOf(shared, tail),
+            (cached.load(refresh(12)) as PagingSource.LoadResult.Page).data,
+        )
+    }
+
+    @Test
     fun `aggregate load keeps one content generation across libraries`() = runBlocking {
         var call = 0
         val port =
