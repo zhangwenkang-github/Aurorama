@@ -104,11 +104,14 @@ import com.zhangwenkang.cinefin.presentation.selection.resolveMediaBatchSelectio
 import com.zhangwenkang.cinefin.presentation.selection.startVideoQueuePlayback
 import com.zhangwenkang.cinefin.presentation.utils.GridCellsAdaptiveWithMinColumns
 import com.zhangwenkang.cinefin.presentation.utils.LocalOfflineMode
+import com.zhangwenkang.cinefin.presentation.utils.ObserveVideoGridScroll
 import com.zhangwenkang.cinefin.presentation.utils.browseReturnGridItems
+import com.zhangwenkang.cinefin.presentation.utils.recordPosition
 import com.zhangwenkang.cinefin.presentation.utils.rememberGridGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberLazyGridScrollMemoryState
 import com.zhangwenkang.cinefin.presentation.utils.rememberPageGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberSafePadding
+import com.zhangwenkang.cinefin.presentation.utils.rememberVideoGridScrollTrace
 import com.zhangwenkang.cinefin.presentation.utils.resolveBrowseReturnFrame
 import com.zhangwenkang.cinefin.repository.UserDataEvents
 import com.zhangwenkang.cinefin.settings.domain.models.VideoDisplayMode
@@ -451,6 +454,7 @@ private fun VideoScreenLayout(
                 ) {
                     AggregatedVideoGrid(
                         pagingItems = pagingItems,
+                        traceLibraryId = temporaryLibrary?.id,
                         retainedItems = retainedItems,
                         onClearRetainedItems = onClearRetainedItems,
                         onItemClick = onItemClick,
@@ -726,6 +730,7 @@ private fun VideoLibraryGrid(
 @Composable
 internal fun AggregatedVideoGrid(
     pagingItems: LazyPagingItems<FindroidItem>,
+    traceLibraryId: UUID? = null,
     retainedItems: List<FindroidItem> = emptyList(),
     onClearRetainedItems: () -> Unit = {},
     onItemClick: (FindroidItem) -> Unit,
@@ -774,6 +779,7 @@ internal fun AggregatedVideoGrid(
             else -> if (widthDp >= 1600) 6 else 5
         }
     var showPagingErrorDialog by rememberSaveable { mutableStateOf(false) }
+    val trace = rememberVideoGridScrollTrace(traceLibraryId)
     // W75 #5：聚合网格的滚动位置按导航条目记忆——打开条目详情再返回时保持原位置（不置顶）。
     val gridState =
         rememberLazyGridScrollMemoryState(
@@ -788,7 +794,15 @@ internal fun AggregatedVideoGrid(
                 pagingItems.loadState.prepend.endOfPaginationReached &&
                     pagingItems.loadState.append.endOfPaginationReached
             },
+            onRestoreRequest = { index, offset ->
+                trace?.event("restore_request", "targetIndex=$index targetOffsetPx=$offset")
+            },
         )
+    if (trace != null) {
+        ObserveVideoGridScroll(trace, gridState, browseFrame.usesRetainedItems) {
+            pagingItems.loadState.refresh
+        }
+    }
 
     @Composable
     fun VideoItemCard(loadedItem: FindroidItem, modifier: Modifier) {
@@ -800,7 +814,18 @@ internal fun AggregatedVideoGrid(
             // W74（#17）：无缩略图（家庭视频等）不再出纯黑卡——常驻「影视域图标 + 域色底」占位。
             placeholderIconRes = videoItemPlaceholderIconRes(loadedItem),
             onClick = {
-                if (selectionMode) onToggleSelection(loadedItem) else onItemClick(loadedItem)
+                if (selectionMode) {
+                    onToggleSelection(loadedItem)
+                } else {
+                    trace?.recordPosition(
+                        "open_item",
+                        gridState,
+                        browseFrame.usesRetainedItems,
+                        pagingItems.loadState.refresh,
+                        "item=${loadedItem.id.hashCode().toUInt().toString(16)}",
+                    )
+                    onItemClick(loadedItem)
+                }
             },
             modifier = modifier,
             selectionMode = selectionMode,

@@ -4,6 +4,8 @@
 
 **Android 2.0.7（14）· 本地签名候选 `b0bff97d` · 分支 `codex/v2.0.7`。** 发布由用户另行授权。本节兼作 Android 活动台账。
 
+**2026-12-12 追加四项视频与媒体库任务。** 产品范围已确认。界面改用 2.0.7 真机实拍作为效果图底图。播放返回海报墙跳动先随正式包部署本地诊断日志，等用户日用遇到后取证。下方候选验收记录对应追加任务之前的构建。[2.0.7 版本续](#207-版本续)
+
 | 项目 | 已验证行为 | 修前与修后证据 |
 |---|---|---|
 | A1 横屏歌词 | `a0931a59` 将独立页的歌词正文直接嵌入歌曲页右栏。手机与 Pad 保留左侧封面和曲目信息、独立歌词页及共用设置。双机实播验证上下与斜向滑动、点句跳播、后续时间推进、语言/双语、字号、行距、对齐与手动跟随。 | [既有定稿](F:/Develop/code_data/qa/aurorama-v206/M05-20261210/approved) · [修前双尺寸](F:/Develop/code_data/qa/aurorama-v207/A1/before-8f1e2198/phone-pad-red.xml) · [双尺寸通过](F:/Develop/code_data/qa/aurorama-v207/A1/green/phone-pad-first.xml) · [K60 点句](F:/Develop/code_data/qa/aurorama-v207/device/k/A1-seek-advance.json) · [Pad 独立页设置](F:/Develop/code_data/qa/aurorama-v207/device/p/A1-independent-chips.json) |
@@ -25,9 +27,9 @@
 ```text
 1. 角色与工作区：你是 Aurorama 2.0.7 Android 负责人。使用 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama，分支 codex/v2.0.7。先核对 git status 和 HEAD。
 2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V207_PLAN.md 当前状态和 Android 任务 → 共享 Engramory 索引。
-3. 现状：代码候选 b0bff97d，版本 2.0.7（14），本地代码门与双机验收已归档，设备已经释放。
-4. 首步：先核对本页签名包哈希、验收记录和用户本次授权。存在新反馈时从对应设备、曲目或库的修前/修后证据复现。
-5. 设计：沿用 2.0.6 定稿和独立歌词页的正文、设置与交互。
+3. 现状：原代码候选 b0bff97d 的本地代码门与双机验收已归档，设备已释放。2.0.7（14）追加四项的产品范围已确认。
+4. 首步：读「2.0.7 版本续」的效果图状态，使用现行签名包实拍局部出图。A6 停止主动取样，先验收并集成正式包本地日志，等待用户日用反馈后取件。
+5. 设计：受影响页面提交手机与 Pad 效果图，获批后保存本地原图并按图实施。A1 沿用已交付歌词定稿。
 6. 门禁：沿用已验结果，新增改动按 AGENTS.md 复核。派 DeepSeek 前实时查共享开关。发布待用户另行授权。
 7. 交接：新发现按实际候选、设备、入口和结果回写本节。
 ```
@@ -72,6 +74,21 @@
 首页复用已有内容合并；视频补进程结束后的首屏恢复；音乐复用按服务器、账号、音乐库隔离的磁盘快照；书架检查直接进入 Loading 的路径。验收先浏览四页建立缓存，结束进程再冷启，在延迟响应下记录首帧和请求时序。更新一项标题或进度检查原位刷新，再验离线、真实空库与跨账号。使用独立测试服务做受控数据变更。[音乐库快照](../modes/music/src/main/java/com/zhangwenkang/cinefin/music/data/MusicLibrarySnapshotCache.kt)
 
 两张卡收口通过构建、全仓 ktfmtCheck 和相关模块单测。主要功能在 K60、Pad 或真实协议夹具上留证，候选版本与 SHA 写入状态块。发布遵循项目授权与分支对齐要求。
+
+### 2.0.7 版本续
+
+| 任务 | 已确认的范围 | 验收 |
+|---|---|---|
+| A3 家庭视频库翻页 | Jellyfin「家庭视频和照片」类型的具体媒体库按独立页浏览视频。底部显示「上一页／当前页与总页数／下一页」，点页码可跳转。照片沿用现有展示范围。 | 同库验证上一页、下一页、跳页、首末页。播放返回后恢复原页和位置。 |
+| A4 分媒体库搜索 | 视频、音乐、图书的具体媒体库，按当前库搜索。首页和各总览页沿用原搜索范围。 | 使用同类型的两个库放入同名条目，只呈现当前库中的结果。验证三个媒体域、无结果和退出搜索后的来源库。 |
+| A5 移除顶栏按钮 | 视频总览移除整个「全部库」选择控件，通过侧栏和现有库卡进库。各具体媒体库去掉「返回默认」，包括音乐库和图书库，保留系统返回。 | 手机和 Pad 核对视频总览与三个媒体域的具体库。验证库卡、侧栏和系统返回。 |
+| A6 播放返回后列表跳动 | 播放完后回到具体媒体库的节目列表（海报墙），列表偶尔自行向下滑动。用户要求暂缓主动取样，先在正式包记录位置，日用发生后检查日志。 | 核对调试和 Release 构建包含记录代码、轮转上限、滚动回归。收到日用反馈后依据播放前、页面恢复、分页变化、手动拖动及程序滚动请求定位首差。 |
+
+**效果图。** 用户认可翻页控件排列及去掉「返回默认」的方向，要求基于设备实拍局部修改。首批整屏生成稿撤回。新稿以装有原签名候选 `b0bff97d` 的 K60、Pad 实拍画面为底图，保留原有导航、工具、卡片布局和配色。取图使用虚构媒体的本机测试夹具。七组局部编辑已预览，待本次额度授权。出图并获明确批准后登记原图并按图实施。[设备实拍底图](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/baselines) · [工作台预览任务](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/edit-previews.json)
+
+**海报墙诊断。** 正式包使用 `Android/data/io.github.zhangwenkang.aurorama/files/diagnostics/` 下的 `video-grid-scroll.log` 和 `video-grid-scroll.previous.log`，各 256 KiB，后台写入。记录时间、匿名锚点、索引、偏移、加载状态、手动拖动及恢复请求。用户报告设备和大概发生时间后，使用 ADB 读取两个文件。仅报告诊断就绪；故障修复仍待日用证据。
+
+诊断代码通过 Libre Debug 构建、Libre Release Kotlin 编译和全仓 `ktfmtCheck`。手机端单测合跑 781 项时，六项 `VideoGridReturnJvmTest` 仍呈现旧版已记录的 Compose 超时。该组与新增轮转测试、位置记忆、缓存画面测试单独执行，共 21 项通过。[分组验证](F:/Develop/code_data/qa/aurorama-v207/A6/scroll-journal-focused.log) · [Release 编译](F:/Develop/code_data/qa/aurorama-v207/A6/scroll-journal-release.log) · [旧版超时记录](V205_TASKS.md)
 
 ## Windows 范围、复用与架构
 

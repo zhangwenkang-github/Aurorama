@@ -164,6 +164,7 @@ internal fun rememberLazyGridScrollMemoryState(
     fallbackKey: String,
     indexForItem: ((Any) -> Int?)? = null,
     endOfPaginationReached: (() -> Boolean)? = null,
+    onRestoreRequest: ((index: Int, offset: Int) -> Unit)? = null,
 ): LazyGridState {
     val state = rememberLazyGridState()
     RememberLazyScrollPosition(
@@ -188,6 +189,7 @@ internal fun rememberLazyGridScrollMemoryState(
         },
         isScrolling = { state.isScrollInProgress },
         scrollToItem = { index, offset ->
+            onRestoreRequest?.invoke(index, offset)
             if (endOfPaginationReached != null) state.requestScrollToItem(index, offset)
             else state.scrollToItem(index, offset)
         },

@@ -1,7 +1,7 @@
 # Cinefin · 项目总览
 
 > 读过 [AGENTS.md](../AGENTS.md) 后，从[当前焦点](#当前焦点)进入本会话任务。各版本发布记录见任务线表。
-> 最后更新：2026-12-11　分支 `codex/v2.0.7`
+> 最后更新：2026-12-12　分支 `codex/v2.0.7`
 
 ## 1. 项目是什么
 
@@ -45,6 +45,8 @@ Cinefin = 基于 **Findroid**（GPL-3.0）改造的**自用 Jellyfin 客户端**
 ## 当前焦点
 
 **Android 2.0.7（14）本地候选 `b0bff97d`。** 横屏共用完整歌词、四页恢复缓存。双机签名覆盖及本地代码门已过，设备结果、未覆盖项与版本证据见活动台账。Windows 10 首版另有独立计划。[Android 活动台账](V207_PLAN.md#当前状态) · [Android 接续提示词](V207_PLAN.md#android-开发) · [Windows 产品图提示词](V207_PLAN.md#windows-产品图)
+
+**Android 2.0.7 追加四项。** 家庭视频库翻页、分库搜索和移除顶栏按钮待实拍效果图评审。海报墙偶发下滑先加入正式包本地诊断，日用发生后取件。[2.0.7 版本续](V207_PLAN.md#207-版本续)
 
 **2.0.6（13）已发布。** 远端 `master` 和 `v2.0.6` 对齐 `979fac0f`，签名源码 `68886d8e`。双包重新下载复核，K60 识别为最新。GitHub Unit Tests 有 7 项失败，单列待查。Pad 偶发慢播归因按用户裁决延期。[GitHub Release](https://github.com/zhangwenkang-github/Aurorama/releases/tag/v2.0.6) · [发布后验收](F:/Develop/code_data/qa/aurorama-v206/release-20261211/SUMMARY.md) · [执行台账](V206_TASKS.md#当前状态)。
 
