@@ -21,6 +21,7 @@ class ItemsPagingSource(
     private val filters: List<ItemFilter>? = null,
     private val genres: List<String>? = null,
     private val studios: List<String>? = null,
+    private val refreshFromServer: Boolean = false,
 ) : PagingSource<Int, FindroidItem>() {
 
     companion object {
@@ -41,7 +42,7 @@ class ItemsPagingSource(
         Timber.d("Retrieving position: $position")
 
         return try {
-            val items =
+            suspend fun loadItems() =
                 jellyfinRepository.getItems(
                     parentId = parentId,
                     includeTypes = includeTypes,
@@ -54,6 +55,10 @@ class ItemsPagingSource(
                     genres = genres,
                     studios = studios,
                 )
+            val items =
+                if (refreshFromServer && params is LoadParams.Refresh)
+                    refreshBrowsePage { loadItems() }
+                else loadItems()
             LoadResult.Page(
                 data = items,
                 prevKey = position.takeIf { it > 0 },

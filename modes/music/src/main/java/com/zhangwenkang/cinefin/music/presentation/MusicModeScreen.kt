@@ -739,6 +739,9 @@ fun MusicModeScreen(
                                 onRetry = viewModel::refresh,
                                 onDismiss = viewModel::dismissError,
                             )
+                        state.checkingStartupCache &&
+                            state.loading &&
+                            !state.hasRenderableMusicContent() -> Unit
                         state.waitingForMusicTab() ->
                             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                         state.detail != null ->

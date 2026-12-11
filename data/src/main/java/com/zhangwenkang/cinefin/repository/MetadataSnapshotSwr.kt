@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -117,6 +118,10 @@ internal class MetadataSnapshotSwr(
         onSnapshotMiss: (() -> Unit)? = null,
     ): MetadataSnapshotRead<T> {
         requireCurrent(fence, validateFence)
+        val pageRead = currentCoroutineContext()[BrowsePageRead]
+        if (pageRead?.cacheOnly == false) {
+            return readNetwork(fence, key, fetch, materialize, validateFence)
+        }
         val now = cache.now()
         cache.get<P>(fence, key)?.let { entry ->
             val freshness =
@@ -125,7 +130,7 @@ internal class MetadataSnapshotSwr(
                 } else {
                     MetadataSnapshotFreshness.STALE
                 }
-            if (freshness == MetadataSnapshotFreshness.STALE) {
+            if (pageRead == null && freshness == MetadataSnapshotFreshness.STALE) {
                 scheduleRefresh(fence, key, fetch, validateFence)
             }
             return MetadataSnapshotRead(
@@ -154,7 +159,7 @@ internal class MetadataSnapshotSwr(
                         } else {
                             MetadataSnapshotFreshness.STALE
                         }
-                    if (freshness == MetadataSnapshotFreshness.STALE) {
+                    if (pageRead == null && freshness == MetadataSnapshotFreshness.STALE) {
                         scheduleRefresh(fence, key, fetch, validateFence)
                     }
                     return MetadataSnapshotRead(
@@ -166,7 +171,18 @@ internal class MetadataSnapshotSwr(
             }
         }
 
+        if (pageRead?.cacheOnly == true) throw BrowseSnapshotMissing()
         onSnapshotMiss?.invoke()
+        return readNetwork(fence, key, fetch, materialize, validateFence)
+    }
+
+    private suspend fun <P : Any, T> readNetwork(
+        fence: MetadataFence,
+        key: String,
+        fetch: suspend () -> P,
+        materialize: suspend (P) -> T,
+        validateFence: (suspend (MetadataFence) -> Boolean)?,
+    ): MetadataSnapshotRead<T> {
         val value =
             fetchForeground(
                 fence = fence,

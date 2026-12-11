@@ -15,6 +15,7 @@ import com.zhangwenkang.cinefin.local.LocalThumbnailRules
 import com.zhangwenkang.cinefin.network.JellyfinAuth
 import com.zhangwenkang.cinefin.network.buildCertificateAwareOkHttpClient
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -52,6 +53,7 @@ constructor(
     @ApplicationContext private val context: Context,
     private val repository: JellyfinRepository,
     private val jellyfinApi: JellyfinApi,
+    private val catalogSession: MediaCatalogSession,
 ) {
 
     private val semaphore = Semaphore(BookCoverRules.MAX_CONCURRENT)
@@ -72,16 +74,26 @@ constructor(
     }
 
     /** 同步查已生成的封面（Compose 首帧 / 下载页行用）：返回可直接喂给 Coil 的绝对路径。 */
-    fun cached(itemId: UUID): String? =
-        BookCoverRules.cacheFile(context.filesDir, itemId)
-            .takeIf { it.isFile && it.length() > 0L }
+    fun cached(itemId: UUID): String? = scopedKey(itemId)?.let(::cachedFile)
+
+    private fun scopedKey(itemId: UUID): UUID? =
+        catalogSession.currentScope()?.let { scope ->
+            UUID.nameUUIDFromBytes(
+                "${scope.serverId}|${scope.userId}|$itemId".toByteArray(Charsets.UTF_8)
+            )
+        }
+
+    private fun cachedFile(key: UUID): String? =
+        BookCoverRules.cacheFile(context.filesDir, key)
+            .takeIf { it.isFile && it.length() > 0 }
             ?.absolutePath
 
-    /** 是否已标记失败（不再重试）。 */
-    fun isMarkedFailed(itemId: UUID): Boolean {
-        if (itemId in failed) return true
-        val marked = BookCoverRules.failureMarker(context.filesDir, itemId).isFile
-        if (marked) failed += itemId
+    fun isMarkedFailed(itemId: UUID): Boolean = scopedKey(itemId)?.let(::hasFailureMarker) == true
+
+    private fun hasFailureMarker(key: UUID): Boolean {
+        if (key in failed) return true
+        val marked = BookCoverRules.failureMarker(context.filesDir, key).isFile
+        if (marked) failed += key
         return marked
     }
 
@@ -104,12 +116,13 @@ constructor(
          */
         bookIsPdf: Boolean = false,
     ): String? {
-        val cachedPath = cached(itemId)
+        val key = scopedKey(itemId) ?: return null
+        val cachedPath = cachedFile(key)
         return when (
             BookCoverRules.planCover(
                 serverImageUrl = serverImageUrl,
                 generatedPath = cachedPath,
-                generationFailed = cachedPath == null && isMarkedFailed(itemId),
+                generationFailed = cachedPath == null && hasFailureMarker(key),
                 serverImageUnavailable = serverImageUnavailable,
                 remotePdf = bookIsPdf && !hasLocalCopy(itemId),
             )
@@ -118,19 +131,20 @@ constructor(
             BookCoverRules.CoverSource.SERVER_IMAGE -> null
             BookCoverRules.CoverSource.GENERATED_CACHE -> cachedPath
             BookCoverRules.CoverSource.PLACEHOLDER -> null
-            BookCoverRules.CoverSource.GENERATE -> generateOnce(itemId)
+            BookCoverRules.CoverSource.GENERATE -> generateOnce(itemId, key)
         }
     }
 
-    private suspend fun generateOnce(itemId: UUID): String? {
+    private suspend fun generateOnce(itemId: UUID, key: UUID): String? {
         val (deferred, owner) =
             mutex.withLock {
-                inFlight[itemId]?.let { it to false }
-                    ?: CompletableDeferred<String?>().also { inFlight[itemId] = it } to true
+                inFlight[key]?.let { it to false }
+                    ?: CompletableDeferred<String?>().also { inFlight[key] = it } to true
             }
         if (!owner) return deferred.await()
         return try {
-            val result = withContext(Dispatchers.IO) { semaphore.withPermit { generate(itemId) } }
+            val result =
+                withContext(Dispatchers.IO) { semaphore.withPermit { generate(itemId, key) } }
             deferred.complete(result)
             result
         } catch (cancellation: CancellationException) {
@@ -140,15 +154,15 @@ constructor(
             deferred.completeExceptionally(error)
             throw error
         } finally {
-            mutex.withLock { inFlight.remove(itemId) }
+            mutex.withLock { inFlight.remove(key) }
         }
     }
 
     // ------------------------------------------------------------ 生成
 
-    private fun generate(itemId: UUID): String? {
+    private fun generate(itemId: UUID, key: UUID): String? {
         // W77-5：本次进程已判定为远端 PDF → 直接占位（零请求、零失败标记）。
-        if (itemId in remotePdfSkipped) return null
+        if (key in remotePdfSkipped || key != scopedKey(itemId)) return null
         val outcome =
             try {
                 extract(itemId)
@@ -163,18 +177,22 @@ constructor(
                 is ExtractOutcome.Cover -> outcome.bitmap
                 // W77-5：远端 PDF 静默跳过——**不写** `.fail`（失败标记只留给真正的失败）。
                 ExtractOutcome.Skipped -> {
-                    remotePdfSkipped += itemId
+                    remotePdfSkipped += key
                     return null
                 }
                 ExtractOutcome.Failed -> null
             }
-        if (bitmap == null) {
-            markFailed(itemId)
+        if (scopedKey(itemId) != key) {
+            bitmap?.recycle()
             return null
         }
-        val written = writeCover(itemId, bitmap)
+        if (bitmap == null) {
+            markFailed(key)
+            return null
+        }
+        val written = writeCover(key, bitmap)
         bitmap.recycle()
-        if (written == null) markFailed(itemId)
+        if (written == null) markFailed(key)
         return written
     }
 

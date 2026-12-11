@@ -146,8 +146,13 @@ class MusicLibrarySourceLoaderTest {
     }
 
     @Test
+    fun coldEntryDoesNotShowLoadingBeforeCheckingTheSnapshot() {
+        assertFalse(MusicModeViewModel.UiState(tab = MusicTab.SONGS).waitingForMusicTab())
+    }
+
+    @Test
     fun `playlist summaries arriving first never publish a zero song count`() {
-        val songs = MusicModeViewModel.UiState(tab = MusicTab.SONGS)
+        val songs = MusicModeViewModel.UiState(tab = MusicTab.SONGS, checkingStartupCache = false)
         val playlistsReady = songs.copy(playlistsLoaded = true, playlists = listOf(playlist))
         assertTrue(songs.waitingForMusicTab())
         assertTrue(playlistsReady.waitingForMusicTab())

@@ -13,6 +13,7 @@ data class LibraryState(
     val sortBy: SortBy = SortBy.NAME,
     val sortOrder: SortOrder = SortOrder.ASCENDING,
     val isLoading: Boolean = false,
+    val startupCacheChecked: Boolean = false,
     val error: Exception? = null,
     /** W54-B：库类型对应的顶部 tabs（setup 时算好）。 */
     val tabs: List<LibraryTab> = emptyList(),

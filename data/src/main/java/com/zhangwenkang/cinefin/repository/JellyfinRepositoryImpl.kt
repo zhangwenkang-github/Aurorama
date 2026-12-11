@@ -491,7 +491,12 @@ class JellyfinRepositoryImpl(
         materialize: suspend (P) -> T,
     ): T {
         val fence = expectedFence ?: metadataCache.currentFence()
-        if (fence == null) return materialize(fetch())
+        if (fence == null) {
+            if (kotlin.coroutines.coroutineContext[BrowsePageRead]?.cacheOnly == true) {
+                throw BrowseSnapshotMissing()
+            }
+            return materialize(fetch())
+        }
         return metadataSnapshotSwr.read(
             fence = fence,
             key = key,
@@ -893,6 +898,7 @@ class JellyfinRepositoryImpl(
         filters: List<ItemFilter>?,
         genres: List<String>?,
         studios: List<String>?,
+        refreshFromServer: Boolean,
     ): Flow<PagingData<FindroidItem>> {
         return Pager(
                 config =
@@ -912,6 +918,7 @@ class JellyfinRepositoryImpl(
                         filters = filters,
                         genres = genres,
                         studios = studios,
+                        refreshFromServer = refreshFromServer,
                     )
                 },
             )
@@ -1503,7 +1510,7 @@ class JellyfinRepositoryImpl(
         if (bound.userId != expectedScope.origin.userId || currentScope() != expectedScope) {
             return null
         }
-        if (forceRefresh) {
+        if (forceRefresh && kotlin.coroutines.coroutineContext[BrowsePageRead] == null) {
             if (!metadataSnapshotSwr.invalidateAll(expectedFence)) return null
         }
         val fence =

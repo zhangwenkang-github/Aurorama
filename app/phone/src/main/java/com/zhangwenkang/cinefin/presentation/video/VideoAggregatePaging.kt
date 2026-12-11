@@ -8,6 +8,7 @@ import com.zhangwenkang.cinefin.models.FindroidItem
 import com.zhangwenkang.cinefin.models.SortBy
 import com.zhangwenkang.cinefin.models.SortOrder
 import com.zhangwenkang.cinefin.repository.catalog.*
+import com.zhangwenkang.cinefin.repository.refreshBrowsePage
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -66,9 +67,17 @@ internal class VideoAggregatePagingSource(
     private val catalogReadPort: CatalogReadPort,
     private val frozenScope: CatalogScope,
     private val libraryIds: List<UUID>,
+    private val refreshFromServer: Boolean = false,
 ) : PagingSource<VideoAggregateCursor, FindroidItem>() {
 
     override suspend fun load(
+        params: LoadParams<VideoAggregateCursor>
+    ): LoadResult<VideoAggregateCursor, FindroidItem> =
+        if (refreshFromServer && params is LoadParams.Refresh)
+            refreshBrowsePage { loadPage(params) }
+        else loadPage(params)
+
+    private suspend fun loadPage(
         params: LoadParams<VideoAggregateCursor>
     ): LoadResult<VideoAggregateCursor, FindroidItem> {
         val key = params.key

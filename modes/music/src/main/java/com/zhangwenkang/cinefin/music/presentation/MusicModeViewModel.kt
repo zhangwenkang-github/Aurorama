@@ -305,6 +305,7 @@ constructor(
 
     data class UiState(
         val loading: Boolean = true,
+        val checkingStartupCache: Boolean = true,
         /** 已发布服务器快照 / 本次本地曲库，或确认服务器返回了有效空曲库。 */
         val libraryLoaded: Boolean = false,
         val playlistsLoaded: Boolean = false,
@@ -1407,6 +1408,11 @@ constructor(
                     it.copy(
                         loading = true,
                         libraryLoaded = false,
+                        checkingStartupCache = true,
+                        songs = emptyList(),
+                        artists = emptyList(),
+                        albums = emptyList(),
+                        playlists = emptyList(),
                         playlistsLoaded = false,
                         refreshing = false,
                         offline = offlineMode,
@@ -1446,10 +1452,23 @@ constructor(
             }
             try {
                 // 曲库与歌单摘要独立加载：歌单命中磁盘摘要后可先上屏，不等待曲库请求或重试。
+                if (firstLoad && !offlineMode) {
+                    val cached = repository.getCachedPlaylists()
+                    if (!libraryRequestGate.isCurrent(request)) return@launch
+                    if (cached != null) {
+                        serverPlaylists = cached
+                        publishPlaylists(summariesLoaded = true)
+                    }
+                }
                 val sources =
                     loadMusicLibrarySources(
                         offline = offlineMode,
-                        forceServerPlaylistRefresh = forceServerPlaylistRefresh,
+                        forceServerPlaylistRefresh = forceServerPlaylistRefresh || firstLoad,
+                        onCacheReadFinished = {
+                            if (libraryRequestGate.isCurrent(request)) {
+                                _uiState.update { it.copy(checkingStartupCache = false) }
+                            }
+                        },
                         loadLibrary = { loadLibraryWithRetry(libraryId, request) },
                         loadOfflineLibrary = {
                             runCatching { loadOfflineLibrary() }

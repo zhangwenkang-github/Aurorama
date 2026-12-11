@@ -15,6 +15,7 @@ import com.zhangwenkang.cinefin.repository.catalog.CatalogHomeQuery
 import com.zhangwenkang.cinefin.repository.catalog.CatalogReadOutcome
 import com.zhangwenkang.cinefin.repository.catalog.CatalogReadPort
 import com.zhangwenkang.cinefin.repository.catalog.CatalogScope
+import com.zhangwenkang.cinefin.repository.refreshBrowsePage
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.settings.domain.models.HomeLibrarySettings
 import com.zhangwenkang.cinefin.utils.BookCoverProvider
@@ -47,6 +48,7 @@ constructor(
     val bookCovers = _bookCovers.asStateFlow()
     private val requestedBookCovers = mutableSetOf<UUID>()
     private var loadedScope: CatalogScope? = null
+    private var loadedOptions: HomeCatalogOptions? = null
 
     /**
      * W64：首页书籍条目（继续阅读 / 最近添加 · 书籍）可见时懒生成封面。
@@ -123,6 +125,10 @@ constructor(
                 key == appPreferences.mediaCatalogScopeRevision.backendName ||
                     key == appPreferences.offlineMode.backendName
             ) {
+                loadedScope = null
+                _state.value = HomeState()
+                _bookCovers.value = emptyMap()
+                requestedBookCovers.clear()
                 loadData()
             }
         }
@@ -145,82 +151,63 @@ constructor(
         Timber.i("Loading catalog home")
         val requestSerial = ++loadSerial
         viewModelScope.launch {
-            /*
-             * 2.0.3-A Bug 8：已有内容且 scope 未变 = 静默刷新。
-             *
-             * 从播放器返回（播放停止上报会让元数据缓存失效）时重新取一次是对的，但**不能**切整页 loading：
-             * 旧实现无条件 `isLoading = true`，首页骨架 / 顶栏 loading 会跟着闪一次，观感就是"整页重新加载"。
-             */
-            val loadingScope = runCatching { catalogReadPort.currentScope() }.getOrNull()
-            val sameScope = loadingScope != null && loadedScope == loadingScope
-            val showFullPageLoading =
-                homeLoadShowsFullPageLoading(
-                    sameScope = sameScope,
-                    hasRenderableContent = _state.value.hasRenderableContent(),
-                )
-            _state.value =
-                if (showFullPageLoading) {
-                    _state.value.copy(isLoading = true, error = null)
-                } else {
-                    _state.value.copy(error = null)
-                }
             try {
                 val scope = catalogReadPort.currentScope()
-                if (scope == null) {
-                    loadedScope = null
-                    if (requestSerial == loadSerial) {
-                        _state.value = _state.value.withoutCatalog().copy(isLoading = false)
-                    }
-                    return@launch
-                }
-                if (loadedScope != scope) {
-                    loadedScope = null
-                    _state.value = _state.value.withoutCatalog()
-                }
-                loadServerName(scope)
-                val options = homeCatalogOptions(appPreferences)
-                val outcome =
-                    catalogReadPort.home(
-                        CatalogHomeQuery(
-                            frozenScope = scope,
-                            includeSuggestions = options.includeSuggestions,
-                            includeContinueWatching = options.includeContinueWatching,
-                            includeContinueReading = options.includeContinueReading,
-                            includeContinueListening = options.includeContinueListening,
-                            includeNextUp = options.includeNextUp,
-                            includeUserViews = options.includeUserViews,
-                            forceRefresh = force,
-                        )
-                    )
                 if (requestSerial != loadSerial) return@launch
-                val currentScope = catalogReadPort.currentScope()
-                when (outcome) {
-                    CatalogReadOutcome.IdentityUnavailable -> {
-                        loadedScope = null
-                        _state.value = _state.value.withoutCatalog()
-                    }
-                    is CatalogReadOutcome.Available -> {
-                        if (
-                            isHomeCatalogResultCurrent(
-                                frozenScope = scope,
-                                snapshotScope = outcome.snapshot.scope,
-                                currentScope = currentScope,
-                            )
-                        ) {
-                            val previous = _state.value
-                            val next = outcome.snapshot.value.toHomeState(previous, options)
-                            /*
-                             * 2.0.3-F1：按条目逐项合并——没变的条目沿用旧实例（卡片身份与网格滚动位置稳定），
-                             * 变过的条目（进度 / 已看 / 收藏 / 标题等）换成新实例，用户数据必须真实反映到首页。
-                             */
-                            _state.value = previous.withMergedContent(next)
-                            loadedScope = scope
-                        } else {
-                            loadedScope = null
-                            _state.value = _state.value.withoutCatalog()
-                        }
+                val options = homeCatalogOptions(appPreferences)
+                val firstEntry =
+                    loadedScope != scope || loadedScope == null || options != loadedOptions
+                if (firstEntry) {
+                    loadedScope = null
+                    _state.value = HomeState()
+                    _bookCovers.value = emptyMap()
+                    requestedBookCovers.clear()
+                }
+                if (scope == null) return@launch
+                val query =
+                    CatalogHomeQuery(
+                        frozenScope = scope,
+                        forceRefresh = force,
+                        includeSuggestions = options.includeSuggestions,
+                        includeContinueWatching = options.includeContinueWatching,
+                        includeContinueReading = options.includeContinueReading,
+                        includeContinueListening = options.includeContinueListening,
+                        includeNextUp = options.includeNextUp,
+                        includeUserViews = options.includeUserViews,
+                    )
+                suspend fun publish(outcome: CatalogReadOutcome<CatalogHomeData>?) {
+                    val current = catalogReadPort.currentScope()
+                    if (requestSerial != loadSerial || current != scope) return
+                    if (
+                        outcome is CatalogReadOutcome.Available && outcome.snapshot.scope == scope
+                    ) {
+                        val previous = _state.value
+                        _state.value =
+                            previous
+                                .withMergedContent(
+                                    outcome.snapshot.value.toHomeState(previous, options)
+                                )
+                                .copy(isLoading = false, error = null)
+                        loadedScope = scope
+                        loadedOptions = options
                     }
                 }
+                if (firstEntry) {
+                    publish(catalogReadPort.cachedHome(query))
+                    if (requestSerial != loadSerial) return@launch
+                    _state.value = _state.value.copy(isLoading = loadedScope == null)
+                }
+                val server = database.getServer(scope.origin.serverId)
+                if (requestSerial != loadSerial || catalogReadPort.currentScope() != scope)
+                    return@launch
+                _state.value = _state.value.copy(server = server, error = null)
+                val outcome =
+                    if (firstEntry || force) {
+                        refreshBrowsePage { catalogReadPort.home(query) }
+                    } else {
+                        catalogReadPort.home(query)
+                    }
+                publish(outcome)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
@@ -228,19 +215,13 @@ constructor(
                     if (loadedScope == null) {
                         _state.value = _state.value.withoutCatalog()
                     }
-                    _state.value = _state.value.copy(error = error)
+                    _state.value = _state.value.copy(error = error.takeIf { loadedScope == null })
                 }
             } finally {
                 if (requestSerial == loadSerial) {
                     _state.value = _state.value.copy(isLoading = false)
                 }
             }
-        }
-    }
-
-    private suspend fun loadServerName(scope: CatalogScope) {
-        database.getServer(scope.origin.serverId)?.let { server ->
-            _state.value = _state.value.copy(server = server)
         }
     }
 

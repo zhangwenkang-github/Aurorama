@@ -18,6 +18,7 @@ import com.zhangwenkang.cinefin.repository.catalog.CatalogReadOutcome
 import com.zhangwenkang.cinefin.repository.catalog.CatalogReadPort
 import com.zhangwenkang.cinefin.repository.catalog.CatalogScope
 import com.zhangwenkang.cinefin.repository.catalog.CatalogSearchQuery
+import com.zhangwenkang.cinefin.repository.readCachedBrowsePage
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -77,6 +78,14 @@ private class DynamicCatalogReadPort(
 
     override suspend fun home(query: CatalogHomeQuery): CatalogReadOutcome<CatalogHomeData> =
         readFrozen(query.frozenScope) { port -> port.home(query) }
+
+    override suspend fun cachedHome(query: CatalogHomeQuery) = readCachedBrowsePage {
+        home(query.copy(forceRefresh = false))
+    }
+
+    override suspend fun cachedLibraries(query: CatalogLibrariesQuery) = readCachedBrowsePage {
+        libraries(query.copy(forceRefresh = false))
+    }
 
     override suspend fun libraries(
         query: CatalogLibrariesQuery

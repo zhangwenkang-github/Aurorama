@@ -73,6 +73,31 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun coldEntryShowsCachedLibrariesBeforeDelayedRefreshAndKeepsThemOnFailure() =
+        runTest(mainDispatcher.scheduler) {
+            val catalog = FakeVideoCatalog(SCOPE)
+            catalog.cached = availableLibraries(SCOPE, listOf(library("cached")))
+            val gate = CompletableDeferred<Unit>()
+            catalog.libraryResult = {
+                gate.await()
+                throw java.io.IOException("offline")
+            }
+            val vm = installViewModel(newViewModel(catalog))
+            vm.load()
+            runCurrent()
+            assertEquals(listOf("cached"), vm.state.value.libraries.map { it.name })
+            assertFalse(vm.state.value.isLoading)
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf("cached"), vm.state.value.libraries.map { it.name })
+            assertNull(vm.state.value.error)
+            catalog.libraryResult = { availableLibraries(SCOPE, emptyList()) }
+            vm.refresh()
+            advanceUntilIdle()
+            assertTrue(vm.state.value.libraries.isEmpty())
+        }
+
+    @Test
     fun `video libraries and aggregation use the canonical scope`() =
         runTest(mainDispatcher.scheduler) {
             val catalog = FakeVideoCatalog(SCOPE)
@@ -420,6 +445,10 @@ class VideoViewModelTest {
         )
 
     private class FakeVideoCatalog(var scope: CatalogScope?) : CatalogReadPort {
+        var cached: CatalogReadOutcome<List<FindroidCollection>>? = null
+
+        override suspend fun cachedLibraries(query: CatalogLibrariesQuery) = cached
+
         var libraryCalls = 0
         var lastLibraryQuery: CatalogLibrariesQuery? = null
         var libraryResult:

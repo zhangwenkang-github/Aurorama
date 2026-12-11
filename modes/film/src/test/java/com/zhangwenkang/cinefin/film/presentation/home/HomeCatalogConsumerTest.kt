@@ -46,6 +46,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeCatalogConsumerTest {
+
+    @Test
+    fun coldEntryDisplaysCachedHomeUntilTheCurrentResponseArrives() = runBlocking {
+        val catalog = HomeCatalogPort(SCOPE)
+        catalog.cached = available(SCOPE, CatalogHomeData(views = listOf(view("cached"))))
+        val gate = CompletableDeferred<Unit>()
+        catalog.homeResult = {
+            gate.await()
+            available(SCOPE, CatalogHomeData(views = listOf(view("updated"))))
+        }
+        val vm =
+            installViewModel(
+                HomeViewModel(catalog, appPreferences(), database(), bookCoverProvider())
+                    .withUnconfinedViewModelScope()
+            )
+        vm.loadData()
+        assertEquals(listOf("cached"), vm.state.value.views.map { it.view.name })
+        assertFalse(vm.state.value.isLoading)
+        gate.complete(Unit)
+        assertEquals(listOf("updated"), vm.state.value.views.map { it.view.name })
+        catalog.homeResult = { throw java.io.IOException("offline") }
+        vm.loadData()
+        assertEquals(listOf("updated"), vm.state.value.views.map { it.view.name })
+        catalog.homeResult = { available(SCOPE, CatalogHomeData()) }
+        vm.loadData(force = true)
+        assertTrue(vm.state.value.views.isEmpty())
+    }
+
     private var viewModelStore: ViewModelStore? = null
 
     @After
@@ -524,6 +552,9 @@ class HomeCatalogConsumerTest {
         var scopeFailure: CancellationException? = null,
     ) : CatalogReadPort {
         var homeCalls = 0
+        var cached: CatalogReadOutcome<CatalogHomeData>? = null
+
+        override suspend fun cachedHome(query: CatalogHomeQuery) = cached
 
         var homeResult: suspend (CatalogHomeQuery) -> CatalogReadOutcome<CatalogHomeData> = {
             HOME_UNAVAILABLE

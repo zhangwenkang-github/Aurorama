@@ -204,12 +204,13 @@ fun LibraryScreen(
     // W59：书籍封面自动生成结果（itemId → 本地绝对路径）。
     val bookCovers by viewModel.bookCovers.collectAsStateWithLifecycle()
 
-    LaunchedEffect(true) {
+    LaunchedEffect(libraryId, libraryType, initialSortBy, initialSortOrder) {
         viewModel.setup(
             parentId = libraryId,
             libraryType = libraryType,
             initialSortBy = initialSortBy,
             initialSortOrder = initialSortOrder,
+            bookshelfEntry = bookshelfPresentation,
         )
         // W69：缓存优先——ViewModel 自己判断"已有一份分页列表且 TTL 内"就直接复用，
         // 进入页面 / 从详情返回都不会重建 Pager（列表不闪空、骨架不盖海报）。
@@ -891,20 +892,28 @@ private fun LibraryScreenLayout(
                 }
             }
 
-            ErrorGroup(
-                loadStates = items.loadState,
-                onRefresh = { items.refresh() },
-                modifier =
-                    Modifier.align(Alignment.TopCenter)
-                        .padding(horizontal = paddingStart)
-                        .padding(top = CinefinSpacing.Space2),
+            if (
+                !(bookshelfPresentation &&
+                    browseFrame.usesRetainedItems &&
+                    items.loadState.refresh is LoadState.Error)
             )
+                ErrorGroup(
+                    loadStates = items.loadState,
+                    onRefresh = { items.refresh() },
+                    modifier =
+                        Modifier.align(Alignment.TopCenter)
+                            .padding(horizontal = paddingStart)
+                            .padding(top = CinefinSpacing.Space2),
+                )
 
             // 空库不再是一块空白：加载完成且 0 条时给空态（书架解析到空壳书库时也走这里）
             val isEmpty =
                 when {
                     isTagTab -> !state.tabLoading && state.tabError == null && state.tags.isEmpty()
-                    state.tab == LibraryTab.Library -> !state.isLoading && browseFrame.showEmpty
+                    state.tab == LibraryTab.Library ->
+                        !state.isLoading &&
+                            browseFrame.showEmpty &&
+                            (!bookshelfPresentation || state.startupCacheChecked)
                     else -> !state.tabLoading && state.tabError == null && tabItems.isEmpty()
                 }
             if (isEmpty) {
@@ -929,7 +938,9 @@ private fun LibraryScreenLayout(
             val showSkeleton =
                 when {
                     isTagTab -> state.tabLoading
-                    state.tab == LibraryTab.Library -> browseFrame.showSkeleton
+                    state.tab == LibraryTab.Library ->
+                        browseFrame.showSkeleton &&
+                            (!bookshelfPresentation || state.startupCacheChecked)
                     else -> state.tabLoading
                 }
             LumenSkeletonOverlay(visible = showSkeleton) {

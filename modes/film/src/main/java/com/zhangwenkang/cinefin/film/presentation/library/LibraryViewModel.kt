@@ -14,6 +14,7 @@ import com.zhangwenkang.cinefin.repository.MediaCatalogScope
 import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.repository.MetadataCacheRules
 import com.zhangwenkang.cinefin.repository.MetadataPreloader
+import com.zhangwenkang.cinefin.repository.readCachedBrowsePage
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.utils.BookCoverProvider
 import com.zhangwenkang.cinefin.utils.BookCoverRules
@@ -72,6 +73,9 @@ constructor(
 
     /** W69：最近一次成功换入分页列表的时间（epoch ms）；TTL 内重进页面不重建 Pager。 */
     private var itemsLoadedAtMs: Long = 0L
+    private var loadSerial = 0L
+    private var bookshelfEntry = false
+    private var setupScope: MediaCatalogScope? = null
 
     /** W69b：本 ViewModel 例的预取来源键（页面销毁时只取消自己的在途预取）。 */
     private val prefetchSource = "library-${hashCode()}"
@@ -84,14 +88,23 @@ constructor(
         libraryType: CollectionType,
         initialSortBy: SortBy? = null,
         initialSortOrder: SortOrder? = null,
+        bookshelfEntry: Boolean = false,
     ) {
+        val scope = catalogSession.currentScope()
+        this.bookshelfEntry = bookshelfEntry
         if (
             ::parentId.isInitialized &&
-                (this.parentId != parentId || this.libraryType != libraryType)
+                (this.parentId != parentId ||
+                    this.libraryType != libraryType ||
+                    setupScope != scope)
         ) {
             retainedContent.clear()
             retainedScope = null
+            itemsLoadedAtMs = 0
+            loadSerial++
+            _state.value = LibraryState()
         }
+        setupScope = scope
         this.parentId = parentId
         this.libraryType = libraryType
         this.initialSortBy = initialSortBy
@@ -234,32 +247,61 @@ constructor(
             }
             return
         }
-        if (force) jellyfinRepository.invalidateMetadataCache()
-
+        if (force && !bookshelfEntry) jellyfinRepository.invalidateMetadataCache()
+        val serial = ++loadSerial
+        val scope = setupScope
+        val parent = parentId
+        fun current() = serial == loadSerial && scope == catalogSession.currentScope()
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
-
             initSorting()
-
+            val by = activeSortBy()
+            val order = activeSortOrder()
+            val filters = libraryFilterItemFilters(_state.value.filter)
+            val genres = _state.value.genre?.let { listOf(it) }
+            val studios = _state.value.studio?.let { listOf(it) }
             try {
+                if (bookshelfEntry && scope != null && retainedContent.items.value.isEmpty()) {
+                    val cached = readCachedBrowsePage {
+                        jellyfinRepository.getItems(
+                            parent,
+                            itemType,
+                            recursive,
+                            by,
+                            order,
+                            0,
+                            ItemsPagingSource.INITIAL_LOAD_SIZE,
+                            filters,
+                            genres,
+                            studios,
+                        )
+                    }
+                    if (!current()) return@launch
+                    if (cached != null) rememberVisibleItems(cached)
+                }
                 val items =
                     jellyfinRepository
                         .getItemsPaging(
-                            parentId = parentId,
+                            parentId = parent,
                             includeTypes = itemType,
                             recursive = recursive,
-                            sortBy = activeSortBy(),
-                            sortOrder = activeSortOrder(),
-                            filters = libraryFilterItemFilters(_state.value.filter),
-                            genres = _state.value.genre?.let { listOf(it) },
-                            studios = _state.value.studio?.let { listOf(it) },
+                            sortBy = by,
+                            sortOrder = order,
+                            filters = filters,
+                            genres = genres,
+                            studios = studios,
+                            refreshFromServer = bookshelfEntry,
                         )
                         .cachedIn(viewModelScope)
-                _state.update { it.copy(items = items, isLoading = false) }
+                if (!current()) return@launch
+                _state.update {
+                    it.copy(items = items, isLoading = false, startupCacheChecked = true)
+                }
                 itemsLoadedAtMs = System.currentTimeMillis()
                 prefetchNextPage(itemType = itemType, recursive = recursive)
             } catch (e: Exception) {
-                _state.update { it.copy(error = e, isLoading = false) }
+                if (!current()) return@launch
+                _state.update { it.copy(error = e, isLoading = false, startupCacheChecked = true) }
             }
 
             loadCount()

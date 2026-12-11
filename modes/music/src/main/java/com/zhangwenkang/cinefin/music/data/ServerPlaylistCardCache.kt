@@ -54,6 +54,15 @@ internal class ServerPlaylistCardCache(
     private val locks = ConcurrentHashMap<ScopedKey, Any>()
     private val versions = ConcurrentHashMap<ScopedKey, AtomicLong>()
 
+    fun cached(namespace: MetadataNamespace, key: String): List<CachedPlaylistCard>? {
+        val scoped = ScopedKey(namespace, key)
+        return synchronized(lockFor(scoped)) {
+            (memory[scoped]
+                    ?: readSnapshot(namespace, key, Long.MAX_VALUE)?.also { memory[scoped] = it })
+                ?.cards
+        }
+    }
+
     suspend fun load(
         namespace: MetadataNamespace,
         key: String,

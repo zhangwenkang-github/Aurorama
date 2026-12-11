@@ -125,6 +125,12 @@ interface CatalogReadPort {
     suspend fun home(query: CatalogHomeQuery): CatalogReadOutcome<CatalogHomeData> =
         CatalogReadOutcome.IdentityUnavailable
 
+    suspend fun cachedHome(query: CatalogHomeQuery): CatalogReadOutcome<CatalogHomeData>? = null
+
+    suspend fun cachedLibraries(
+        query: CatalogLibrariesQuery
+    ): CatalogReadOutcome<List<FindroidCollection>>? = null
+
     suspend fun libraries(
         query: CatalogLibrariesQuery
     ): CatalogReadOutcome<List<FindroidCollection>> = CatalogReadOutcome.IdentityUnavailable

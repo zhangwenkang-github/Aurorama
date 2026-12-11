@@ -19,6 +19,22 @@ import org.junit.Test
 class MetadataSnapshotSwrTest {
 
     @Test
+    fun pagePublishesDiskBeforeNetworkAndKeepsSnapshotOnFailure() = runBlocking {
+        withSwr { fixture ->
+            fixture.seedSnapshot("views", "old", fixture.now)
+            assertNull(readCachedBrowsePage { fixture.read("missing") { error("network") } })
+            assertEquals("old", readCachedBrowsePage { fixture.read("views") { error("network") } })
+            val result = runCatching {
+                refreshBrowsePage { fixture.read("views") { throw IOException("offline") } }
+            }
+            assertTrue(result.exceptionOrNull() is IOException)
+            assertEquals("old", readCachedBrowsePage { fixture.read("views") { error("network") } })
+            assertEquals("new", refreshBrowsePage { fixture.read("views") { "new" } })
+            assertEquals("new", readCachedBrowsePage { fixture.read("views") { error("network") } })
+        }
+    }
+
+    @Test
     fun `disk hit returns stale value before background refresh completes`() = runBlocking {
         withSwr { fixture ->
             fixture.seedSnapshot("views", "old", fixture.now - 11 * 60 * 1000L)

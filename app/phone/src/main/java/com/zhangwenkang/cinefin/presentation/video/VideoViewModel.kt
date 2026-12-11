@@ -7,6 +7,7 @@ import androidx.paging.InvalidatingPagingSourceFactory
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
+import androidx.paging.PagingSource
 import androidx.paging.cachedIn
 import com.zhangwenkang.cinefin.film.presentation.detail.ReturnContentSnapshot
 import com.zhangwenkang.cinefin.models.FindroidCollection
@@ -17,6 +18,8 @@ import com.zhangwenkang.cinefin.repository.MediaCatalogScope
 import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.repository.MetadataCacheRules
 import com.zhangwenkang.cinefin.repository.catalog.*
+import com.zhangwenkang.cinefin.repository.readCachedBrowsePage
+import com.zhangwenkang.cinefin.repository.refreshBrowsePage
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.settings.domain.models.VideoDisplayMode
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -141,7 +144,10 @@ private constructor(
         when (key) {
             appPreferences.uiVideoDisplayMode.backendName,
             appPreferences.uiVideoLibraryId.backendName -> applyCurrentSelection()
-            appPreferences.mediaCatalogScopeRevision.backendName -> load()
+            appPreferences.mediaCatalogScopeRevision.backendName -> {
+                clearCatalog()
+                load()
+            }
         }
     }
 
@@ -198,7 +204,7 @@ private constructor(
                     libraries = if (scopeChanged) emptyList() else current.libraries,
                     selectedLibraryId = if (scopeChanged) null else current.selectedLibraryId,
                     temporaryLibrary = if (scopeChanged) null else current.temporaryLibrary,
-                    isLoading = scopeChanged || !current.loaded,
+                    isLoading = false,
                     loaded = if (scopeChanged) false else current.loaded,
                     error = null,
                     displayMode = readDisplayMode(),
@@ -207,13 +213,69 @@ private constructor(
                     loadedAtMs = if (scopeChanged) 0L else current.loadedAtMs,
                 )
             try {
-                val outcome =
-                    catalogReadPort.libraries(
-                        CatalogLibrariesQuery(
-                            frozenScope = scope,
-                            forceRefresh = force,
+                val hydrate = scopeChanged || !sameTemporaryLibrary || !current.loaded
+                val query = CatalogLibrariesQuery(frozenScope = scope, forceRefresh = force)
+                if (hydrate) {
+                    val cached =
+                        catalogReadPort.cachedLibraries(query) as? CatalogReadOutcome.Available
+                    if (!isCurrentVideoLoad(request, loadSerial, catalogReadPort.currentScope()))
+                        return@launch
+                    if (cached?.snapshot?.scope == scope) {
+                        val all = pickVideoLibraries(cached.snapshot.value)
+                        val selected =
+                            resolveVideoLibrariesForMode(
+                                readDisplayMode(),
+                                all,
+                                readStoredLibraryId(),
+                            )
+                        val temporary = all.firstOrNull { it.id.toString() == temporaryLibraryId }
+                        val visible =
+                            if (temporaryLibraryId != null) listOfNotNull(temporary)
+                            else selected.visible
+                        val rows =
+                            if (
+                                temporary != null ||
+                                    readDisplayMode() == VideoDisplayMode.Aggregated
+                            ) {
+                                val paging =
+                                    VideoAggregatePagingSource(
+                                        catalogReadPort,
+                                        scope,
+                                        visible.map { it.id },
+                                    )
+                                val page = readCachedBrowsePage {
+                                    paging.load(
+                                        PagingSource.LoadParams.Refresh(
+                                            null,
+                                            AGGREGATE_PAGE_SIZE * 3,
+                                            false,
+                                        )
+                                    )
+                                }
+                                (page as? PagingSource.LoadResult.Page)?.data.orEmpty()
+                            } else emptyList()
+                        if (
+                            !isCurrentVideoLoad(request, loadSerial, catalogReadPort.currentScope())
                         )
-                    )
+                            return@launch
+                        rememberVisibleItems(rows)
+                        _state.value =
+                            _state.value.copy(
+                                allLibraries = all,
+                                libraries = visible,
+                                selectedLibraryId = selected.selectedId,
+                                temporaryLibrary = temporary,
+                                loaded = true,
+                                aggregateItems = flowOf(PagingData.from(rows)),
+                            )
+                        loadedMarker = VideoLoadedMarker(scope, cached.snapshot.contentGeneration)
+                    } else {
+                        _state.value = _state.value.copy(isLoading = true)
+                    }
+                }
+                val outcome =
+                    if (hydrate || force) refreshBrowsePage { catalogReadPort.libraries(query) }
+                    else catalogReadPort.libraries(query)
                 if (!isCurrentVideoLoad(request, loadSerial, catalogReadPort.currentScope())) {
                     return@launch
                 }
@@ -238,16 +300,17 @@ private constructor(
                         }
                         val nowMs = System.currentTimeMillis()
                         if (
-                            shouldReuseVideoCache(
-                                cachedMarker = loadedMarker,
-                                requestedScope = scope,
-                                requestedContentGeneration = outcome.snapshot.contentGeneration,
-                                loaded = _state.value.loaded,
-                                sameTemporaryLibrary = sameTemporaryLibrary,
-                                force = force,
-                                loadedAtMs = _state.value.loadedAtMs,
-                                nowMs = nowMs,
-                            )
+                            !hydrate &&
+                                shouldReuseVideoCache(
+                                    cachedMarker = loadedMarker,
+                                    requestedScope = scope,
+                                    requestedContentGeneration = outcome.snapshot.contentGeneration,
+                                    loaded = _state.value.loaded,
+                                    sameTemporaryLibrary = sameTemporaryLibrary,
+                                    force = force,
+                                    loadedAtMs = _state.value.loadedAtMs,
+                                    nowMs = nowMs,
+                                )
                         ) {
                             _state.value = _state.value.copy(isLoading = false)
                             return@launch
@@ -270,7 +333,8 @@ private constructor(
                         if (librariesChanged) retainedContent.clear()
                         val aggregateItems =
                             if (
-                                previous.loaded &&
+                                !hydrate &&
+                                    previous.loaded &&
                                     sameTemporaryLibrary &&
                                     previous.libraries.map { it.id } ==
                                         visibleLibraries.map { it.id }
@@ -317,7 +381,10 @@ private constructor(
                     _state.value =
                         _state.value.copy(
                             isLoading = false,
-                            error = throwable.toExceptionOrNull(),
+                            error =
+                                throwable.toExceptionOrNull().takeUnless {
+                                    !force && _state.value.loaded
+                                },
                         )
                 }
             }
@@ -378,7 +445,7 @@ private constructor(
         }
         val libraryIds = libraries.map { it.id }
         val sourceFactory = InvalidatingPagingSourceFactory {
-            VideoAggregatePagingSource(catalogReadPort, scope, libraryIds)
+            VideoAggregatePagingSource(catalogReadPort, scope, libraryIds, refreshFromServer = true)
         }
         aggregateSource = sourceFactory
         return Pager(

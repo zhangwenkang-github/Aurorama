@@ -63,6 +63,7 @@ interface JellyfinRepository {
         filters: List<ItemFilter>? = null,
         genres: List<String>? = null,
         studios: List<String>? = null,
+        refreshFromServer: Boolean = false,
     ): Flow<PagingData<FindroidItem>>
 
     /**

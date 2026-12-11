@@ -43,8 +43,10 @@ internal suspend fun loadMusicLibrarySources(
     onPlaylistsLoaded: (List<MusicPlaylist>) -> Unit,
     loadCachedLibrary: suspend () -> MusicLibrary? = { null },
     onCachedLibraryLoaded: (MusicLibrary) -> Unit = {},
+    onCacheReadFinished: () -> Unit = {},
 ): MusicLibrarySources {
     if (offline) {
+        onCacheReadFinished()
         val library = captureSource(loadOfflineLibrary)
         library.getOrNull()?.let(onLibraryLoaded)
         return MusicLibrarySources(
@@ -59,6 +61,7 @@ internal suspend fun loadMusicLibrarySources(
         captureSource(loadCachedLibrary).getOrNull()?.also { library ->
             onCachedLibraryLoaded(library)
         }
+    onCacheReadFinished()
 
     return supervisorScope {
         val library = async {
@@ -127,6 +130,7 @@ internal fun visibleMusicSongs(
 
 internal fun MusicModeViewModel.UiState.waitingForMusicTab(): Boolean =
     loading &&
+        !checkingStartupCache &&
         detail == null &&
         when (tab) {
             MusicTab.PLAYLISTS -> !playlistsLoaded && playlists.isEmpty()

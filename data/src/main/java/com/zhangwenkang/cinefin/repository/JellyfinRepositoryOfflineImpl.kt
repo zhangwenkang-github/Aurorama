@@ -165,6 +165,7 @@ class JellyfinRepositoryOfflineImpl(
         filters: List<ItemFilter>?,
         genres: List<String>?,
         studios: List<String>?,
+        refreshFromServer: Boolean,
     ): Flow<PagingData<FindroidItem>> {
         TODO("Not yet implemented")
     }

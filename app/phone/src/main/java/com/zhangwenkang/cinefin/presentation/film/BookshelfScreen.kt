@@ -196,6 +196,8 @@ fun BookshelfScreen(
         when (val current = state) {
             is BookshelfState.Ready ->
                 LibraryScreen(
+                    viewModel =
+                        hiltViewModel(key = "bookshelf-${current.scope}-${current.library.id}"),
                     libraryId = current.library.id,
                     libraryName = current.library.name,
                     libraryType = current.library.type,
@@ -405,6 +407,7 @@ private fun BookshelfPlaceholder(
             contentAlignment = Alignment.Center,
         ) {
             when (state) {
+                BookshelfState.CheckingCache -> Unit
                 BookshelfState.Loading -> CircularProgressIndicator(color = colors.onSurfaceVariant)
                 BookshelfState.Empty ->
                     if (headerContent != null) {

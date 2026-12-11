@@ -186,6 +186,8 @@ interface MusicRepository {
     /** 服务器歌单列表；用户主动刷新时 [forceRefresh] 绕过 fresh 摘要。 */
     suspend fun getPlaylists(forceRefresh: Boolean = false): List<MusicPlaylist>
 
+    suspend fun getCachedPlaylists(): List<MusicPlaylist>? = null
+
     /** 歌单内曲目（按服务器返回顺序）。 */
     suspend fun getPlaylistSongs(playlistId: UUID): List<MusicSong>
 
@@ -511,19 +513,32 @@ constructor(
                             }
                     },
                 )
-            val baseUrl = jellyfinRepository.getBaseUrl().trimEnd('/')
-            cards.map { card ->
-                MusicPlaylist(
-                    id = card.id,
-                    name = card.name,
-                    imageUri =
-                        card.imageTag?.let { tag ->
-                            ImageCacheRules.primaryImageUrl(baseUrl, card.id, tag)
-                        },
-                    songCount = card.songCount,
-                )
-            }
+            cards.toPlaylists()
         }
+
+    override suspend fun getCachedPlaylists(): List<MusicPlaylist>? =
+        withContext(Dispatchers.IO) {
+            val namespace = currentNamespace() ?: return@withContext null
+            playlistCardCache
+                .cached(namespace, PLAYLIST_CARD_CACHE_KEY)
+                ?.takeIf { currentNamespace() == namespace }
+                ?.toPlaylists()
+        }
+
+    private fun List<CachedPlaylistCard>.toPlaylists(): List<MusicPlaylist> {
+        val baseUrl = jellyfinRepository.getBaseUrl().trimEnd('/')
+        return map { card ->
+            MusicPlaylist(
+                id = card.id,
+                name = card.name,
+                imageUri =
+                    card.imageTag?.let { tag ->
+                        ImageCacheRules.primaryImageUrl(baseUrl, card.id, tag)
+                    },
+                songCount = card.songCount,
+            )
+        }
+    }
 
     override suspend fun getPlaylistSongs(playlistId: UUID): List<MusicSong> =
         withContext(Dispatchers.IO) {

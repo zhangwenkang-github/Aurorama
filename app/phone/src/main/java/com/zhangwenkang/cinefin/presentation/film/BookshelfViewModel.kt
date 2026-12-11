@@ -9,11 +9,16 @@ import com.zhangwenkang.cinefin.models.FindroidItem
 import com.zhangwenkang.cinefin.presentation.utils.parseStoredLibraryId
 import com.zhangwenkang.cinefin.presentation.utils.storedLibraryIdValue
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogScope
+import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.repository.ReaderRepository
+import com.zhangwenkang.cinefin.repository.readCachedBrowsePage
+import com.zhangwenkang.cinefin.repository.refreshBrowsePage
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -26,11 +31,14 @@ import org.jellyfin.sdk.model.api.BaseItemKind
  * null` → 回退到媒体库总览（两台设备都复现）。 现在书架自己解析：**永远进书架页**，页面内部按「第一个非空的书籍库 → 第一个书籍库 → 空态」三段式收敛， 不再依赖抽屉是否打开过。
  */
 sealed interface BookshelfState {
+    data object CheckingCache : BookshelfState
+
     /** 正在解析服务器上的书籍库。 */
     data object Loading : BookshelfState
 
     /** 命中书籍库：交给库内容页渲染真实书目。 */
-    data class Ready(val library: FindroidCollection) : BookshelfState
+    data class Ready(val library: FindroidCollection, val scope: MediaCatalogScope? = null) :
+        BookshelfState
 
     /** 服务器上没有书籍库（或当前账号看不到）——显示空态，不再跳媒体库。 */
     data object Empty : BookshelfState
@@ -84,8 +92,9 @@ constructor(
     private val repository: JellyfinRepository,
     private val appPreferences: AppPreferences,
     private val readerRepository: ReaderRepository,
+    private val catalogSession: MediaCatalogSession,
 ) : ViewModel() {
-    private val _state = MutableStateFlow<BookshelfState>(BookshelfState.Loading)
+    private val _state = MutableStateFlow<BookshelfState>(BookshelfState.CheckingCache)
     val state = _state.asStateFlow()
 
     /**
@@ -102,9 +111,16 @@ constructor(
 
     /** 已加载的库键（null = 默认书库）；换库（含侧栏临时库视图）时重新解析。 */
     private var loadedLibraryKey: String? = null
+    private var selectedPreference: String? = null
+    private var loadedScope: MediaCatalogScope? = null
+    private var loadSerial = 0L
 
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == appPreferences.uiBookshelfLibraryId.backendName) {
+        if (
+            key == appPreferences.uiBookshelfLibraryId.backendName ||
+                key == appPreferences.mediaCatalogScopeRevision.backendName ||
+                key == appPreferences.offlineMode.backendName
+        ) {
             // 顶栏 / 客户端设置改「书架媒体库」后即时生效；临时库视图保持路由指定的那个库。
             load(force = true, libraryId = loadedLibraryKey)
         }
@@ -125,34 +141,54 @@ constructor(
 
     /** [libraryId] 非空 = 「临时库视图」（W53 追加）：侧栏点具体书籍库 → 只解析该库（找不到走空态）， 不读「客户端设置 → 书架媒体库」偏好、不写偏好。 */
     fun load(force: Boolean = false, libraryId: String? = null) {
-        if (!force && loadedLibraryKey == libraryId && state.value !is BookshelfState.Loading)
-            return
+        val scope = catalogSession.currentScope()
+        val preference = appPreferences.getValue(appPreferences.uiBookshelfLibraryId)
+        val same =
+            loadSerial > 0 &&
+                loadedScope == scope &&
+                loadedLibraryKey == libraryId &&
+                selectedPreference == preference
+        if (same && !force && state.value !is BookshelfState.Failed) return
+        val request = ++loadSerial
+        loadedScope = scope
         loadedLibraryKey = libraryId
-        viewModelScope.launch {
-            _state.value = BookshelfState.Loading
-            val resolved = runCatching {
-                val libraries = repository.getLibraries()
-                val selection =
-                    resolveBookshelfLibrarySelection(
-                        libraries = libraries,
-                        storedId = appPreferences.getValue(appPreferences.uiBookshelfLibraryId),
-                    )
-                _librarySelection.value = selection
-                resolveBooksLibrary(
-                    libraries = libraries,
-                    temporaryLibraryId = libraryId,
-                    preferredLibraryId = selection.selectedId,
-                )
-            }
+        selectedPreference = preference
+        if (!same) {
+            _state.value = BookshelfState.CheckingCache
+            _extras.value = BookshelfExtras()
+            _librarySelection.value = BookshelfLibrarySelection(null)
+        }
+        fun current() = request == loadSerial && catalogSession.currentScope() == scope
+        suspend fun resolve(): Pair<BookshelfLibrarySelection, FindroidCollection?> {
+            val libraries = repository.getLibraries()
+            val selection = resolveBookshelfLibrarySelection(libraries, preference)
+            return selection to resolveBooksLibrary(libraries, libraryId, selection.selectedId)
+        }
+        fun publish(result: Pair<BookshelfLibrarySelection, FindroidCollection?>) {
+            _librarySelection.value = result.first
             _state.value =
-                resolved.fold(
-                    onSuccess = { library ->
-                        library?.let { BookshelfState.Ready(it) } ?: BookshelfState.Empty
-                    },
-                    onFailure = { BookshelfState.Failed(it) },
-                )
-            // 增强数据不阻塞主状态：解析失败也照常刷新（本地书架 + 最近阅读与服务器无关的部分仍可用）。
-            loadShelfExtras(resolved.getOrNull())
+                result.second?.let { BookshelfState.Ready(it, scope) } ?: BookshelfState.Empty
+        }
+        viewModelScope.launch {
+            try {
+                if (!same && scope != null) {
+                    val cached = readCachedBrowsePage { resolve() }
+                    if (!current()) return@launch
+                    if (cached != null) publish(cached) else _state.value = BookshelfState.Loading
+                }
+                val fresh = refreshBrowsePage { resolve() }
+                if (!current()) return@launch
+                publish(fresh)
+                loadShelfExtras(fresh.second)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (!current()) return@launch
+                if (_state.value !is BookshelfState.Ready && _state.value != BookshelfState.Empty) {
+                    _state.value = BookshelfState.Failed(error)
+                }
+                loadShelfExtras((_state.value as? BookshelfState.Ready)?.library)
+            }
         }
     }
 
@@ -162,6 +198,8 @@ constructor(
      * [library] 为空（无书籍库）时仍读取本地书架与最近阅读（本地书不依赖服务器）。
      */
     private suspend fun loadShelfExtras(library: FindroidCollection?) {
+        val request = loadSerial
+        val scope = loadedScope
         val hiddenIds = appPreferences.getValue(appPreferences.readerShelfHiddenIds)
         val localBooks =
             LocalShelfRegistry.decode(appPreferences.getValue(appPreferences.readerLocalShelf))
@@ -190,6 +228,7 @@ constructor(
                     bookshelfProgressPercent(item.progression)?.let { item.itemId to it }
                 }
                 .toMap()
+        if (request != loadSerial || catalogSession.currentScope() != scope) return
         _extras.value =
             BookshelfExtras(
                 recent =
