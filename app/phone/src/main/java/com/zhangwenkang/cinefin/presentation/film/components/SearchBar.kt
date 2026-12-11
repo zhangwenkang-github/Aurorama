@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -257,18 +258,25 @@ fun FilmSearchBar(
                     }
                 }
             } else {
-                Text(
-                    text = stringResource(FilmR.string.search_current_library, libraryName),
-                    color = LocalCinefinColors.current.onSurfaceVariant,
-                    style = CinefinType.LabelMedium,
+                Box(
                     modifier =
-                        Modifier.padding(
-                            start = safePadding.start + pageGutter,
-                            top = pageGutter,
-                            end = safePadding.end + pageGutter,
-                            bottom = CinefinSpacing.Space2,
-                        ),
-                )
+                        Modifier.fillMaxWidth()
+                            .padding(
+                                start = safePadding.start + pageGutter,
+                                top = pageGutter,
+                                end = safePadding.end + pageGutter,
+                            )
+                            .heightIn(min = 48.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = stringResource(FilmR.string.search_current_library, libraryName),
+                        color = LocalCinefinColors.current.onSurfaceVariant,
+                        style = CinefinType.BodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyVerticalGrid(
