@@ -9,6 +9,21 @@ import org.junit.Test
 
 /** W59 书籍封面计划 / 格式嗅探 / EPUB 封面定位（纯函数）。 */
 class BookCoverRulesTest {
+    @org.junit.Test
+    fun generatedCoversAreScopedByServerAndUser() {
+        val id = java.util.UUID.randomUUID()
+        val namespace = com.zhangwenkang.cinefin.repository.MetadataNamespace("server", "user")
+        val key = BookCoverRules.scopedKey(namespace, id)
+        org.junit.Assert.assertEquals(key, BookCoverRules.scopedKey(namespace.copy(), id))
+        org.junit.Assert.assertNotEquals(
+            key,
+            BookCoverRules.scopedKey(namespace.copy(serverId = "other"), id),
+        )
+        org.junit.Assert.assertNotEquals(
+            key,
+            BookCoverRules.scopedKey(namespace.copy(userId = "other"), id),
+        )
+    }
 
     @Test
     fun `文件头嗅探 PDF 与 ZIP`() {

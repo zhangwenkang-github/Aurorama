@@ -206,19 +206,25 @@ constructor(
         val progress = runCatching {
             readerRepository.listReadingProgress(limit = BOOKSHELF_PROGRESS_LIMIT)
         }
-            .getOrDefault(emptyList())
+            .getOrElse { error ->
+                if (error is CancellationException) throw error
+                return
+            }
         val serverItems =
             library
                 ?.let { books ->
                     runCatching {
-                            repository.getItems(
-                                parentId = books.id,
-                                includeTypes = listOf(BaseItemKind.BOOK),
-                                recursive = true,
-                                limit = BOOKSHELF_SERVER_BOOK_LIMIT,
-                            )
+                        repository.getItems(
+                            parentId = books.id,
+                            includeTypes = listOf(BaseItemKind.BOOK),
+                            recursive = true,
+                            limit = BOOKSHELF_SERVER_BOOK_LIMIT,
+                        )
+                    }
+                        .getOrElse { error ->
+                            if (error is CancellationException) throw error
+                            return
                         }
-                        .getOrDefault(emptyList())
                 }
                 .orEmpty()
         val serverBooks = serverItems.map { it.toShelfServerBook() }

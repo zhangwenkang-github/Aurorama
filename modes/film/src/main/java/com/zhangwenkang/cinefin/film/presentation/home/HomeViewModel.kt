@@ -77,9 +77,10 @@ constructor(
             BookCoverRules.CoverSource.GENERATE -> Unit
         }
         if (!requestedBookCovers.add(itemId)) return
+        val scope = loadedScope
         viewModelScope.launch {
             val path = bookCoverProvider.ensureCover(itemId, serverImageUrl, bookIsPdf = bookIsPdf)
-            publishBookCover(itemId, path)
+            if (loadedScope == scope) publishBookCover(itemId, path)
         }
     }
 
@@ -100,6 +101,7 @@ constructor(
             )
         if (plan != BookCoverRules.CoverSource.GENERATE) return
         if (!requestedBookCovers.add(itemId)) return
+        val scope = loadedScope
         viewModelScope.launch {
             val path =
                 bookCoverProvider.ensureCover(
@@ -108,7 +110,7 @@ constructor(
                     serverImageUnavailable = true,
                     bookIsPdf = bookIsPdf,
                 )
-            publishBookCover(itemId, path)
+            if (loadedScope == scope) publishBookCover(itemId, path)
         }
     }
 

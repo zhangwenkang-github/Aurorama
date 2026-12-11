@@ -1,5 +1,6 @@
 package com.zhangwenkang.cinefin.utils
 
+import com.zhangwenkang.cinefin.repository.MetadataNamespace
 import java.io.File
 import java.util.UUID
 
@@ -10,10 +11,15 @@ import java.util.UUID
  * - **服务器图优先**（含下载时落盘的本地副本）；没有图就自动生成（未下载的在线书籍也生成）；
  * - 方案与本地书籍一致：PDF 首页 / CBZ 第一图 / EPUB 封面；
  * - 只通过服务器 **Range 请求**读取文件片段（不整本下载）；
- * - **懒生成**（条目可见时一次）+ 磁盘缓存 `files/book_covers/<itemId>.jpg` + 失败标记
- *   `files/book_covers/<itemId>.fail`（失败后不再重试，UI 回退类型占位图）。
+ * - **懒生成**（条目可见时一次）+ 磁盘缓存 `files/book_covers/<账号与条目组合键>.jpg` + 失败标记
+ *   `files/book_covers/<账号与条目组合键>.fail`（失败后不再重试，UI 回退类型占位图）。
  */
 object BookCoverRules {
+
+    fun scopedKey(namespace: MetadataNamespace, itemId: UUID): UUID =
+        UUID.nameUUIDFromBytes(
+            "${namespace.serverId}|${namespace.userId}|$itemId".toByteArray(Charsets.UTF_8)
+        )
 
     /** 封面缓存目录（`context.filesDir` 下）。 */
     const val CACHE_DIR = "book_covers"
@@ -119,10 +125,10 @@ object BookCoverRules {
 
     fun cacheDir(filesDir: File): File = File(filesDir, CACHE_DIR)
 
-    /** 生成封面缓存：`files/book_covers/<itemId>.jpg`。 */
+    /** 生成封面缓存：`files/book_covers/<账号与条目组合键>.jpg`。 */
     fun cacheFile(filesDir: File, itemId: UUID): File = File(cacheDir(filesDir), "$itemId.jpg")
 
-    /** 失败标记：`files/book_covers/<itemId>.fail`（存在即不再重试）。 */
+    /** 失败标记：`files/book_covers/<账号与条目组合键>.fail`（存在即不再重试）。 */
     fun failureMarker(filesDir: File, itemId: UUID): File = File(cacheDir(filesDir), "$itemId.fail")
 
     /**

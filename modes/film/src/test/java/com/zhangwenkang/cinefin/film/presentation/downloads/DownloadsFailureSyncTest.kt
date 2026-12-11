@@ -936,7 +936,7 @@ class DownloadsFailureSyncTest {
                     repository = repository,
                     readerRepository = readerRepository,
                     offlineMediaRepository = offlineRepository,
-                    bookCoverProvider = bookCoverProvider(context),
+                    bookCoverProvider = bookCoverProvider(context, cacheStore),
                     imageCacheStore = cacheStore,
                 )
             viewModel.actionScopeOverride = scope
@@ -1048,10 +1048,14 @@ class DownloadsFailureSyncTest {
             }
 
         fun writeGeneratedCover(itemId: UUID): File =
-            BookCoverRules.cacheFile(context.filesDir, itemId).apply {
-                parentFile?.mkdirs()
-                writeBytes(byteArrayOf(0x44, 0x55, 0x66))
-            }
+            BookCoverRules.cacheFile(
+                    context.filesDir,
+                    BookCoverRules.scopedKey(requireNotNull(imageNamespace), itemId),
+                )
+                .apply {
+                    parentFile?.mkdirs()
+                    writeBytes(byteArrayOf(0x44, 0x55, 0x66))
+                }
 
         fun entry(itemId: UUID) =
             viewModel.state.value
@@ -1138,7 +1142,10 @@ class DownloadsFailureSyncTest {
             return constructor.newInstance(context, { namespace }) as ImageCacheStore
         }
 
-        fun bookCoverProvider(context: Context): BookCoverProvider {
+        fun bookCoverProvider(
+            context: Context,
+            imageCacheStore: ImageCacheStore,
+        ): BookCoverProvider {
             val unsafeClass = Class.forName("sun.misc.Unsafe")
             val instanceField =
                 unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }
@@ -1153,6 +1160,11 @@ class DownloadsFailureSyncTest {
                 .first { it.type == Context::class.java }
                 .apply { isAccessible = true }
                 .set(provider, context)
+            BookCoverProvider::class
+                .java
+                .getDeclaredField("imageCacheStore")
+                .apply { isAccessible = true }
+                .set(provider, imageCacheStore)
             return provider
         }
 

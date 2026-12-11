@@ -15,7 +15,6 @@ import com.zhangwenkang.cinefin.local.LocalThumbnailRules
 import com.zhangwenkang.cinefin.network.JellyfinAuth
 import com.zhangwenkang.cinefin.network.buildCertificateAwareOkHttpClient
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
-import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -44,7 +43,7 @@ import timber.log.Timber
  * - 没有服务器图时懒生成：PDF 首页 / CBZ 第一图 / EPUB 封面；
  * - 已下载书籍直接读 `files/books/<itemId>.book`；未下载书籍走 `Items/<id>/Download` 的 **HTTP Range**
  *   只读片段（[HttpByteSource]）；
- * - 缓存 `files/book_covers/<itemId>.jpg`，失败写 `.fail` 标记（不再重试，UI 回退类型占位图）。
+ * - 缓存 `files/book_covers/<账号与条目组合键>.jpg`，失败写 `.fail` 标记（不再重试，UI 回退类型占位图）。
  */
 @Singleton
 class BookCoverProvider
@@ -53,7 +52,7 @@ constructor(
     @ApplicationContext private val context: Context,
     private val repository: JellyfinRepository,
     private val jellyfinApi: JellyfinApi,
-    private val catalogSession: MediaCatalogSession,
+    private val imageCacheStore: ImageCacheStore,
 ) {
 
     private val semaphore = Semaphore(BookCoverRules.MAX_CONCURRENT)
@@ -77,11 +76,7 @@ constructor(
     fun cached(itemId: UUID): String? = scopedKey(itemId)?.let(::cachedFile)
 
     private fun scopedKey(itemId: UUID): UUID? =
-        catalogSession.currentScope()?.let { scope ->
-            UUID.nameUUIDFromBytes(
-                "${scope.serverId}|${scope.userId}|$itemId".toByteArray(Charsets.UTF_8)
-            )
-        }
+        imageCacheStore.currentNamespaceOrNull()?.let { BookCoverRules.scopedKey(it, itemId) }
 
     private fun cachedFile(key: UUID): String? =
         BookCoverRules.cacheFile(context.filesDir, key)
@@ -427,7 +422,7 @@ constructor(
         return scaled
     }
 
-    /** 写 `files/book_covers/<itemId>.jpg`（先写 `.tmp` 再改名，避免半截文件被当命中）。 */
+    /** 写 `files/book_covers/<账号与条目组合键>.jpg`（先写 `.tmp` 再改名，避免半截文件被当命中）。 */
     private fun writeCover(itemId: UUID, bitmap: Bitmap): String? = runCatching {
         val dir = BookCoverRules.cacheDir(context.filesDir).apply { mkdirs() }
         val target = BookCoverRules.cacheFile(context.filesDir, itemId)
