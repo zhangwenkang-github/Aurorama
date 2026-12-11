@@ -1571,11 +1571,17 @@ fun NavigationRoot(
             composable<LibraryRoute> { backStackEntry ->
                 val route: LibraryRoute = backStackEntry.toRoute()
                 if (route.libraryType == CollectionType.Music) {
-                    // 兜底：任何残留路由落到音乐库时同样进音乐模式（见 libraryEntryRoute）
+                    // 首页「最新」进入音乐具体库时，仍以源库作为搜索范围。
                     MusicModeScreen(
                         theme = musicTheme,
                         onOpenDrawer = openDrawer,
-                        onSearchClick = openMusicSearch,
+                        onSearchClick = {
+                            openLibrarySearch(
+                                route.libraryId,
+                                route.libraryName,
+                                CollectionType.Music,
+                            )
+                        },
                     )
                 } else {
                     // 库内容页按域确立内容域：书籍库属阅读域，影视类库属影视域
