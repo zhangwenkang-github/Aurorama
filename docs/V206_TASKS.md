@@ -4,7 +4,7 @@
 
 **2026-12-11 · 当前签名 `68886d8e`（2.0.6（13））。** 双机覆盖并核对 ARM64 SHA-256 `397643EEEB431FC68B27C686E0A60D26277F3DC6F81924C32D489F146A8C411E`。PC-06 Pad 同片 Exo 2.004 秒切到 mpv 2.125 秒后 PGS 上屏，从 7.00 秒定位回 2.375 秒也上屏。mpv 竖屏 HLS 主次都在视频区，下方进度条无遮挡。Libre Debug、全仓格式、player/local、手机播放器和字幕定向、独立网格套件、JNI 与 Graphify 通过。[字幕红绿验收](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC06-Pad/SUMMARY.md) · [签名清单](F:/Develop/code_data/qa/aurorama-v206/68886d8e/candidate-manifest.json)
 
-**2026-12-11 · PC-07 及其他发布门。** `25e88578` 在 K60 恢复旧包写入的 Bengali 和 Afar，验证两项即时及冷启回显，实播自动选中非默认孟加拉语音轨与 Afar 字幕。186 项全部经双首选存取回归。当前签名 K60 的 PC-08 跨服录像共取 182 帧，样本未见旧库封面，B 目录可读。PC-10 Pad 外部应用获得长期焦点后原曲暂停于 226.693 秒，退出后点一次播放，同曲推进到 231.222 秒。两机回生产首页，无测试会话或夹具。M05 横屏、耳机切换和整机断网及换网待补。接续复核时两机在线，机内哈希与签名清单一致，无反向映射或播放活动。Pad 前台仍为 Aurorama，竖屏 1600×2560，等待用户横放及约定耳机和网络测试时点。现有证据目录仍缺 N01 指定时窗服务端日志。GitHub 只读预检未连通，默认入口返回代理 407，显式本机代理及直连未完成 TLS。远端 master 和 tag 待重新核对，R01 保持 `NOT_RUN`。[语言码](F:/Develop/code_data/qa/aurorama-v206/PC07-legacy-language-20261211/SUMMARY.md) · [跨服逐帧](F:/Develop/code_data/qa/aurorama-v206/PC08-cross-server-frames-20261211/SUMMARY.md) · [焦点与恢复](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC10-Pad-AudioFocus/SUMMARY.md)
+**2026-12-11 · PC-07 及其他发布门。** `25e88578` 在 K60 恢复旧包写入的 Bengali 和 Afar，验证两项即时及冷启回显，实播自动选中非默认孟加拉语音轨与 Afar 字幕。186 项全部经双首选存取回归。当前签名 K60 的 PC-08 跨服录像共取 182 帧，样本未见旧库封面，B 目录可读。PC-10 Pad 外部应用获得长期焦点后原曲暂停于 226.693 秒，退出后点一次播放，同曲推进到 231.222 秒。两机回生产首页，无测试会话或夹具。M05 Pad 横屏已通过。已复核两机机内哈希，Pad 恢复原自动旋转并已回到竖屏生产首页，无反向映射或播放活动。下一步是与用户同步耳机和整机断网、恢复及换网时点。现有证据目录仍缺 N01 指定时窗服务端日志。GitHub 只读预检未连通，默认入口返回代理 407，显式本机代理及直连未完成 TLS。远端 master 和 tag 待重新核对，R01 保持 `NOT_RUN`。[语言码](F:/Develop/code_data/qa/aurorama-v206/PC07-legacy-language-20261211/SUMMARY.md) · [跨服逐帧](F:/Develop/code_data/qa/aurorama-v206/PC08-cross-server-frames-20261211/SUMMARY.md) · [焦点与恢复](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC10-Pad-AudioFocus/SUMMARY.md)
 
 **2026-12-11 · PC-07 范围已确认。** 用户明确要求旧字幕和音轨语言码随 2.0.6 修复。先复现明确语言码被丢弃、被短关键词误匹配和设置反查错项，修正共享匹配、优先级读写和设置回显。核对旧数据、全部可见选项、两个首选项的保存与回显及真实轨道选择。沿用自由文本规则。[旧候选 186 项审计](F:/Develop/code_data/qa/aurorama-v206/f302f784/R01-PC01-PC08-PC09-20261211/pc07-language-compiled.tsv) · [审计结论](F:/Develop/code_data/qa/aurorama-v206/f302f784/R01-PC01-PC08-PC09-20261211/SUMMARY.md)
 
@@ -14,7 +14,7 @@
 
 **2026-12-11 · 较早签名候选 `f302f784`（2.0.6（13））。** ARM64 SHA-256 `AFE9084EFB82557B83A6A599B2A2092D52B49AB9F5714D700CF43B995E5AB815`，通用包、签名证书、JNI、Libre Debug、全仓格式和新增定向 UI 回归已核对。双机覆盖安装且机内哈希一致，均已停播归还原生产首页。本轮临时服务器与反向转发已撤。R01 仍是 `NOT_RUN`。[候选清单](F:/Develop/code_data/qa/aurorama-v206/f302f784/signed-20261211/candidate-manifest.json) · [设备末态](F:/Develop/code_data/qa/aurorama-v206/f302f784/PC07-fix-device-20261211/FINAL-STATE.json)
 
-**M05 和 PC-10。** `bea4c3df` 通过 K60 竖屏对图、双机原文／双语、预览与切页、设置、收起与实播。Pad 竖屏通过长标题与音频验证，横屏定稿的右栏和控制区待设备横放复验。Pad 在熄屏时同曲从 23.303 推进到 29.462 秒，音轨为 started。M05 已有本地 music 574、settings 12、手机／Pad 尺寸 UI 8 项证据，`f302f784` 的生产代码差异限于客户端设置单选回调。[手机定稿](F:/Develop/code_data/qa/aurorama-v206/M05-20261210/approved/m05-phone-approved.png) · [Pad 定稿](F:/Develop/code_data/qa/aurorama-v206/M05-20261210/approved/m05-pad-landscape-approved.png) · [本地门禁](F:/Develop/code_data/qa/aurorama-v206/M05-20261210/m05-code-gates.json) · [M05 和音乐实证](F:/Develop/code_data/qa/aurorama-v206/bea4c3df/M05-device-20261211/SUMMARY.md)
+**M05 和 PC-10。** `bea4c3df` 通过 K60 竖屏对图、双机原文／双语、预览与切页、设置、收起与实播。Pad 竖屏通过长标题与音频验证。`68886d8e` Pad 横屏已验歌曲页右栏 8 组完整双语、点预览进入居中歌词页、进度与五键分离和暂停继续。长歌手名显示省略号。Pad 在熄屏时同曲从 23.303 推进到 29.462 秒，音轨为 started。M05 已有本地 music 574、settings 12、手机／Pad 尺寸 UI 8 项证据，`f302f784` 的生产代码差异限于客户端设置单选回调。[手机定稿](F:/Develop/code_data/qa/aurorama-v206/M05-20261210/approved/m05-phone-approved.png) · [Pad 定稿](F:/Develop/code_data/qa/aurorama-v206/M05-20261210/approved/m05-pad-landscape-approved.png) · [本地门禁](F:/Develop/code_data/qa/aurorama-v206/M05-20261210/m05-code-gates.json) · [M05 竖屏和音乐实证](F:/Develop/code_data/qa/aurorama-v206/bea4c3df/M05-device-20261211/SUMMARY.md) · [Pad 横屏实证](F:/Develop/code_data/qa/aurorama-v206/68886d8e/M05-Pad-Landscape-20261211/SUMMARY.md)
 
 **PC-07 和 PC-03。** `bea4c3df` 的 K60 窄版已验主次字幕和同位延迟、颜色即时及重进保留。偏好字幕语言原页滞后已在 `f302f784` 修复，K60 切日语当即更新且重进保留，随后恢复繁体中文。旧语言列表仍有 Afar 之类匹配器不支持的项，Afar 实测回落简体。此前 Pad 字幕设置证据继续有效。K60 Exo 夹具 A 集系统定位后同集实进至 26.199、30.856 秒，片内标记同步推进并返回原详情。[K60 窄版、系统定位与首差](F:/Develop/code_data/qa/aurorama-v206/bea4c3df/R01-PC07-K60-20261211/SUMMARY.md) · [修前、修后及语言兼容边界](F:/Develop/code_data/qa/aurorama-v206/f302f784/PC07-fix-device-20261211/SUMMARY.md)
 
@@ -62,7 +62,7 @@ Pad 同源原文件直放的慢轮在前 30 秒只读到 2.13 MB，健康轮为 
 | S02 · 已保存账号重新登录 | Pad 签名包真实 401 后入口可用，预填原账号、空密码夹具重登成功，原生产账号保留 | 区分凭据缺失与被拒绝，按原账号就地重新登录 |
 | V02 · 视频主页下拉刷新 | K60 正确夹具下的库卡和聚合均发起真实 Items 查询，并显示新库名；Pad 原夹具触发查询已验 | 默认库卡和聚合网格下拉实际刷新，旧内容可继续看 |
 | N01 · Pad 间歇超时与速度差 | 同集详情缓存缺陷已修，K60 签名夹具复验通过。Pad 慢播已确定发生在媒体 HTTP 响应体供流和读取阶段，具体故障节点待证 | 同条件详情回归、Pad 供流时序与剩余故障归属 |
-| M05 · 音乐播放页布局 | K60 竖屏通过，Pad 竖屏功能通过，[实证](F:/Develop/code_data/qa/aurorama-v206/bea4c3df/M05-device-20261211/SUMMARY.md) | `68886d8e` Pad 横屏真机对图 |
+| M05 · 音乐播放页布局 | K60 竖屏、Pad 竖屏及 `68886d8e` Pad 横屏通过 | [Pad 横屏实证](F:/Develop/code_data/qa/aurorama-v206/68886d8e/M05-Pad-Landscape-20261211/SUMMARY.md) |
 | R01 · 2.0.6 正式发布 | 当前签名 `68886d8e`，已补 PC-06 两条返修、PC-08 跨服逐帧和 PC-10 外部焦点。整体 `NOT_RUN` | 按 [R01 核对表](#pc-01-至-pc-12-已有证据与待补项) 补适用剩余项 |
 
 术语见[项目词汇表](../GLOSSARY.md)。同一工作树由当任主会话管理，DeepSeek 按卡和文件所有权办事。P01 与 P02 共同修改播放器主控件，串行合入。出图取设备参照与 N01 使用同一设备时由主会话排程，设备归还后再交给下一卡。
@@ -70,11 +70,11 @@ Pad 同源原文件直放的慢轮在前 30 秒只读到 2.13 MB，健康轮为 
 ### 下会话开工提示词
 
 ```
-继续完成 Aurorama 2.0.6 的 M05 与 R01。全程用简体中文，按获准条件推进发布。
+继续完成 Aurorama 2.0.6 的 R01。全程用简体中文，按获准条件推进发布。
 
 1. 附加并只用 F:/Develop/codex_data/work_tree/v2.0.6/Aurorama，分支 codex/v2.0.6，主检出只读。按 AGENTS.md 开工，读项目焦点、本台账、TEST_PLAN §1.2 和 §8 及共享 Engramory。DeepSeek 上轮实时查询关闭，派单时再查。
 2. 2.0.6（13）签名源码 68886d8e。双机核对 ARM64 397643EEEB431FC68B27C686E0A60D26277F3DC6F81924C32D489F146A8C411E，均回生产首页，无测试会话、反向映射或本轮本地测试音频。Pad 默认 ExoPlayer，最后核对为竖屏。证据链接见台账开头。
-3. 首步核对 Pad 占用和实际方向。用户横放后，用 aLIEz 按批准图验歌曲页与歌词页的右栏、完整歌词、进度条和五键。结合用户配合补 PC-10 耳机实际输出与 PC-11 整机断网和可用网络切换。先约好操作时点，保持生产服务只读。
+3. M05 已在 Pad 横屏用 aLIEz 对照批准稿验完，原旋转设置已恢复，设备已归还。首步与用户约好操作时点，补 PC-10 耳机实际输出与 PC-11 整机断网、恢复和可用网络切换。保持生产服务只读。
 4. PC-06 已在 68886d8e 覆盖 Exo→mpv 同位 PGS、mpv 同核定位及竖屏 HLS 双字幕。PC-07 在 25e88578 已过旧偏好升级、双首选即时和冷启回显及真实轨道。PC-08 当前签名已过跨服逐帧，PC-10 已验外部长期焦点后同位手动继续。复用已通过证据。
 5. N01 缺 12 月 8 日 23:39:06–23:39:45 上海时间的边缘或服务端只读访问日志。取得日志后与既有 Pad HTTP 响应体供流证据对齐。若用户调整适用发布门，按其最新裁决更新台账。
 6. R01 为 NOT_RUN。远端只读预检遇到代理 407 和 TLS 失败，恢复连通后先核 master 及 v2.0.6 tag 占用。全部适用门及用户裁决闭合后按 master 对齐、v2.0.6 tag、Release、重下载双包哈希、更新识别推进。生产服务只读，设备系统设置保持原样。收口时更新项目焦点与本台账。

@@ -44,7 +44,7 @@ Cinefin = 基于 **Findroid**（GPL-3.0）改造的**自用 Jellyfin 客户端**
 
 ## 当前焦点
 
-**2.0.6 当前签名 `68886d8e`。** PC-06 的 PGS 同位切核、同核定位和 Pad 竖屏 HLS 双字幕已通过。PC-07 旧语言码、PC-08 跨服逐帧和 PC-10 外部焦点恢复已有真机证据。下一步为 [M05](V206_TASKS.md#m05--音乐播放页布局) Pad 横屏、耳机切换、整机断网和换网及 N01 指定窗口日志。R01 保持 `NOT_RUN`，GitHub 连通后重核远端 master 和 tag，见[执行台账](V206_TASKS.md#当前状态)。
+**2.0.6 当前签名 `68886d8e`。** PC-06 的 PGS 同位切核、同核定位和 Pad 竖屏 HLS 双字幕已通过。PC-07 旧语言码、PC-08 跨服逐帧和 PC-10 外部焦点恢复已有真机证据。[M05](V206_TASKS.md#m05--音乐播放页布局) Pad 横屏已通过。下一步为耳机切换、整机断网和换网及 N01 指定窗口日志。R01 保持 `NOT_RUN`，GitHub 连通后重核远端 master 和 tag，见[执行台账](V206_TASKS.md#当前状态)。
 
 **2.0.5（12）已发布。** `v2.0.5` 与远端 `master` 对齐到 `4ad980d2`。Pad 原测试服定位后真实推进和受控停供终验通过，发布双包已重新下载并复核 SHA-256。[GitHub Release](https://github.com/zhangwenkang-github/Aurorama/releases/tag/v2.0.5) · [发布验收](V205_TASKS.md#当前状态)。
 
