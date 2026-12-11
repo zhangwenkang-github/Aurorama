@@ -1801,62 +1801,50 @@ fun NavigationRoot(
         drawerWidth = adaptiveDrawerWidthDp.dp,
         modifier = Modifier.localLibraryQaTestTagsAsResourceId(qaSemantics != null),
     ) {
-        when {
-            compactNavigation ->
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.weight(1f)) { host() }
-                    // W42「隐藏底栏」：紧凑形态可整体隐藏底栏（重启保留）；各页自身按 safeDrawing
-                    // 底部留白，隐藏后不会顶到手势条，导航仍可从顶栏 logo / 汉堡打开抽屉到达。
-                    // W3-T18：全屏音乐播放页（showNavigation=false）同样整条隐藏，退出即恢复；
-                    // host() 固定在同一槽位，避免切换条件时重建 NavHost（会丢失页内覆盖层状态）。
-                    if (showNavigation && !drawerData.hideBottomBar) {
-
-                        // 手势条安全区也要跟着底栏一起铺满底色，否则系统导航区会露出外层主题的石板色
-                        // （真机表现为底栏下缘露出一条外层底色）。
-                        // W3-T2：底栏改 K1 悬浮玻璃条——安全区仍铺页面底色，玻璃条本体四周内缩 12dp / 8dp。
-                        Box(
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .background(LocalCinefinColors.current.surface)
-                                    .navigationBarsPadding()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            CinefinBottomTab(
-                                items = bottomItems.map { it.item },
-                                selectedIndex = bottomItems.indexOfFirst { it.selected },
-                                onSelect = { index ->
-                                    bottomItems.getOrNull(index)?.onClick?.invoke()
-                                },
-                            )
-                        }
-                    }
+        // 手机旋转会在底栏与侧轨之间切换。导航宿主始终位于同一组合位置，保留详情与播放会话。
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                if (!compactNavigation && showNavigation) {
+                    CinefinSideNavigation(
+                        destinations = railDestinations,
+                        mediaLibraries = navigationLibraries,
+                        // W53B：本地库只读本机索引，离线模式也列出（与服务器库分开的子分组）。
+                        localLibraries = drawerData.localLibraries,
+                        currentLibraryId = currentLibrary?.libraryId,
+                        currentLocalLibraryId = currentLocalLibraryId,
+                        mediaGroupExpanded = mediaGroupExpanded,
+                        onToggleMediaGroup = { mediaGroupExpanded = !mediaGroupExpanded },
+                        onOpenLibrary = openLibrary,
+                        onOpenLocalLibrary = openLocalLibrary,
+                        expandedWidthDp = adaptiveRailWidthDp,
+                        expanded = railExpanded,
+                        onToggleExpanded = { railExpanded = !railExpanded },
+                        groupBreaks = railBreaks,
+                        pinnedTailCount = railPinnedTail,
+                        qaSemantics = qaSemantics,
+                    )
                 }
-            else ->
-                Row(modifier = Modifier.fillMaxSize()) {
-                    // W3-T18：全屏音乐播放页隐藏侧轨（showNavigation=false）；host() 槽位稳定。
-                    if (showNavigation) {
-                        CinefinSideNavigation(
-                            destinations = railDestinations,
-                            mediaLibraries = navigationLibraries,
-                            // W53B：本地库只读本机索引，离线模式也列出（与服务器库分开的子分组）。
-                            localLibraries = drawerData.localLibraries,
-                            currentLibraryId = currentLibrary?.libraryId,
-                            currentLocalLibraryId = currentLocalLibraryId,
-                            mediaGroupExpanded = mediaGroupExpanded,
-                            onToggleMediaGroup = { mediaGroupExpanded = !mediaGroupExpanded },
-                            onOpenLibrary = openLibrary,
-                            onOpenLocalLibrary = openLocalLibrary,
-                            expandedWidthDp = adaptiveRailWidthDp,
-                            expanded = railExpanded,
-                            onToggleExpanded = { railExpanded = !railExpanded },
-                            groupBreaks = railBreaks,
-                            pinnedTailCount = railPinnedTail,
-                            qaSemantics = qaSemantics,
-                        )
-                    }
+                Box(modifier = Modifier.weight(1f)) { host() }
+            }
+            if (compactNavigation && showNavigation && !drawerData.hideBottomBar) {
 
-                    Box(modifier = Modifier.weight(1f)) { host() }
+                // 手势条安全区也要跟着底栏一起铺满底色，否则系统导航区会露出外层主题的石板色
+                // （真机表现为底栏下缘露出一条外层底色）。
+                // W3-T2：底栏改 K1 悬浮玻璃条——安全区仍铺页面底色，玻璃条本体四周内缩 12dp / 8dp。
+                Box(
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .background(LocalCinefinColors.current.surface)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    CinefinBottomTab(
+                        items = bottomItems.map { it.item },
+                        selectedIndex = bottomItems.indexOfFirst { it.selected },
+                        onSelect = { index -> bottomItems.getOrNull(index)?.onClick?.invoke() },
+                    )
                 }
+            }
         }
     }
 }
