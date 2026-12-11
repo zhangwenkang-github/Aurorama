@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -56,6 +58,8 @@ internal fun FamilyVideoPageBar(
     onPageChange: (Int) -> Unit,
 ) {
     val colors = LocalCinefinColors.current
+    val expanded = LocalConfiguration.current.screenWidthDp >= 600
+    val pageTextStyle = if (expanded) CinefinType.BodyLarge else CinefinType.BodyMedium
     var showJump by rememberSaveable { mutableStateOf(false) }
     Surface(color = colors.surface) {
         Column {
@@ -63,7 +67,7 @@ internal fun FamilyVideoPageBar(
             Row(
                 modifier =
                     Modifier.fillMaxWidth()
-                        .height(48.dp)
+                        .height(if (expanded) 60.dp else 48.dp)
                         .padding(
                             start = sidePaddingStart,
                             end = sidePaddingEnd,
@@ -76,11 +80,15 @@ internal fun FamilyVideoPageBar(
                     onClick = { onPageChange(page.number - 1) },
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface),
                 ) {
-                    Text(stringResource(FilmR.string.family_video_previous_page))
+                    Text(
+                        stringResource(FilmR.string.family_video_previous_page),
+                        style = pageTextStyle,
+                    )
                 }
                 TextButton(
                     enabled = enabled && page.totalPages > 1,
                     onClick = { showJump = true },
+                    modifier = Modifier.widthIn(min = if (expanded) 112.dp else 84.dp),
                     shape = CircleShape,
                     border = BorderStroke(1.dp, colors.onSurfaceVariant.copy(alpha = 0.28f)),
                     colors =
@@ -94,7 +102,8 @@ internal fun FamilyVideoPageBar(
                             FilmR.string.family_video_page_indicator,
                             page.number,
                             page.totalPages,
-                        )
+                        ),
+                        style = pageTextStyle,
                     )
                 }
                 TextButton(
@@ -102,7 +111,7 @@ internal fun FamilyVideoPageBar(
                     onClick = { onPageChange(page.number + 1) },
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface),
                 ) {
-                    Text(stringResource(FilmR.string.family_video_next_page))
+                    Text(stringResource(FilmR.string.family_video_next_page), style = pageTextStyle)
                 }
             }
             Spacer(Modifier.height(bottomPadding))
@@ -141,21 +150,23 @@ private fun FamilyVideoJumpDialog(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            val width = if (maxWidth >= 600.dp) maxWidth * 0.47f else maxWidth * 0.61f
+            val expanded = maxWidth >= 600.dp
+            val width = if (expanded) maxWidth * 0.47f else maxWidth * 0.61f
+            val scale = if (expanded) 1.22f else 1f
             Surface(
                 modifier = Modifier.width(width.coerceIn(224.dp, 380.dp)),
                 color = colors.surfaceContainer,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(18.dp * scale),
                 border = BorderStroke(1.dp, colors.outlineVariant),
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(modifier = Modifier.padding(20.dp * scale)) {
                     Text(
                         text = stringResource(FilmR.string.family_video_jump_title),
-                        style = CinefinType.TitleMedium,
+                        style = if (expanded) CinefinType.TitleLarge else CinefinType.TitleMedium,
                         color = colors.onSurface,
                     )
-                    Spacer(Modifier.height(18.dp))
-                    val fieldShape = RoundedCornerShape(10.dp)
+                    Spacer(Modifier.height(18.dp * scale))
+                    val fieldShape = RoundedCornerShape(10.dp * scale)
                     BasicTextField(
                         value = input,
                         onValueChange = { value ->
@@ -163,7 +174,7 @@ private fun FamilyVideoJumpDialog(
                         },
                         modifier =
                             Modifier.fillMaxWidth()
-                                .height(40.dp)
+                                .height(40.dp * scale)
                                 .border(1.dp, colors.auroraInk, fieldShape),
                         singleLine = true,
                         cursorBrush = SolidColor(colors.auroraInk),
@@ -178,14 +189,14 @@ private fun FamilyVideoJumpDialog(
                             }
                         },
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(4.dp * scale))
                     Text(
                         text =
                             stringResource(FilmR.string.family_video_jump_range, page.totalPages),
-                        style = CinefinType.BodySmall,
+                        style = if (expanded) CinefinType.BodyMedium else CinefinType.BodySmall,
                         color = colors.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(12.dp * scale))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
@@ -206,7 +217,7 @@ private fun FamilyVideoJumpDialog(
                                 keyboard?.hide()
                                 destination?.let(onJump)
                             },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(10.dp * scale),
                             colors =
                                 ButtonDefaults.buttonColors(
                                     containerColor = colors.aurora1,
