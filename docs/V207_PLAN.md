@@ -2,9 +2,9 @@
 
 ## 当前状态
 
-**Android 2.0.7（14）· 本地签名候选 `b0bff97d` · 分支 `codex/v2.0.7`。** 发布由用户另行授权。本节兼作 Android 活动台账。
+**Android 2.0.7（14）· 本地签名候选 `93e5a21e` · 分支 `codex/v2.0.7`。** 发布由用户另行授权。本节兼作 Android 活动台账。
 
-**2026-12-12 追加四项视频与媒体库任务。** 产品范围已确认。A3–A5 七张手机与 Pad 实拍对照稿已获批准，进入实现和验收。[定稿原图和 SHA-256](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/approved/manifest.json)。播放返回海报墙跳动先随正式包部署本地诊断日志，等用户日用遇到后取证。下方候选验收记录对应追加任务之前的构建。[2.0.7 版本续](#207-版本续)
+**2026-12-12 晨验收候选已就绪。** A3–A5 按七张获批实拍定稿实施，K60 与 Pad 均已安装候选并返回原账号。A3 每页 12 条，A4 三类具体库搜索只读当前库，A5 已移除已确认的顶栏控件。A6 诊断随包交付，等日用反馈后取日志。下表沿用 A1/A2 原候选证据。[本次验收与签名 APK](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/93e5a21e/ACCEPTANCE.md) · [定稿原图和 SHA-256](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/approved/manifest.json) · [2.0.7 版本续](#207-版本续)
 
 | 项目 | 已验证行为 | 修前与修后证据 |
 |---|---|---|
@@ -14,7 +14,7 @@
 | K60 视频闪退 | `e83634cd` 对重叠库生成同一电影的重复列表键，K60 两次进入视频即闪退。`37e2fea4` 按原始分页位置去重并切换缓存/实时列表，原测试数据只呈现一张电影卡。 | [原始异常](F:/Develop/code_data/qa/aurorama-v207/device/k/e83634cd-duplicate-key.txt) · [原机复测](F:/Develop/code_data/qa/aurorama-v207/device/k/37e2fea4-overlap-video-stable.json) |
 | A2 迷你播放器 | Pad 切换测试身份后仍显示上个账号的《aLIEz》。`b0bff97d` 在建队列时保存服务器和账号，恢复及显示前核对归属，旧快照按媒体来源校验；迁移保留原记录。 | [Pad 修前](F:/Develop/code_data/qa/aurorama-v207/device/p/97fad3a8-pad-held-音乐.json) · [身份契约](../modes/music/src/test/java/com/zhangwenkang/cinefin/music/data/MusicQueueRestoreReparseTest.kt) |
 
-最终签名包 SHA-256 为 `738353da82669964aea7a348625cc52d00365b565160d4e9328ff8b262d2fab3`。双机覆盖及机内哈希一致，签名 Release、Libre Debug、全仓格式、1463 项相关测试通过。Pad 切账号时旧曲名与封面消失，返回原账号后可恢复队列。K60 的队列恢复偏好原为关闭。两机已停播、回原账号首页并恢复原方向。[签名 APK](F:/Develop/code_data/qa/aurorama-v207/b0bff97d/Aurorama-2.0.7-b0bff97d-arm64-v8a.apk) · [分项验收、修前/后与末态](F:/Develop/code_data/qa/aurorama-v207/b0bff97d/ACCEPTANCE.md)
+A1/A2 签名候选 b0bff97d 的 SHA-256 为 `738353da82669964aea7a348625cc52d00365b565160d4e9328ff8b262d2fab3`。双机覆盖及机内哈希一致，签名 Release、Libre Debug、全仓格式、1463 项相关测试通过。Pad 切账号时旧曲名与封面消失，返回原账号后可恢复队列。K60 的队列恢复偏好原为关闭。两机已停播、回原账号首页并恢复原方向。[签名 APK](F:/Develop/code_data/qa/aurorama-v207/b0bff97d/Aurorama-2.0.7-b0bff97d-arm64-v8a.apk) · [分项验收、修前/后与末态](F:/Develop/code_data/qa/aurorama-v207/b0bff97d/ACCEPTANCE.md)
 
 覆盖边界：四页 503 及原位更新逐项在 K60 取证；Pad 核对四页阻塞读取、第二账号首次无缓存及放行后原首页更新。沿用上版图，无独立手机横屏逐像素基准。未清除应用数据、未覆盖逐帧录屏及全量云端回归。
 
@@ -27,9 +27,9 @@
 ```text
 1. 角色与工作区：你是 Aurorama 2.0.7 Android 负责人。使用 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama，分支 codex/v2.0.7。先核对 git status 和 HEAD。
 2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V207_PLAN.md 当前状态和 Android 任务 → 共享 Engramory 索引。
-3. 现状：原签名候选 b0bff97d 仍是 K60、Pad 的安装版本，设备已回原账号，夹具和映射已关闭。b50f4896 加入 A6 本地诊断，已通过 Release Kotlin 编译、格式检查和 21 项分组单测，待纳入后续正式候选。
-4. 首步：读「2.0.7 版本续」，根据用户对[七张实拍稿](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/review/index.html)的裁定登记获批原图，再实施 A3–A5。工作台 01 和 03 保留原任务核账，后续可查原 ID 取件。A6 停止主动取样，待用户日用反馈后读取日志。
-5. 设计：受影响页面提交手机与 Pad 效果图，获批后保存本地原图并按图实施。A1 沿用已交付歌词定稿。
+3. 现状：签名候选 93e5a21e 已完成 A3–A5 双机验收，K60 和 Pad 均装此包，已回原账号，夹具和 ADB 映射均关闭。A1/A2 沿用 b0bff97d 原验收。
+4. 首步：根据用户晨验收反馈核对候选状态和证据。验收入口 F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/93e5a21e/ACCEPTANCE.md。A6 已检查候选包含本地诊断，日用发生后按用户反馈取件。
+5. 设计：七张已经批准，手机和 Pad 原尺寸图及哈希见 F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/approved/manifest.json。仅按用户另行确认的范围返修。
 6. 门禁：沿用已验结果，新增改动按 AGENTS.md 复核。派 DeepSeek 前实时查共享开关。发布待用户另行授权。
 7. 交接：新发现按实际候选、设备、入口和结果回写本节。
 ```
@@ -84,7 +84,7 @@
 | A5 移除顶栏按钮 | 视频总览移除整个「全部库」选择控件，通过侧栏和现有库卡进库。各具体媒体库去掉「返回默认」，包括音乐库和图书库，保留系统返回。 | 手机和 Pad 核对视频总览与三个媒体域的具体库。验证库卡、侧栏和系统返回。 |
 | A6 播放返回后列表跳动 | 播放完后回到具体媒体库的节目列表（海报墙），列表偶尔自行向下滑动。用户要求暂缓主动取样，先在正式包记录位置，日用发生后检查日志。 | 核对调试和 Release 构建包含记录代码、轮转上限、滚动回归。收到日用反馈后依据播放前、页面恢复、分页变化、手动拖动及程序滚动请求定位首差。 |
 
-**效果图。** 用户认可翻页控件排列及去掉「返回默认」的方向，要求基于设备实拍局部修改。首批整屏生成稿撤回。新稿以装有原签名候选 `b0bff97d` 的 K60、Pad 实拍画面为底图，保留原有导航、工具、卡片布局和配色。取图使用虚构媒体的本机测试夹具。用户授权后已提交七笔。工作台取回五张 PNG，01 视频总览及 03 家庭录像翻页保留原 ID 待核账。专用项目分钟用量显示六笔，额外一笔尚未匹配原任务。五张已取件的工作台本地估算合计 0.329390 美元，两笔待核账继续预留 0.406456 美元。审阅稿以原始截图合成，逐像素验证改动区域以外与实拍一致。用户明确批准全部七张。原对照图及无损手机、Pad 独立 PNG 已按状态保存，位置及 SHA-256 见[定稿清单](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/approved/manifest.json)。[查看七张对照稿](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/review/index.html)。按上述定稿实施。[设备实拍底图](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/baselines) · [工作台预览任务](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/edit-previews.json)
+**效果图。** 用户认可翻页控件排列及去掉「返回默认」的方向，要求基于设备实拍局部修改。首批整屏生成稿撤回。新稿以装有原签名候选 `b0bff97d` 的 K60、Pad 实拍画面为底图，保留原有导航、工具、卡片布局和配色。取图使用虚构媒体的本机测试夹具。用户授权后已提交七笔。工作台取回五张 PNG，01 视频总览及 03 家庭录像翻页保留原 ID 待核账。专用项目分钟用量显示六笔，额外一笔尚未匹配原任务。五张已取件的工作台本地估算合计 0.329390 美元，两笔待核账继续预留 0.406456 美元。审阅稿以原始截图合成，逐像素验证改动区域以外与实拍一致。用户明确批准全部七张。原对照图及无损手机、Pad 独立 PNG 已按状态保存，位置及 SHA-256 见[定稿清单](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/approved/manifest.json)。[查看七张对照稿](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/review/index.html)。已按上述定稿实施并对照实拍。[验收证据](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/93e5a21e/ACCEPTANCE.md) · [设备实拍底图](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/baselines) · [工作台预览任务](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/edit-previews.json)
 
 **海报墙诊断。** 正式包使用 `Android/data/io.github.zhangwenkang.aurorama/files/diagnostics/` 下的 `video-grid-scroll.log` 和 `video-grid-scroll.previous.log`，各 256 KiB，后台写入。记录时间、匿名锚点、索引、偏移、加载状态、手动拖动及恢复请求。用户报告设备和大概发生时间后，使用 ADB 读取两个文件。仅报告诊断就绪；故障修复仍待日用证据。
 
