@@ -2,7 +2,19 @@
 
 ## 当前状态
 
-**2026-12-11 · 产品范围与架构已定，等待用户另开会话。** Android 目标为 2.0.7（14），两项功能可以独立于 Windows 发布。Windows 首版面向 Windows 10 22H2 x64，以 Windows 原生界面交付。Android 开发、Windows 出图和样机均待启动。
+**Android 2.0.7（14）· 本地签名候选 `b0bff97d` · 分支 `codex/v2.0.7`。** 发布由用户另行授权。本节兼作 Android 活动台账。
+
+| 项目 | 已验证行为 | 修前与修后证据 |
+|---|---|---|
+| A1 横屏歌词 | `a0931a59` 将独立页的歌词正文直接嵌入歌曲页右栏。手机与 Pad 保留左侧封面和曲目信息、独立歌词页及共用设置。双机实播验证上下与斜向滑动、点句跳播、后续时间推进、语言/双语、字号、行距、对齐与手动跟随。 | [既有定稿](F:/Develop/code_data/qa/aurorama-v206/M05-20261210/approved) · [修前双尺寸](F:/Develop/code_data/qa/aurorama-v207/A1/before-8f1e2198/phone-pad-red.xml) · [双尺寸通过](F:/Develop/code_data/qa/aurorama-v207/A1/green/phone-pad-first.xml) · [K60 点句](F:/Develop/code_data/qa/aurorama-v207/device/k/A1-seek-advance.json) · [Pad 独立页设置](F:/Develop/code_data/qa/aurorama-v207/device/p/A1-independent-chips.json) |
+| A1 旋转 | K60 在搜索起播后旋转曾回到开头。`97fad3a8` 修正重建时的重复路由起播。双机横 → 竖 → 横后仍是同曲、同队列且暂停，K60 保持 95,796 ms，Pad 保持 95,932 ms，恢复播放后时间继续推进。 | [修前](F:/Develop/code_data/qa/aurorama-v207/device/k/A1-rotation-after.json) · [K60](F:/Develop/code_data/qa/aurorama-v207/device/k/97fad3a8-rotation-landscape-again.json) · [Pad](F:/Develop/code_data/qa/aurorama-v207/device/p/97fad3a8-rotation-landscape-again.json) |
+| A2 四页缓存 | `ad8675a1` 在首入时读本账号、本服的磁盘快照，再拉取新数据。`e83634cd` 修正书封缓存与刷新失败保留。K60 阻塞请求期间四页均显示上次内容，503 后保留，分别放行后在原进程、原页更新。Pad 已实际抽查四页冷启及阻塞响应。同服第二账号及第二台测试服使用同一组条目 ID 验证身份隔离。 | [音乐修前](F:/Develop/code_data/qa/aurorama-v207/A2/before-a0931a59/music-red.xml) · [首页刷新](F:/Develop/code_data/qa/aurorama-v207/device/k/live-首页-updated.json) · [视频刷新](F:/Develop/code_data/qa/aurorama-v207/device/k/live-视频-updated.json) · [音乐刷新](F:/Develop/code_data/qa/aurorama-v207/device/k/live-音乐-updated.json) · [书架刷新](F:/Develop/code_data/qa/aurorama-v207/device/k/live-书架-updated.json) |
+| K60 视频闪退 | `e83634cd` 对重叠库生成同一电影的重复列表键，K60 两次进入视频即闪退。`37e2fea4` 按原始分页位置去重并切换缓存/实时列表，原测试数据只呈现一张电影卡。 | [原始异常](F:/Develop/code_data/qa/aurorama-v207/device/k/e83634cd-duplicate-key.txt) · [原机复测](F:/Develop/code_data/qa/aurorama-v207/device/k/37e2fea4-overlap-video-stable.json) |
+| A2 迷你播放器 | Pad 切换测试身份后仍显示上个账号的《aLIEz》。`b0bff97d` 在建队列时保存服务器和账号，恢复及显示前核对归属，旧快照按媒体来源校验；迁移保留原记录。 | [Pad 修前](F:/Develop/code_data/qa/aurorama-v207/device/p/97fad3a8-pad-held-音乐.json) · [身份契约](../modes/music/src/test/java/com/zhangwenkang/cinefin/music/data/MusicQueueRestoreReparseTest.kt) |
+
+最终签名包 SHA-256 为 `738353da82669964aea7a348625cc52d00365b565160d4e9328ff8b262d2fab3`。双机覆盖及机内哈希一致，签名 Release、Libre Debug、全仓格式、1463 项相关测试通过。Pad 切账号时旧曲名与封面消失，返回原账号后可恢复队列。K60 的队列恢复偏好原为关闭。两机已停播、回原账号首页并恢复原方向。[签名 APK](F:/Develop/code_data/qa/aurorama-v207/b0bff97d/Aurorama-2.0.7-b0bff97d-arm64-v8a.apk) · [分项验收、修前/后与末态](F:/Develop/code_data/qa/aurorama-v207/b0bff97d/ACCEPTANCE.md)
+
+覆盖边界：四页 503 及原位更新逐项在 K60 取证；Pad 核对四页阻塞读取、第二账号首次无缓存及放行后原首页更新。沿用上版图，无独立手机横屏逐像素基准。未清除应用数据、未覆盖逐帧录屏及全量云端回归。
 
 基线为已发布的 `v2.0.6`（`979fac0f`，版本号 13）。本工作树从发布后文档提交 `0a8e9ced` 分出，该提交相对发布标签只更新了项目总览和 2.0.6 台账。历史已知项为云端 7 项单测失败、Pad 偶发慢播归因延期。[上一版台账](V206_TASKS.md#当前状态) · [项目总览](PROJECT_PLAN.md#当前焦点)
 
@@ -13,11 +25,11 @@
 ```text
 1. 角色与工作区：你是 Aurorama 2.0.7 Android 负责人。使用 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama，分支 codex/v2.0.7。先核对 git status 和 HEAD。
 2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V207_PLAN.md 当前状态和 Android 任务 → 共享 Engramory 索引。
-3. 现状：v2.0.6@979fac0f 已发布，目标是 2.0.7（14）。本会话由用户启动。两张卡为 A1 横屏音乐与 A2 四页缓存。
-4. 首步：按 A1 做手机和 Pad 横屏效果图，保存本地并请用户确认。等待审图时可先做独立的 A2。只在同账号、服务器、页面和库范围内恢复首屏，后台刷新在各页首次进入时启动。
-5. 实现：A1 获批后，右侧使用独立歌词页的全部显示和操作，逐项对照滑动、多语、双语、跟随、字号、行距、对齐和按句跳播，保留独立页入口。A2 用延迟响应验证首帧即缓存、失败保留和账号隔离。
-6. 验收：遵循 AGENTS.md 质量门与红线。在 K60、Pad 验证真实结果，将视觉对图和功能取证分别登记。派 DeepSeek 前实时查询共享开关。发布需用户另行授权。
-7. 交接：在本计划顶部及项目焦点登记候选 SHA、获批图路径、实测结果、未验项和下一步。Windows 有独立入口。
+3. 现状：代码候选 b0bff97d，版本 2.0.7（14），本地代码门与双机验收已归档，设备已经释放。
+4. 首步：先核对本页签名包哈希、验收记录和用户本次授权。存在新反馈时从对应设备、曲目或库的修前/修后证据复现。
+5. 设计：沿用 2.0.6 定稿和独立歌词页的正文、设置与交互。
+6. 门禁：沿用已验结果，新增改动按 AGENTS.md 复核。派 DeepSeek 前实时查共享开关。发布待用户另行授权。
+7. 交接：新发现按实际候选、设备、入口和结果回写本节。
 ```
 
 ### Windows 产品图
