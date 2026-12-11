@@ -2,6 +2,7 @@ package com.zhangwenkang.cinefin.film.presentation.library
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.zhangwenkang.cinefin.film.presentation.detail.ReturnContentSnapshot
 import com.zhangwenkang.cinefin.models.CollectionType
@@ -15,15 +16,18 @@ import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.repository.MetadataCacheRules
 import com.zhangwenkang.cinefin.repository.MetadataPreloader
 import com.zhangwenkang.cinefin.repository.readCachedBrowsePage
+import com.zhangwenkang.cinefin.repository.refreshBrowsePage
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.utils.BookCoverProvider
 import com.zhangwenkang.cinefin.utils.BookCoverRules
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -224,6 +228,11 @@ constructor(
      * Pager（否则 `LazyPagingItems` 会先清空、骨架盖住整面海报）。 [force] = 下拉刷新 / 排序筛选变化 / 重试，先失效会话缓存再重取。
      */
     fun loadItems(force: Boolean = false) {
+        if (libraryType == CollectionType.HomeVideos) {
+            if (force || _state.value.familyPage == null)
+                loadFamilyPage(_state.value.familyPage?.number ?: 1)
+            return
+        }
         val itemType = libraryItemTypes(libraryType)
         val recursive = libraryRecursive(itemType)
 
@@ -308,6 +317,76 @@ constructor(
         }
     }
 
+    fun openFamilyPage(number: Int) {
+        val current = _state.value
+        val active = current.familyPage ?: return
+        if (current.isLoading || number == active.number || number !in 1..active.totalPages) return
+        loadFamilyPage(number)
+    }
+
+    private fun loadFamilyPage(number: Int) {
+        val serial = ++loadSerial
+        val scope = setupScope
+        val parent = parentId
+        val requested = _state.value
+        val types = listOf(BaseItemKind.VIDEO)
+        val filters = libraryFilterItemFilters(requested.filter)
+        val genres = requested.genre?.let(::listOf)
+        val studios = requested.studio?.let(::listOf)
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, error = null) }
+            try {
+                initSorting()
+                val (total, page, rows) =
+                    refreshBrowsePage {
+                        val count =
+                            jellyfinRepository.getItemCount(
+                                parent,
+                                types,
+                                true,
+                                filters,
+                                genres,
+                                studios,
+                            )
+                        val page = FamilyVideoPage.resolve(number, count)
+                        val rows =
+                            jellyfinRepository.getItems(
+                                parent,
+                                types,
+                                true,
+                                activeSortBy(),
+                                activeSortOrder(),
+                                page.startIndex,
+                                FamilyVideoPage.Size,
+                                filters,
+                                genres,
+                                studios,
+                            )
+                        Triple(count, page, rows.distinctBy { it.id })
+                    }
+                if (serial != loadSerial || scope != catalogSession.currentScope()) return@launch
+                rememberVisibleItems(rows)
+                _state.update {
+                    it.copy(
+                        items = flowOf(PagingData.from(rows)),
+                        familyPage = page,
+                        totalCount = total,
+                        isLoading = false,
+                        startupCacheChecked = true,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (serial == loadSerial && scope == catalogSession.currentScope()) {
+                    _state.update {
+                        it.copy(error = error, isLoading = false, startupCacheChecked = true)
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * W69b：首屏渲染后预取下一页（第二页）——起点 / 长度与 Paging 完全一致（首屏 `initialLoadSize` 之后的第一页： `startIndex =
      * 30`、`limit = 10`）；只有「明确还有更多条目」时才发（总数未知时也放行一次）， 之后 Paging 滚到页尾加载该页即命中缓存；失败静默（预取不参与页面状态）。
@@ -332,6 +411,10 @@ constructor(
 
     /** 下拉刷新：计数与当前 tab 真实重取（分页列表由页面用 `LazyPagingItems.refresh()` 重取，避免重建 Pager 让列表闪空）。 */
     fun refresh() {
+        if (libraryType == CollectionType.HomeVideos && _state.value.tab == LibraryTab.Library) {
+            loadItems(force = true)
+            return
+        }
         // W69：强制刷新 = 先失效元数据缓存，之后的计数 / tab / 分页读取直打服务器（静默替换，不清列表）。
         jellyfinRepository.invalidateMetadataCache()
         viewModelScope.launch {
@@ -472,7 +555,7 @@ constructor(
 
     /** 排序 / 筛选 / 库内过滤变化后重新加载分页列表与计数。 */
     private fun reloadList() {
-        loadItems(force = true)
+        if (libraryType == CollectionType.HomeVideos) loadFamilyPage(1) else loadItems(force = true)
     }
 
     fun onAction(action: LibraryAction) {

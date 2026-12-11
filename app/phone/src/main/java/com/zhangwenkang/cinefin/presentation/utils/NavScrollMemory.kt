@@ -139,10 +139,12 @@ internal fun rememberScrollMemoryState(fallbackKey: String): ScrollState {
 internal fun rememberLazyScrollMemoryState(
     fallbackKey: String,
     indexForItem: ((Any) -> Int?)? = null,
+    positionKey: String? = null,
 ): LazyListState {
     val state = rememberLazyListState()
+    val navKey = rememberNavScrollKey(fallbackKey)
     RememberLazyScrollPosition(
-        key = rememberNavScrollKey(fallbackKey),
+        key = if (positionKey == null) navKey else "$navKey:$positionKey",
         indexForItem = indexForItem,
         itemCount = { state.layoutInfo.totalItemsCount },
         currentPosition = {
@@ -165,10 +167,12 @@ internal fun rememberLazyGridScrollMemoryState(
     indexForItem: ((Any) -> Int?)? = null,
     endOfPaginationReached: (() -> Boolean)? = null,
     onRestoreRequest: ((index: Int, offset: Int) -> Unit)? = null,
+    positionKey: String? = null,
 ): LazyGridState {
     val state = rememberLazyGridState()
+    val navKey = rememberNavScrollKey(fallbackKey)
     RememberLazyScrollPosition(
-        key = rememberNavScrollKey(fallbackKey),
+        key = if (positionKey == null) navKey else "$navKey:$positionKey",
         indexForItem = indexForItem,
         endOfPaginationReached = endOfPaginationReached,
         itemCount = { state.layoutInfo.totalItemsCount },

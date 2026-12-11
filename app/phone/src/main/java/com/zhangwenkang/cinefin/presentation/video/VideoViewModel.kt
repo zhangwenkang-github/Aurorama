@@ -10,10 +10,11 @@ import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.cachedIn
 import com.zhangwenkang.cinefin.film.presentation.detail.ReturnContentSnapshot
+import com.zhangwenkang.cinefin.film.presentation.library.FamilyVideoPage
+import com.zhangwenkang.cinefin.models.CollectionType
 import com.zhangwenkang.cinefin.models.FindroidCollection
 import com.zhangwenkang.cinefin.models.FindroidItem
 import com.zhangwenkang.cinefin.player.local.domain.SleepTimerController
-import com.zhangwenkang.cinefin.presentation.utils.storedLibraryIdValue
 import com.zhangwenkang.cinefin.repository.MediaCatalogScope
 import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.repository.MetadataCacheRules
@@ -23,7 +24,6 @@ import com.zhangwenkang.cinefin.repository.refreshBrowsePage
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.settings.domain.models.VideoDisplayMode
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -74,7 +74,6 @@ data class VideoState(
     val source: VideoLibrarySource = VideoLibrarySource.Online,
     val allLibraries: List<FindroidCollection> = emptyList(),
     val libraries: List<FindroidCollection> = emptyList(),
-    val selectedLibraryId: UUID? = null,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val loaded: Boolean = false,
@@ -83,6 +82,7 @@ data class VideoState(
     val aggregateItems: Flow<PagingData<FindroidItem>> = flowOf(PagingData.empty()),
     val loadedAtMs: Long = 0L,
     val temporaryLibrary: FindroidCollection? = null,
+    val familyPage: FamilyVideoPage? = null,
 )
 
 /** 视频模式页数据源：从 canonical catalog scope 解析视频库，并以同一 scope 维护聚合分页流。 */
@@ -142,8 +142,7 @@ private constructor(
 
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            appPreferences.uiVideoDisplayMode.backendName,
-            appPreferences.uiVideoLibraryId.backendName -> applyCurrentSelection()
+            appPreferences.uiVideoDisplayMode.backendName -> applyDisplayMode()
             appPreferences.mediaCatalogScopeRevision.backendName -> {
                 clearCatalog()
                 load()
@@ -171,7 +170,20 @@ private constructor(
         load(force = true)
     }
 
-    fun load(temporaryLibraryId: String? = activeTemporaryLibraryId, force: Boolean = false) {
+    fun openFamilyPage(page: Int) {
+        val current = _state.value
+        val familyPage = current.familyPage ?: return
+        if (current.isRefreshing || page == familyPage.number || page !in 1..familyPage.totalPages)
+            return
+        _state.value = current.copy(isRefreshing = true, error = null)
+        load(familyPageNumber = page)
+    }
+
+    fun load(
+        temporaryLibraryId: String? = activeTemporaryLibraryId,
+        force: Boolean = false,
+        familyPageNumber: Int? = null,
+    ) {
         if (activeTemporaryLibraryId != temporaryLibraryId && loadedMarker != null) {
             retainedContent.clear()
         }
@@ -202,8 +214,9 @@ private constructor(
                     source = source,
                     allLibraries = if (scopeChanged) emptyList() else current.allLibraries,
                     libraries = if (scopeChanged) emptyList() else current.libraries,
-                    selectedLibraryId = if (scopeChanged) null else current.selectedLibraryId,
                     temporaryLibrary = if (scopeChanged) null else current.temporaryLibrary,
+                    familyPage =
+                        current.familyPage.takeUnless { scopeChanged || !sameTemporaryLibrary },
                     isLoading = false,
                     loaded = if (scopeChanged) false else current.loaded,
                     error = null,
@@ -214,6 +227,7 @@ private constructor(
                 )
             try {
                 val hydrate = scopeChanged || !sameTemporaryLibrary || !current.loaded
+                val requestedPage = familyPageNumber ?: _state.value.familyPage?.number ?: 1
                 val query = CatalogLibrariesQuery(frozenScope = scope, forceRefresh = force)
                 if (hydrate) {
                     val cached =
@@ -222,18 +236,26 @@ private constructor(
                         return@launch
                     if (cached?.snapshot?.scope == scope) {
                         val all = pickVideoLibraries(cached.snapshot.value)
-                        val selected =
-                            resolveVideoLibrariesForMode(
-                                readDisplayMode(),
-                                all,
-                                readStoredLibraryId(),
-                            )
                         val temporary = all.firstOrNull { it.id.toString() == temporaryLibraryId }
                         val visible =
-                            if (temporaryLibraryId != null) listOfNotNull(temporary)
-                            else selected.visible
+                            if (temporaryLibraryId != null) listOfNotNull(temporary) else all
+                        val family =
+                            temporary
+                                ?.takeIf { it.type == CollectionType.HomeVideos }
+                                ?.let { library ->
+                                    readCachedBrowsePage {
+                                        readFamilyVideoWindow(
+                                            catalogReadPort,
+                                            scope,
+                                            library.id,
+                                            requestedPage,
+                                        )
+                                    }
+                                }
                         val rows =
-                            if (
+                            if (temporary?.type == CollectionType.HomeVideos) {
+                                family?.items.orEmpty()
+                            } else if (
                                 temporary != null ||
                                     readDisplayMode() == VideoDisplayMode.Aggregated
                             ) {
@@ -263,8 +285,8 @@ private constructor(
                             _state.value.copy(
                                 allLibraries = all,
                                 libraries = visible,
-                                selectedLibraryId = selected.selectedId,
                                 temporaryLibrary = temporary,
+                                familyPage = family?.page,
                                 loaded = true,
                                 aggregateItems = flowOf(PagingData.from(rows)),
                             )
@@ -307,7 +329,12 @@ private constructor(
                                     requestedContentGeneration = outcome.snapshot.contentGeneration,
                                     loaded = _state.value.loaded,
                                     sameTemporaryLibrary = sameTemporaryLibrary,
-                                    force = force,
+                                    force =
+                                        force ||
+                                            familyPageNumber != null ||
+                                            (_state.value.temporaryLibrary?.type ==
+                                                CollectionType.HomeVideos &&
+                                                _state.value.familyPage == null),
                                     loadedAtMs = _state.value.loadedAtMs,
                                     nowMs = nowMs,
                                 )
@@ -319,20 +346,35 @@ private constructor(
                         val temporaryLibrary = temporaryLibraryId?.let { id ->
                             libraries.firstOrNull { it.id.toString() == id }
                         }
-                        val selection =
-                            resolveVideoLibrariesForMode(
-                                readDisplayMode(),
-                                libraries,
-                                readStoredLibraryId(),
-                            )
-                        val visibleLibraries =
-                            temporaryLibrary?.let { listOf(it) } ?: selection.visible
+                        val visibleLibraries = temporaryLibrary?.let { listOf(it) } ?: libraries
+                        val family =
+                            temporaryLibrary
+                                ?.takeIf { it.type == CollectionType.HomeVideos }
+                                ?.let { library ->
+                                    refreshBrowsePage {
+                                        readFamilyVideoWindow(
+                                            catalogReadPort,
+                                            scope,
+                                            library.id,
+                                            requestedPage,
+                                        )
+                                    }
+                                }
+                        if (
+                            !isCurrentVideoLoad(request, loadSerial, catalogReadPort.currentScope())
+                        ) {
+                            return@launch
+                        }
                         val previous = _state.value
                         val librariesChanged =
                             previous.libraries.map { it.id } != visibleLibraries.map { it.id }
                         if (librariesChanged) retainedContent.clear()
                         val aggregateItems =
-                            if (
+                            if (family != null) {
+                                aggregateSource = null
+                                rememberVisibleItems(family.items)
+                                flowOf(PagingData.from(family.items))
+                            } else if (
                                 !hydrate &&
                                     previous.loaded &&
                                     sameTemporaryLibrary &&
@@ -348,8 +390,8 @@ private constructor(
                             previous.copy(
                                 allLibraries = libraries,
                                 libraries = visibleLibraries,
-                                selectedLibraryId = selection.selectedId,
                                 temporaryLibrary = temporaryLibrary,
+                                familyPage = family?.page,
                                 loaded = true,
                                 isLoading = false,
                                 error = null,
@@ -383,7 +425,12 @@ private constructor(
                             isLoading = false,
                             error =
                                 throwable.toExceptionOrNull().takeUnless {
-                                    !force && _state.value.loaded
+                                    !force &&
+                                        familyPageNumber == null &&
+                                        _state.value.loaded &&
+                                        (_state.value.temporaryLibrary?.type !=
+                                            CollectionType.HomeVideos ||
+                                            _state.value.familyPage != null)
                                 },
                         )
                 }
@@ -396,43 +443,8 @@ private constructor(
         }
     }
 
-    fun selectLibrary(libraryId: UUID?) {
-        appPreferences.setValue(appPreferences.uiVideoLibraryId, storedLibraryIdValue(libraryId))
-    }
-
-    private fun applyCurrentSelection() {
-        val current = _state.value
-        val displayMode = readDisplayMode()
-        val selection =
-            resolveVideoLibrariesForMode(
-                displayMode,
-                current.allLibraries,
-                readStoredLibraryId(),
-            )
-        if (current.temporaryLibrary != null) {
-            _state.value =
-                current.copy(
-                    displayMode = displayMode,
-                    selectedLibraryId = selection.selectedId,
-                )
-            return
-        }
-        if (current.libraries.map { it.id } != selection.visible.map { it.id }) {
-            clearRetainedItems()
-        }
-        val scope = loadedMarker?.scope
-        _state.value =
-            current.copy(
-                displayMode = displayMode,
-                selectedLibraryId = selection.selectedId,
-                libraries = selection.visible,
-                aggregateItems =
-                    if (scope == null || selection.visible.isEmpty()) {
-                        flowOf(PagingData.empty())
-                    } else {
-                        aggregateFlow(scope, selection.visible)
-                    },
-            )
+    private fun applyDisplayMode() {
+        _state.value = _state.value.copy(displayMode = readDisplayMode())
     }
 
     private fun aggregateFlow(
@@ -464,8 +476,8 @@ private constructor(
             _state.value.copy(
                 allLibraries = emptyList(),
                 libraries = emptyList(),
-                selectedLibraryId = null,
                 temporaryLibrary = null,
+                familyPage = null,
                 isLoading = false,
                 loaded = false,
                 error = null,
@@ -476,9 +488,6 @@ private constructor(
 
     private fun readDisplayMode(): VideoDisplayMode =
         VideoDisplayMode.fromString(appPreferences.getValue(appPreferences.uiVideoDisplayMode))
-
-    private fun readStoredLibraryId(): String? =
-        appPreferences.getValue(appPreferences.uiVideoLibraryId)
 
     fun rememberVisibleItems(items: List<FindroidItem>) {
         retainedScope = catalogSession?.currentScope()

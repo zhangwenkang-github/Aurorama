@@ -34,6 +34,7 @@ data class CatalogSearchQuery(
     val term: String,
     val scope: SearchScope,
     val frozenScope: CatalogScope,
+    val parentId: UUID? = null,
 )
 
 data class CatalogHomeQuery(
@@ -91,6 +92,13 @@ data class CatalogItemsPageQuery(
     }
 }
 
+data class CatalogItemCountQuery(
+    val frozenScope: CatalogScope,
+    val parentId: UUID,
+    val includeTypes: List<BaseItemKind>,
+    val recursive: Boolean,
+)
+
 data class CatalogMovieQuery(
     val itemId: UUID,
     val frozenScope: CatalogScope,
@@ -136,6 +144,9 @@ interface CatalogReadPort {
     ): CatalogReadOutcome<List<FindroidCollection>> = CatalogReadOutcome.IdentityUnavailable
 
     suspend fun itemsPage(query: CatalogItemsPageQuery): CatalogReadOutcome<List<FindroidItem>> =
+        CatalogReadOutcome.IdentityUnavailable
+
+    suspend fun itemCount(query: CatalogItemCountQuery): CatalogReadOutcome<Int> =
         CatalogReadOutcome.IdentityUnavailable
 
     suspend fun movie(query: CatalogMovieQuery): CatalogReadOutcome<FindroidMovie> =

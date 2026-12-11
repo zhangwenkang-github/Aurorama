@@ -42,6 +42,7 @@ import com.zhangwenkang.cinefin.models.toOfficialDownloadSource
 import com.zhangwenkang.cinefin.repository.catalog.CatalogFreshness
 import com.zhangwenkang.cinefin.repository.catalog.CatalogHomeData
 import com.zhangwenkang.cinefin.repository.catalog.CatalogHomeQuery
+import com.zhangwenkang.cinefin.repository.catalog.CatalogItemCountQuery
 import com.zhangwenkang.cinefin.repository.catalog.CatalogItemsPageQuery
 import com.zhangwenkang.cinefin.repository.catalog.CatalogLibrariesQuery
 import com.zhangwenkang.cinefin.repository.catalog.CatalogMovieQuery
@@ -141,14 +142,16 @@ class JellyfinRepositoryImpl(
     }
 
     private var searchItemsIoDispatcher: CoroutineDispatcher = Dispatchers.IO
-    private var searchItemsFetch: suspend (JellyfinApi, String, SearchScope) -> List<BaseItemDto> =
-        fetch@{ api, query, scope ->
+    private var searchItemsFetch:
+        suspend (JellyfinApi, String, SearchScope, UUID?) -> List<BaseItemDto> =
+        fetch@{ api, query, scope, parentId ->
             val itemTypes = SearchQueryRules.itemTypes(scope)
             if (itemTypes.isEmpty()) return@fetch emptyList()
             api.itemsApi
                 .getItems(
                     api.userId!!,
                     searchTerm = query,
+                    parentId = parentId,
                     includeItemTypes = itemTypes,
                     recursive = true,
                     fields = videoPermissionFields(itemTypes).ifEmpty { null },
@@ -183,7 +186,7 @@ class JellyfinRepositoryImpl(
         localLibrary: LocalLibraryRepository,
         metadataSnapshotStore: MetadataSnapshotStore,
         searchItemsIoDispatcher: CoroutineDispatcher,
-        searchItemsFetch: suspend (JellyfinApi, String, SearchScope) -> List<BaseItemDto>,
+        searchItemsFetch: suspend (JellyfinApi, String, SearchScope, UUID?) -> List<BaseItemDto>,
         searchItemsMaterialize:
             suspend (
                 List<BaseItemDto>,
@@ -1145,7 +1148,7 @@ class JellyfinRepositoryImpl(
                     val validateFence: suspend (MetadataFence) -> Boolean = { candidate ->
                         candidate == fence && currentScope() == scope
                     }
-                    val cacheKey = MetadataCacheKeys.search(query.term, query.scope)
+                    val cacheKey = MetadataCacheKeys.search(query.term, query.scope, query.parentId)
                     val read =
                         metadataSnapshotSwr.readWithMetadata(
                             fence = fence,
@@ -1158,6 +1161,7 @@ class JellyfinRepositoryImpl(
                                         bound.api,
                                         query.term,
                                         query.scope,
+                                        query.parentId,
                                     )
                                 if (currentScope() != scope) {
                                     throw MetadataSnapshotFenceChangedException()
@@ -1402,6 +1406,41 @@ class JellyfinRepositoryImpl(
                                 .items
                         },
                     )
+                catalogAvailable(context, read)
+            } catch (_: MetadataSnapshotFenceChangedException) {
+                CatalogReadOutcome.IdentityUnavailable
+            }
+        }
+
+    override suspend fun itemCount(query: CatalogItemCountQuery): CatalogReadOutcome<Int> =
+        withContext(Dispatchers.IO) {
+            val context =
+                beginOnlineCatalogRead(query.frozenScope, forceRefresh = false)
+                    ?: return@withContext CatalogReadOutcome.IdentityUnavailable
+            val key =
+                MetadataCacheKeys.itemCount(
+                    query.parentId,
+                    query.includeTypes,
+                    query.recursive,
+                    null,
+                    null,
+                    null,
+                )
+            try {
+                val read =
+                    readCatalogInt(context, key) { bound ->
+                        bound.api.itemsApi
+                            .getItems(
+                                bound.userId,
+                                parentId = query.parentId,
+                                includeItemTypes = query.includeTypes,
+                                recursive = query.recursive,
+                                limit = 1,
+                                enableTotalRecordCount = true,
+                            )
+                            .content
+                            .totalRecordCount
+                    }
                 catalogAvailable(context, read)
             } catch (_: MetadataSnapshotFenceChangedException) {
                 CatalogReadOutcome.IdentityUnavailable

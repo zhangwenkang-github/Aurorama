@@ -96,4 +96,11 @@
     <string name="detail_edit_metadata_sort_name">Sort name</string>
     <string name="detail_edit_metadata_overview">Overview</string>
     <string name="detail_edit_metadata_save">Save</string>
+    <string name="search_current_library">Search in: %1$s</string>
+    <string name="family_video_previous_page">‹ Previous</string>
+    <string name="family_video_next_page">Next ›</string>
+    <string name="family_video_jump_title">Jump to page</string>
+    <string name="family_video_jump_range">Enter 1–%1$d</string>
+    <string name="family_video_jump_confirm">Go</string>
+    <string name="family_video_page_indicator" translatable="false">%1$d / %2$d ⌄</string>
 </resources>

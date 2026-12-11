@@ -221,7 +221,12 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 @Serializable data object MediaRoute
 
 /** W82 #30：独立搜索目的地；关闭 / 返回 = pop 回进入前的页面。 W88-A：`initialScope` 只记录本次进入值，页内当前值由该目的地 ViewModel 保存。 */
-@Serializable data class SearchRoute(val initialScope: String = SearchScope.ALL.name)
+@Serializable
+data class SearchRoute(
+    val initialScope: String = SearchScope.ALL.name,
+    val libraryId: String? = null,
+    val libraryName: String? = null,
+)
 
 internal enum class SearchEntry {
     HOME,
@@ -259,6 +264,13 @@ internal fun searchScopeForLibraryType(type: CollectionType): SearchScope =
     }
 
 internal fun searchRoute(scope: SearchScope): SearchRoute = SearchRoute(initialScope = scope.name)
+
+internal fun librarySearchRoute(id: String, name: String, type: CollectionType): SearchRoute =
+    SearchRoute(
+        initialScope = searchScopeForLibraryType(type).name,
+        libraryId = id,
+        libraryName = name,
+    )
 
 @Serializable
 data class DownloadsRoute(
@@ -684,6 +696,9 @@ fun NavigationRoot(
     // 不 popUpTo / 不 saveState-restore，避免首页 / 跨 Tab / 详情入口被重写成媒体库路径。
     val openSearch: (SearchScope) -> Unit = { scope ->
         navController.safeNavigate(searchRoute(scope)) { launchSingleTop = true }
+    }
+    val openLibrarySearch: (String, String, CollectionType) -> Unit = { id, name, type ->
+        navController.safeNavigate(librarySearchRoute(id, name, type)) { launchSingleTop = true }
     }
     val openHomeSearch = { openSearch(defaultSearchScope(SearchEntry.HOME)) }
     val openVideoSearch = { openSearch(defaultSearchScope(SearchEntry.VIDEO)) }
@@ -1266,15 +1281,6 @@ fun NavigationRoot(
                                     context = context,
                                 )
                             },
-                            // D-F7：顶栏「库选择」选中具体库 → 直达该库内容
-                            // （与侧栏 / 媒体页同一条 libraryEntryRoute 落点链路）。
-                            onOpenLibrary = { library ->
-                                navigateToItem(
-                                    navController = navController,
-                                    item = library,
-                                    context = context,
-                                )
-                            },
                             onOpenDownloads = { navigateTopLevel(DownloadsRoute()) },
                             onSearchClick = openVideoSearch,
                         )
@@ -1456,7 +1462,7 @@ fun NavigationRoot(
             }
             composable<TemporaryLibraryRoute> { backStackEntry ->
                 // 临时库视图（W53 追加）：侧栏点服务器库 → 对应模式页直显该库；不写偏好。
-                // 返回键 / 「返回默认 ×」→ 该模式页的默认库（exitTemporaryLibrary）。
+                // 系统返回键回到该模式页的默认库。
                 val route: TemporaryLibraryRoute = backStackEntry.toRoute()
                 when (route.kind) {
                     TemporaryLibraryKind.Video ->
@@ -1482,10 +1488,10 @@ fun NavigationRoot(
                                     onExitTemporaryLibrary = { exitTemporaryLibrary(VideoRoute) },
                                     onOpenDownloads = { navigateTopLevel(DownloadsRoute()) },
                                     onSearchClick = {
-                                        openSearch(
-                                            searchScopeForLibraryType(
-                                                CollectionType.fromString(route.libraryType)
-                                            )
+                                        openLibrarySearch(
+                                            route.libraryId,
+                                            route.libraryName,
+                                            CollectionType.fromString(route.libraryType),
                                         )
                                     },
                                 )
@@ -1504,7 +1510,13 @@ fun NavigationRoot(
                                 ),
                             onExitTemporaryLibrary = { exitTemporaryLibrary(MusicModeRoute) },
                             onOpenDownloads = { navigateTopLevel(DownloadsRoute()) },
-                            onSearchClick = openMusicSearch,
+                            onSearchClick = {
+                                openLibrarySearch(
+                                    route.libraryId,
+                                    route.libraryName,
+                                    CollectionType.Music,
+                                )
+                            },
                         )
                     TemporaryLibraryKind.Books ->
                         BookshelfScreen(
@@ -1520,7 +1532,13 @@ fun NavigationRoot(
                             temporaryLibraryId = route.libraryId,
                             onExitTemporaryLibrary = { exitTemporaryLibrary(BookshelfRoute) },
                             onOpenDownloads = { navigateTopLevel(DownloadsRoute()) },
-                            onSearchClick = openBooksSearch,
+                            onSearchClick = {
+                                openLibrarySearch(
+                                    route.libraryId,
+                                    route.libraryName,
+                                    CollectionType.Books,
+                                )
+                            },
                             // W6-T7：导入 EPUB / TXT → 本地阅读器（不拷贝源文件）。
                             onOpenLocalBook = { localUri, title ->
                                 openLocalReader(context, localUri, title)
@@ -1588,7 +1606,11 @@ fun NavigationRoot(
                         topBarActions = {
                             SearchTopBarAction(
                                 onClick = {
-                                    openSearch(searchScopeForLibraryType(route.libraryType))
+                                    openLibrarySearch(
+                                        route.libraryId,
+                                        route.libraryName,
+                                        route.libraryType,
+                                    )
                                 }
                             )
                         },

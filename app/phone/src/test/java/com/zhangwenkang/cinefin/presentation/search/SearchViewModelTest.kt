@@ -99,6 +99,40 @@ class SearchViewModelTest {
         }
 
     @Test
+    fun `具体媒体库只查询服务器指定库并保持媒体域`() =
+        runTest(mainDispatcher.scheduler) {
+            val id = UUID.randomUUID()
+            val request = CompletableDeferred<CatalogSearchQuery>()
+            val viewModel =
+                viewModel(
+                    onServerSearch = {
+                        request.complete(it)
+                        available(emptyList())
+                    },
+                    onLocalSearch = { error("local library must not run") },
+                    onDownloads = { error("downloads must not run") },
+                    savedState =
+                        SavedStateHandle(
+                            mapOf(
+                                "libraryId" to id.toString(),
+                                "libraryName" to "家庭录像",
+                                "initialScope" to SearchScope.VIDEO.name,
+                            )
+                        ),
+                )
+            viewModel.onAction(SearchAction.ChangeScope(SearchScope.ALL))
+            viewModel.onAction(SearchAction.Search("01"))
+            val query = request.await()
+            assertEquals(id, query.parentId)
+            assertEquals(SearchScope.VIDEO, query.scope)
+            assertEquals("家庭录像", viewModel.libraryName)
+            assertEquals(
+                SearchScope.VIDEO,
+                viewModel.state.first { it.query == "01" && !it.loading }.scope,
+            )
+        }
+
+    @Test
     fun `新查询取消旧查询后旧结果不会覆盖新状态`() =
         runTest(mainDispatcher.scheduler) {
             val firstStarted = CompletableDeferred<Unit>()
@@ -642,6 +676,7 @@ class SearchViewModelTest {
         },
         onLocalSearch: () -> List<LocalSearchHit> = { emptyList() },
         onDownloads: () -> List<DownloadMediaRecord> = { emptyList() },
+        savedState: SavedStateHandle = SavedStateHandle(),
     ): SearchViewModel =
         SearchViewModel(
             catalogReadPort =
@@ -663,7 +698,7 @@ class SearchViewModelTest {
                         else -> defaultValue(method.returnType)
                     }
                 },
-            savedStateHandle = SavedStateHandle(),
+            savedStateHandle = savedState,
         )
 
     private fun available(

@@ -22,6 +22,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +44,6 @@ import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.filter
 import com.zhangwenkang.cinefin.core.R as CoreR
-import com.zhangwenkang.cinefin.core.presentation.components.CinefinBackToDefaultChip
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinEmptyState
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinPageTopBar
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinSnackbarHost
@@ -117,6 +117,7 @@ import com.zhangwenkang.cinefin.presentation.utils.rememberLazyScrollMemoryState
 import com.zhangwenkang.cinefin.presentation.utils.rememberPageGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberSafePadding
 import com.zhangwenkang.cinefin.presentation.utils.resolveBrowseReturnFrame
+import com.zhangwenkang.cinefin.presentation.video.FamilyVideoPageBar
 import com.zhangwenkang.cinefin.repository.UserDataEvents
 import com.zhangwenkang.cinefin.utils.BookCoverRules
 import java.util.UUID
@@ -171,8 +172,7 @@ fun LibraryScreen(
     bookshelfPresentation: Boolean = false,
     /** 侧栏入口（仅顶层模式使用）。 */
     onOpenDrawer: (() -> Unit)? = null,
-    /** 临时库视图（W53 追加）：非空 = 顶栏显示「返回默认 ×」胶囊（一键回默认书架 / 库）。 */
-    onBackToDefault: (() -> Unit)? = null,
+    specificLibrary: Boolean = false,
     /** 顶层页顶栏动作（W54-C 追加）：书架页注入「库选择 / 收藏」，排在「返回默认 ×」之后。 视频页与书架页共用同一顶栏组件，动作区由调用方注入，避免在库内容页里堆分支。 */
     topBarActions: @Composable RowScope.() -> Unit = {},
     /** W54-D：首页「全部」入口带「最近添加」初始排序；null = 沿用全局排序偏好（既有入口不变）。 */
@@ -229,7 +229,7 @@ fun LibraryScreen(
             topLevel = topLevel,
             bookshelfPresentation = bookshelfPresentation,
             onOpenDrawer = onOpenDrawer,
-            onBackToDefault = onBackToDefault,
+            specificLibrary = specificLibrary,
             topBarActions = topBarActions,
             state = state,
             retainedItems = retainedItemsForCurrentScope,
@@ -244,6 +244,8 @@ fun LibraryScreen(
             hiddenItemIds = hiddenItemIds,
             headerContent = headerContent,
             onItemLongPress = onItemLongPress,
+            onFamilyPageChange = viewModel::openFamilyPage,
+            onRefreshFamilyPage = { viewModel.loadItems(force = true) },
             onAction = { action ->
                 when (action) {
                     is LibraryAction.OnItemClick -> onItemClick(action.item)
@@ -270,7 +272,7 @@ private fun LibraryScreenLayout(
     topLevel: Boolean,
     bookshelfPresentation: Boolean,
     onOpenDrawer: (() -> Unit)?,
-    onBackToDefault: (() -> Unit)? = null,
+    specificLibrary: Boolean = false,
     topBarActions: @Composable RowScope.() -> Unit = {},
     state: LibraryState,
     retainedItems: List<FindroidItem> = emptyList(),
@@ -295,14 +297,17 @@ private fun LibraryScreenLayout(
     /** W6-T10 书架增强：长按条目覆盖（见 [LibraryScreen]）。 */
     onItemLongPress: ((FindroidItem) -> Unit)? = null,
     onAction: (LibraryAction) -> Unit,
+    onFamilyPageChange: (Int) -> Unit = {},
+    onRefreshFamilyPage: () -> Unit = {},
 ) {
     val safePadding = rememberSafePadding()
+    val familyPage = state.familyPage.takeIf { state.tab == LibraryTab.Library }
     val pageGutter = rememberPageGutter()
     val gridGutter = rememberGridGutter()
 
     val paddingStart = safePadding.start + pageGutter
     val paddingEnd = safePadding.end + pageGutter
-    val paddingBottom = safePadding.bottom + pageGutter
+    val paddingBottom = pageGutter + if (familyPage == null) safePadding.bottom else 0.dp
     val contentPadding =
         PaddingValues(
             start = paddingStart,
@@ -348,6 +353,7 @@ private fun LibraryScreenLayout(
             else state.items.map { paging -> paging.filter { item -> item.id !in hiddenItemIds } }
         }
     val items = pagedItems.collectAsLazyPagingItems()
+    val refreshItems = { if (familyPage == null) items.refresh() else onRefreshFamilyPage() }
     val pagedSnapshotItems = items.itemSnapshotList.items.filterNotNull()
     val browseFrame =
         resolveBrowseReturnFrame(
@@ -371,7 +377,7 @@ private fun LibraryScreenLayout(
     LaunchedEffect(playbackVersion) {
         if (handledPlaybackVersion != playbackVersion) {
             handledPlaybackVersion = playbackVersion
-            items.refresh()
+            refreshItems()
         }
     }
     // W69b：服务器图 404 / 取图失败 → 书籍卡回落本地生成（同一 BookCoverProvider 链路）。
@@ -448,7 +454,7 @@ private fun LibraryScreenLayout(
                 is MediaBatchEvent.PlayQueue -> context.startVideoQueuePlayback(event.entries)
                 // 标记已看 / 已读 / 收藏后重取一次已加载页，让卡片上的状态跟着走。
                 is MediaBatchEvent.Updated ->
-                    if (event.changed > 0 || event.queued > 0) items.refresh()
+                    if (event.changed > 0 || event.queued > 0) refreshItems()
                 else -> Unit
             }
             if (event is MediaBatchEvent.PlayQueue || event is MediaBatchEvent.Deleted) {
@@ -458,7 +464,7 @@ private fun LibraryScreenLayout(
     }
 
     // W60b：详情页 / 其它入口的收藏变更后刷新已加载页，卡片收藏角标即时一致。
-    FavoriteChangeEffect { items.refresh() }
+    FavoriteChangeEffect { refreshItems() }
 
     BackHandler(enabled = selectionMode) { batchSelection = batchSelection.clear() }
 
@@ -475,8 +481,23 @@ private fun LibraryScreenLayout(
             .takeIf { it >= 0 }
             ?.plus(if (headerContent == null) 0 else 1)
     }
-    val libraryListState = rememberLazyScrollMemoryState("library-list:$libraryName", itemIndex)
-    val libraryGridState = rememberLazyGridScrollMemoryState("library-grid:$libraryName", itemIndex)
+    val familyPositionKey = familyPage?.number?.let { "family-library-page-$it" }
+    val libraryListState =
+        key(familyPositionKey) {
+            rememberLazyScrollMemoryState(
+                "library-list:$libraryName",
+                itemIndex,
+                positionKey = familyPositionKey,
+            )
+        }
+    val libraryGridState =
+        key(familyPositionKey) {
+            rememberLazyGridScrollMemoryState(
+                "library-grid:$libraryName",
+                itemIndex,
+                positionKey = familyPositionKey,
+            )
+        }
 
     @Composable
     fun LibraryListItemContent(item: FindroidItem, index: Int, modifier: Modifier) {
@@ -601,14 +622,15 @@ private fun LibraryScreenLayout(
                         CoreR.string.download_selected_count,
                         batchSelection.selectedCount,
                     )
-                } else if (topLevel && onBackToDefault == null) {
+                } else if (topLevel && !specificLibrary) {
                     stringResource(CoreR.string.title_book_shelf)
                 } else {
                     libraryName
                 },
             subtitle =
                 if (selectionMode) null
-                else onBackToDefault?.let { stringResource(libraryTypeLabelRes(libraryType)) },
+                else if (specificLibrary) stringResource(libraryTypeLabelRes(libraryType))
+                else null,
             onOpenDrawer = if (topLevel && !selectionMode) onOpenDrawer else null,
             onBack =
                 if (topLevel || selectionMode) null else ({ onAction(LibraryAction.OnBackClick) }),
@@ -623,9 +645,6 @@ private fun LibraryScreenLayout(
                         onExit = { batchSelection = batchSelection.clear() },
                     )
                     return@CinefinPageTopBar
-                }
-                if (onBackToDefault != null) {
-                    CinefinBackToDefaultChip(onClick = onBackToDefault)
                 }
                 topBarActions()
             },
@@ -672,7 +691,7 @@ private fun LibraryScreenLayout(
                 // W69：先同步失效会话缓存（ViewModel.refresh 内），再让 Paging 重取——
                 // 保证下拉刷新拿到的是服务器新值，而不是缓存里的旧页片。
                 onAction(LibraryAction.Refresh)
-                items.refresh()
+                if (familyPage == null) items.refresh()
             },
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
@@ -899,7 +918,7 @@ private fun LibraryScreenLayout(
             )
                 ErrorGroup(
                     loadStates = items.loadState,
-                    onRefresh = { items.refresh() },
+                    onRefresh = { refreshItems() },
                     modifier =
                         Modifier.align(Alignment.TopCenter)
                             .padding(horizontal = paddingStart)
@@ -962,6 +981,16 @@ private fun LibraryScreenLayout(
             }
         }
 
+        familyPage?.let { page ->
+            FamilyVideoPageBar(
+                page = page,
+                enabled = !state.isLoading && !selectionMode,
+                sidePaddingStart = paddingStart,
+                sidePaddingEnd = paddingEnd,
+                bottomPadding = safePadding.bottom,
+                onPageChange = onFamilyPageChange,
+            )
+        }
         CinefinSnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier.padding(horizontal = paddingStart),

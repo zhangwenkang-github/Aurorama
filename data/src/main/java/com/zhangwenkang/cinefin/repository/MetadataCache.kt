@@ -348,8 +348,14 @@ object MetadataCacheKeys {
     fun favorites(sortBy: Any?, sortOrder: Any?): String =
         "$FAVORITES_PREFIX${sortBy ?: "-"}|${sortOrder ?: "-"}"
 
-    fun search(query: String, scope: SearchScope = SearchScope.ALL): String =
-        "$SEARCH_PREFIX${scope.name}:${query.trim().lowercase()}"
+    fun search(
+        query: String,
+        scope: SearchScope = SearchScope.ALL,
+        parentId: UUID? = null,
+    ): String {
+        val scopeKey = if (parentId == null) scope.name else "library:$parentId:${scope.name}"
+        return "$SEARCH_PREFIX$scopeKey:${query.trim().lowercase()}"
+    }
 
     private fun signature(parts: List<*>?): String =
         parts?.joinToString(",") { it?.toString() ?: "-" } ?: "-"

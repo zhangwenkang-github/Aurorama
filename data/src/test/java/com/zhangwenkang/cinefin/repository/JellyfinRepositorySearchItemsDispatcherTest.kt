@@ -68,7 +68,7 @@ class JellyfinRepositorySearchItemsDispatcherTest {
                         localLibrary = mockk<LocalLibraryRepository>(relaxed = true),
                         metadataSnapshotStore = MetadataSnapshotStore(directory.toFile()),
                         searchItemsIoDispatcher = dispatcher,
-                        searchItemsFetch = { api, _, _ ->
+                        searchItemsFetch = { api, _, _, _ ->
                             fetchCalls += 1
                             fetchThread = Thread.currentThread()
                             fetchedUserId = api.userId
@@ -145,7 +145,7 @@ class JellyfinRepositorySearchItemsDispatcherTest {
                         localLibrary = mockk<LocalLibraryRepository>(relaxed = true),
                         metadataSnapshotStore = MetadataSnapshotStore(directory.toFile()),
                         searchItemsIoDispatcher = Dispatchers.IO,
-                        searchItemsFetch = { _, _, _ ->
+                        searchItemsFetch = { _, _, _, _ ->
                             fetchCalls += 1
                             emptyList()
                         },
@@ -228,7 +228,7 @@ class JellyfinRepositorySearchItemsDispatcherTest {
                     localLibrary = mockk<LocalLibraryRepository>(relaxed = true),
                     metadataSnapshotStore = MetadataSnapshotStore(directory.toFile()),
                     searchItemsIoDispatcher = Dispatchers.IO,
-                    searchItemsFetch = { _, _, _ ->
+                    searchItemsFetch = { _, _, _, _ ->
                         fetchCalls += 1
                         emptyList()
                     },
@@ -322,7 +322,7 @@ class JellyfinRepositorySearchItemsDispatcherTest {
                     localLibrary = mockk<LocalLibraryRepository>(relaxed = true),
                     metadataSnapshotStore = MetadataSnapshotStore(directory.toFile()),
                     searchItemsIoDispatcher = Dispatchers.IO,
-                    searchItemsFetch = { api, _, _ ->
+                    searchItemsFetch = { api, _, _, _ ->
                         fetchCalls += 1
                         fetchedUserId = api.userId
                         currentUserId = OTHER_USER_ID
@@ -386,7 +386,7 @@ class JellyfinRepositorySearchItemsDispatcherTest {
                             localLibrary = mockk<LocalLibraryRepository>(relaxed = true),
                             metadataSnapshotStore = MetadataSnapshotStore(directory.toFile()),
                             searchItemsIoDispatcher = Dispatchers.IO,
-                            searchItemsFetch = { _, _, _ ->
+                            searchItemsFetch = { _, _, _, _ ->
                                 fetchCalls += 1
                                 emptyList()
                             },

@@ -34,6 +34,7 @@ data class LibraryState(
     val tabError: Exception? = null,
     /** W54-B：服务器返回的条目总数（null = 未知，计数退化为已加载条数）。 */
     val totalCount: Int? = null,
+    val familyPage: FamilyVideoPage? = null,
     /** W54-B：下拉刷新指示（真实重取：Paging 重建 + 计数 + 当前 tab）。 */
     val refreshing: Boolean = false,
     /**

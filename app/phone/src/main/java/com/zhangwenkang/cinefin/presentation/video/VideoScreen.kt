@@ -26,6 +26,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,14 +48,11 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.window.core.layout.WindowSizeClass
 import com.zhangwenkang.cinefin.core.R as CoreR
-import com.zhangwenkang.cinefin.core.presentation.components.CinefinBackToDefaultChip
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinEmptyState
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinPageTopBar
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinSleepTimerOptions
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinSnackbarHost
 import com.zhangwenkang.cinefin.core.presentation.components.DownloadSnackbarDuration
-import com.zhangwenkang.cinefin.core.presentation.components.LibrarySelectorChip
-import com.zhangwenkang.cinefin.core.presentation.components.LibrarySelectorOption
 import com.zhangwenkang.cinefin.core.presentation.components.rememberMultiSelectState
 import com.zhangwenkang.cinefin.core.presentation.downloader.DownloadPrecheckDialog
 import com.zhangwenkang.cinefin.core.presentation.downloader.DownloadPrecheckEnvironment
@@ -67,7 +65,6 @@ import com.zhangwenkang.cinefin.film.R as FilmR
 import com.zhangwenkang.cinefin.film.presentation.detail.DetailDownloadRules
 import com.zhangwenkang.cinefin.film.presentation.detail.MediaBatchPrecheck
 import com.zhangwenkang.cinefin.models.CollectionType
-import com.zhangwenkang.cinefin.models.FindroidCollection
 import com.zhangwenkang.cinefin.models.FindroidItem
 import com.zhangwenkang.cinefin.player.local.domain.SleepTimerController
 import com.zhangwenkang.cinefin.presentation.components.BaseDialog
@@ -134,13 +131,8 @@ fun VideoScreen(
     onItemClick: (FindroidItem) -> Unit,
     /** 临时库视图（W53 追加）：非空 = 侧栏点进来的视频库 id，直显该库条目网格。 */
     temporaryLibraryId: String? = null,
-    /** 临时库视图的「返回默认 ×」/ 系统返回键动作（回默认视频页）。 */
+    /** 系统返回键回默认视频页。 */
     onExitTemporaryLibrary: (() -> Unit)? = null,
-    /**
-     * D-F7：顶栏「库选择」**选中具体库** → 直达该库内容（导航由调用方负责，与侧栏 / 媒体页共用同一条 `libraryEntryRoute`
-     * 落点链路）；「全部库」保持卡片总览，不离开本页。
-     */
-    onOpenLibrary: (FindroidCollection) -> Unit = {},
     /** W60b：下载反馈 Snackbar「查看」→ 下载页。 */
     onOpenDownloads: () -> Unit = {},
     /** W75 #13：顶栏搜索入口（复用媒体库页现有搜索流程，导航由调用方负责）。 */
@@ -179,17 +171,7 @@ fun VideoScreen(
         onOpenDownloads = onOpenDownloads,
         onRefresh = viewModel::refresh,
         onRetry = { viewModel.load(temporaryLibraryId, force = true) },
-        onExitTemporaryLibrary = onExitTemporaryLibrary,
-        // D-F7（用户 2026-10-06 拍板 B）：选中具体库 = 直达该库内容（不再只过滤库卡）；
-        // 选「全部库」= 清掉历史偏好，回到全部库卡片总览。
-        onSelectLibrary = { libraryId ->
-            val library = libraryId?.let { id -> state.allLibraries.firstOrNull { it.id == id } }
-            if (library != null) {
-                onOpenLibrary(library)
-            } else {
-                viewModel.selectLibrary(null)
-            }
-        },
+        onFamilyPageChange = viewModel::openFamilyPage,
         sleepTimerState = sleepTimerState,
         onSelectSleepMinutes = viewModel::selectSleepTimer,
         onSearchClick = onSearchClick,
@@ -208,8 +190,7 @@ private fun VideoScreenLayout(
     onOpenDownloads: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onRetry: () -> Unit,
-    onExitTemporaryLibrary: (() -> Unit)? = null,
-    onSelectLibrary: (UUID?) -> Unit = {},
+    onFamilyPageChange: (Int) -> Unit = {},
     sleepTimerState: SleepTimerController.State = SleepTimerController.State(),
     onSelectSleepMinutes: (Int?) -> Unit = {},
     onSearchClick: () -> Unit = {},
@@ -219,7 +200,7 @@ private fun VideoScreenLayout(
     val gridGutter = rememberGridGutter()
     val paddingStart = safePadding.start + pageGutter
     val paddingEnd = safePadding.end + pageGutter
-    val paddingBottom = safePadding.bottom + pageGutter
+    val paddingBottom = pageGutter + if (state.familyPage == null) safePadding.bottom else 0.dp
     val contentPadding =
         PaddingValues(
             start = paddingStart,
@@ -245,13 +226,15 @@ private fun VideoScreenLayout(
     var showErrorDialog by rememberSaveable { mutableStateOf(false) }
     var showSleepTimer by rememberSaveable { mutableStateOf(false) }
     val temporaryLibrary = state.temporaryLibrary
-    // 「库选择」落到实处的库（用于 chip 文案）；临时库视图优先显示路由指定的库。
-    val selectedLibrary = state.allLibraries.firstOrNull { it.id == state.selectedLibraryId }
 
     // ---- W58b：聚合网格长按多选 + 批量操作（播放 = 加入播放队列；删除仅本地） ----
     val pagingItems = state.aggregateItems.collectAsLazyPagingItems()
     // W60b：详情页 / 其它入口的收藏变更后刷新聚合网格，卡片收藏角标即时一致。
-    FavoriteChangeEffect { pagingItems.refresh() }
+    val refreshGrid = {
+        if (temporaryLibrary?.type == CollectionType.HomeVideos) onRefresh()
+        else pagingItems.refresh()
+    }
+    FavoriteChangeEffect { refreshGrid() }
     val batchViewModel: MediaBatchViewModel = hiltViewModel()
     val downloadStatusViewModel: DownloadStatusViewModel = hiltViewModel()
     val downloadState by batchViewModel.downloadState.collectAsStateWithLifecycle()
@@ -328,7 +311,7 @@ private fun VideoScreenLayout(
             when (event) {
                 is MediaBatchEvent.PlayQueue -> context.startVideoQueuePlayback(event.entries)
                 is MediaBatchEvent.Updated ->
-                    if (event.changed > 0 || event.queued > 0) pagingItems.refresh()
+                    if (event.changed > 0 || event.queued > 0) refreshGrid()
                 else -> Unit
             }
             if (event is MediaBatchEvent.PlayQueue || event is MediaBatchEvent.Deleted) {
@@ -340,12 +323,12 @@ private fun VideoScreenLayout(
     BackHandler(enabled = selectionMode) { batchSelection = batchSelection.clear() }
 
     // 2.0.3-F6：视频 tab（聚合库 / 侧栏临时库）的海报也要有 ⋮（编辑元数据 / 删除）。
-    // 删除 / 改名后只重取 Pager 当前页（pagingItems.refresh()），不重建 Pager，滚动位置与缓存保持。
+    // 删除或改名后刷新当前可见的条目范围。
     ItemOverflowActionsHost(
         offlineMode = LocalOfflineMode.current,
         snackbarHostState = snackbarHostState,
-        onItemDeleted = { pagingItems.refresh() },
-        onMetadataSaved = { pagingItems.refresh() },
+        onItemDeleted = { refreshGrid() },
+        onMetadataSaved = { refreshGrid() },
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             CinefinPageTopBar(
@@ -362,8 +345,8 @@ private fun VideoScreenLayout(
                 subtitle =
                     if (selectionMode) {
                         null
-                    } else if (temporaryLibrary != null || selectedLibrary != null) {
-                        val library = temporaryLibrary ?: selectedLibrary!!
+                    } else if (temporaryLibrary != null) {
+                        val library = temporaryLibrary
                         listOfNotNull(
                                 stringResource(libraryTypeLabelRes(library.type)),
                                 library.itemCount?.let {
@@ -391,42 +374,6 @@ private fun VideoScreenLayout(
                         )
                         return@CinefinPageTopBar
                     }
-                    if (temporaryLibrary != null && onExitTemporaryLibrary != null) {
-                        CinefinBackToDefaultChip(onClick = onExitTemporaryLibrary)
-                    }
-                    // 库选择（W54-C）：库卡模式 = 过滤显示哪些库卡；聚合模式 = 只显示所选库内容。
-                    // 服务器上只有一个视频库时没有可选项；临时库视图只显示那一个库，不出现选择器。
-                    if (temporaryLibrary == null && state.allLibraries.size >= 2) {
-                        val allLibrariesLabel = stringResource(FilmR.string.video_library_all)
-                        val allLibrariesDetail =
-                            stringResource(FilmR.string.library_count, state.allLibraries.size)
-                        LibrarySelectorChip(
-                            label = selectedLibrary?.name ?: allLibrariesLabel,
-                            options =
-                                listOf(
-                                    LibrarySelectorOption(
-                                        id = null,
-                                        label = allLibrariesLabel,
-                                        detail = allLibrariesDetail,
-                                    )
-                                ) +
-                                    state.allLibraries.map { library ->
-                                        LibrarySelectorOption(
-                                            id = library.id,
-                                            label = library.name,
-                                            detail =
-                                                library.itemCount?.let {
-                                                    stringResource(
-                                                        FilmR.string.library_item_count,
-                                                        it,
-                                                    )
-                                                },
-                                        )
-                                    },
-                            selectedId = state.selectedLibraryId,
-                            onSelect = onSelectLibrary,
-                        )
-                    }
                     // 睡眠定时（W55 正式落地）：与音乐 / 播放器共享同一状态源；激活时点亮。
                     TopBarAction(
                         icon = FilmR.drawable.ic_video_sleep,
@@ -452,31 +399,37 @@ private fun VideoScreenLayout(
                         (state.displayMode == VideoDisplayMode.Aggregated &&
                             state.libraries.isNotEmpty())
                 ) {
-                    AggregatedVideoGrid(
-                        pagingItems = pagingItems,
-                        traceLibraryId = temporaryLibrary?.id,
-                        retainedItems = retainedItems,
-                        onClearRetainedItems = onClearRetainedItems,
-                        onItemClick = onItemClick,
-                        downloadBadges = downloadBadges,
-                        showResumeProgress = temporaryLibrary?.type == CollectionType.HomeVideos,
-                        contentPadding = contentPadding,
-                        gridGutter = gridGutter,
-                        paddingStart = paddingStart,
-                        paddingEnd = paddingEnd,
-                        selectionMode = selectionMode,
-                        selectedIds = batchSelection.selectedIds,
-                        onToggleSelection = { item ->
-                            batchSelection =
-                                batchSelection.retain(loadedIds.toSet()).toggle(item.id.toString())
-                        },
-                        onLongPressSelection = { item ->
-                            batchSelection =
-                                batchSelection
-                                    .retain(loadedIds.toSet())
-                                    .longPress(item.id.toString())
-                        },
-                    )
+                    key(state.familyPage?.number) {
+                        AggregatedVideoGrid(
+                            pagingItems = pagingItems,
+                            traceLibraryId = temporaryLibrary?.id,
+                            familyPageNumber = state.familyPage?.number,
+                            retainedItems = retainedItems,
+                            onClearRetainedItems = onClearRetainedItems,
+                            onItemClick = onItemClick,
+                            downloadBadges = downloadBadges,
+                            showResumeProgress =
+                                temporaryLibrary?.type == CollectionType.HomeVideos,
+                            contentPadding = contentPadding,
+                            gridGutter = gridGutter,
+                            paddingStart = paddingStart,
+                            paddingEnd = paddingEnd,
+                            selectionMode = selectionMode,
+                            selectedIds = batchSelection.selectedIds,
+                            onToggleSelection = { item ->
+                                batchSelection =
+                                    batchSelection
+                                        .retain(loadedIds.toSet())
+                                        .toggle(item.id.toString())
+                            },
+                            onLongPressSelection = { item ->
+                                batchSelection =
+                                    batchSelection
+                                        .retain(loadedIds.toSet())
+                                        .longPress(item.id.toString())
+                            },
+                        )
+                    }
                 } else {
                     VideoLibraryGrid(
                         state = state,
@@ -523,6 +476,17 @@ private fun VideoScreenLayout(
                     hostState = snackbarHostState,
                     modifier =
                         Modifier.align(Alignment.BottomCenter).padding(horizontal = paddingStart),
+                )
+            }
+
+            state.familyPage?.let { page ->
+                FamilyVideoPageBar(
+                    page = page,
+                    enabled = !state.isRefreshing && !selectionMode,
+                    sidePaddingStart = paddingStart,
+                    sidePaddingEnd = paddingEnd,
+                    bottomPadding = safePadding.bottom,
+                    onPageChange = onFamilyPageChange,
                 )
             }
 
@@ -731,6 +695,7 @@ private fun VideoLibraryGrid(
 internal fun AggregatedVideoGrid(
     pagingItems: LazyPagingItems<FindroidItem>,
     traceLibraryId: UUID? = null,
+    familyPageNumber: Int? = null,
     retainedItems: List<FindroidItem> = emptyList(),
     onClearRetainedItems: () -> Unit = {},
     onItemClick: (FindroidItem) -> Unit,
@@ -784,6 +749,7 @@ internal fun AggregatedVideoGrid(
     val gridState =
         rememberLazyGridScrollMemoryState(
             "video-grid",
+            positionKey = familyPageNumber?.let { "family-video-page-$it" },
             indexForItem = { key ->
                 val itemsForPosition =
                     if (browseFrame.usesRetainedItems) browseFrame.items

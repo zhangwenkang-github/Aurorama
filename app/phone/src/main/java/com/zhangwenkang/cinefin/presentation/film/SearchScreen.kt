@@ -48,6 +48,7 @@ fun SearchScreen(
     ) {
         FilmSearchBar(
             state = state,
+            libraryName = viewModel.libraryName,
             downloadBadges = downloadBadges,
             expanded = true,
             onExpand = { expanded -> if (!expanded) onClose() },

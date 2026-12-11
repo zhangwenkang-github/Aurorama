@@ -131,7 +131,6 @@ import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil3.compose.AsyncImage
 import com.zhangwenkang.cinefin.core.R as CoreR
-import com.zhangwenkang.cinefin.core.presentation.components.CinefinBackToDefaultChip
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinBatchBar
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinButton
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinButtonSize
@@ -632,7 +631,6 @@ fun MusicModeScreen(
                     batchSelection = batchSelection,
                     libraryName = libraryName,
                     libraryTypeLabel = libraryTypeLabel,
-                    onExitTemporaryLibrary = onExitTemporaryLibrary,
                     onBack = viewModel::closeDetail,
                     onOpenDrawer = onOpenDrawer,
                     onSearchClick = onSearchClick,
@@ -1813,7 +1811,6 @@ private fun MusicHeader(
     /** W53 追加：临时库视图顶栏的类型前缀（如「音乐库」）。 */
     libraryTypeLabel: String?,
     /** W53 追加：临时库视图的「返回默认 ×」；null = 默认视图不显示。 */
-    onExitTemporaryLibrary: (() -> Unit)?,
     onBack: () -> Unit,
     onOpenDrawer: (() -> Unit)?,
     /** W75 #13：顶栏搜索入口（复用媒体库页现有搜索流程）。 */
@@ -1891,9 +1888,6 @@ private fun MusicHeader(
                     )
                 }
                 return@CinefinPageTopBar
-            }
-            if (onExitTemporaryLibrary != null && detail == null) {
-                CinefinBackToDefaultChip(onClick = onExitTemporaryLibrary)
             }
             // W75 #13：全页搜索入口（与视频页 / 书架 / 库内容页同口径）。
             CinefinIconButton(onClick = onSearchClick) { tint ->

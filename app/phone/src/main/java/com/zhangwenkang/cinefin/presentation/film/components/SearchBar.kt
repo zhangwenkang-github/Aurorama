@@ -86,6 +86,7 @@ fun FilmSearchBar(
     paddingEnd: Dp = 0.dp,
     /** W60b：下载状态角标（itemId → 角标）；搜索结果与列表同一套卡片角标。 */
     downloadBadges: Map<UUID, DownloadBadgeInfo> = emptyMap(),
+    libraryName: String? = null,
 ) {
     val pageGutter = rememberPageGutter()
     val focusRequester = remember { FocusRequester() }
@@ -236,23 +237,38 @@ fun FilmSearchBar(
         // 2.0.2 D1：结果区（范围 chips + 网格）补顶部安全区，状态栏 ∪ 挖孔统一口径。
         // 若上层（M3 SearchBar 自带 windowInsets）已消费顶部内边距，这里自动为 0，不会双垫。
         Column(modifier = Modifier.fillMaxSize().cinefinSafeTop()) {
-            LazyRow(
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .padding(
+            if (libraryName == null) {
+                LazyRow(
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .padding(
+                                start = safePadding.start + pageGutter,
+                                top = pageGutter,
+                                end = safePadding.end + pageGutter,
+                            ),
+                    horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
+                ) {
+                    lazyRowItems(SearchScopes, key = { it.first.name }) { (scope, titleRes) ->
+                        CinefinFilterChip(
+                            text = stringResource(titleRes),
+                            selected = state.scope == scope,
+                            onClick = { onAction(SearchAction.ChangeScope(scope)) },
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(FilmR.string.search_current_library, libraryName),
+                    color = LocalCinefinColors.current.onSurfaceVariant,
+                    style = CinefinType.LabelMedium,
+                    modifier =
+                        Modifier.padding(
                             start = safePadding.start + pageGutter,
                             top = pageGutter,
                             end = safePadding.end + pageGutter,
+                            bottom = CinefinSpacing.Space2,
                         ),
-                horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space2),
-            ) {
-                lazyRowItems(SearchScopes, key = { it.first.name }) { (scope, titleRes) ->
-                    CinefinFilterChip(
-                        text = stringResource(titleRes),
-                        selected = state.scope == scope,
-                        onClick = { onAction(SearchAction.ChangeScope(scope)) },
-                    )
-                }
+                )
             }
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyVerticalGrid(

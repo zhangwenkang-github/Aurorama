@@ -10,6 +10,7 @@ import com.zhangwenkang.cinefin.repository.JellyfinRepositoryImpl
 import com.zhangwenkang.cinefin.repository.JellyfinRepositoryOfflineImpl
 import com.zhangwenkang.cinefin.repository.catalog.CatalogHomeData
 import com.zhangwenkang.cinefin.repository.catalog.CatalogHomeQuery
+import com.zhangwenkang.cinefin.repository.catalog.CatalogItemCountQuery
 import com.zhangwenkang.cinefin.repository.catalog.CatalogItemsPageQuery
 import com.zhangwenkang.cinefin.repository.catalog.CatalogLibrariesQuery
 import com.zhangwenkang.cinefin.repository.catalog.CatalogMovieQuery
@@ -96,6 +97,9 @@ private class DynamicCatalogReadPort(
         query: CatalogItemsPageQuery
     ): CatalogReadOutcome<List<FindroidItem>> =
         readFrozen(query.frozenScope) { port -> port.itemsPage(query) }
+
+    override suspend fun itemCount(query: CatalogItemCountQuery): CatalogReadOutcome<Int> =
+        readFrozen(query.frozenScope) { port -> port.itemCount(query) }
 
     override suspend fun movie(query: CatalogMovieQuery): CatalogReadOutcome<FindroidMovie> =
         readFrozen(query.frozenScope) { port -> port.movie(query) }

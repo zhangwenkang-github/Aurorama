@@ -96,4 +96,10 @@
     <string name="detail_edit_metadata_sort_name">排序名称</string>
     <string name="detail_edit_metadata_overview">简介</string>
     <string name="detail_edit_metadata_save">保存</string>
+    <string name="search_current_library">搜索范围：%1$s</string>
+    <string name="family_video_previous_page">‹ 上一页</string>
+    <string name="family_video_next_page">下一页 ›</string>
+    <string name="family_video_jump_title">跳转到页码</string>
+    <string name="family_video_jump_range">请输入 1–%1$d</string>
+    <string name="family_video_jump_confirm">跳转</string>
 </resources>

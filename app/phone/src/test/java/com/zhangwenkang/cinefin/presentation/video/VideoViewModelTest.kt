@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.zhangwenkang.cinefin.core.presentation.dummy.dummyMovie
+import com.zhangwenkang.cinefin.film.presentation.library.FamilyVideoPage
 import com.zhangwenkang.cinefin.models.CollectionType
 import com.zhangwenkang.cinefin.models.FindroidCollection
 import com.zhangwenkang.cinefin.models.FindroidImages
@@ -15,6 +16,7 @@ import com.zhangwenkang.cinefin.repository.JellyfinOrigin
 import com.zhangwenkang.cinefin.repository.catalog.CatalogFreshness
 import com.zhangwenkang.cinefin.repository.catalog.CatalogHomeData
 import com.zhangwenkang.cinefin.repository.catalog.CatalogHomeQuery
+import com.zhangwenkang.cinefin.repository.catalog.CatalogItemCountQuery
 import com.zhangwenkang.cinefin.repository.catalog.CatalogItemsPageQuery
 import com.zhangwenkang.cinefin.repository.catalog.CatalogLibrariesQuery
 import com.zhangwenkang.cinefin.repository.catalog.CatalogMovieQuery
@@ -301,7 +303,7 @@ class VideoViewModelTest {
         }
 
     @Test
-    fun `force refresh reaches the catalog query and stored selection is applied`() =
+    fun `force refresh ignores the removed overview library preference`() =
         runTest(mainDispatcher.scheduler) {
             val selected = library("B")
             val catalog = FakeVideoCatalog(SCOPE)
@@ -325,8 +327,58 @@ class VideoViewModelTest {
             advanceUntilIdle()
 
             assertEquals(true, catalog.lastLibraryQuery?.forceRefresh)
-            assertEquals(selected.id, viewModel.state.value.selectedLibraryId)
-            assertEquals(listOf(selected), viewModel.state.value.libraries)
+            assertEquals(listOf(library("A"), selected), viewModel.state.value.libraries)
+        }
+
+    @Test
+    fun `family page changes request only that library window and resume keeps the page`() =
+        runTest(mainDispatcher.scheduler) {
+            val family = library("Family").copy(type = CollectionType.HomeVideos)
+            val catalog = FakeVideoCatalog(SCOPE)
+            catalog.libraryResult = { availableLibraries(SCOPE, listOf(family)) }
+            val countRequests = mutableListOf<CatalogItemCountQuery>()
+            val pageRequests = mutableListOf<CatalogItemsPageQuery>()
+            catalog.countResult = {
+                countRequests += it
+                CatalogReadOutcome.Available(
+                    CatalogSnapshot(SCOPE, 3L, CatalogFreshness.FRESH, 1L, 26)
+                )
+            }
+            catalog.pageResult = {
+                pageRequests += it
+                CatalogReadOutcome.Available(
+                    CatalogSnapshot(SCOPE, 3L, CatalogFreshness.FRESH, 1L, emptyList())
+                )
+            }
+            val viewModel =
+                installViewModel(
+                    VideoViewModel(
+                        catalog,
+                        appPreferences(),
+                        MutableStateFlow(SleepTimerController.State()),
+                    )
+                )
+            viewModel.load(family.id.toString())
+            advanceUntilIdle()
+            assertEquals(FamilyVideoPage(1, 3), viewModel.state.value.familyPage)
+            viewModel.openFamilyPage(3)
+            advanceUntilIdle()
+            assertEquals(FamilyVideoPage(3, 3), viewModel.state.value.familyPage)
+            viewModel.openFamilyPage(4)
+            advanceUntilIdle()
+            viewModel.load(family.id.toString(), force = true)
+            advanceUntilIdle()
+            assertEquals(FamilyVideoPage(3, 3), viewModel.state.value.familyPage)
+            assertEquals(listOf(0, 24, 24), pageRequests.map { it.startIndex })
+            assertTrue(
+                pageRequests.all { it.parentId == family.id && it.limit == 12 && it.recursive }
+            )
+            assertTrue(
+                countRequests.all {
+                    it.parentId == family.id &&
+                        it.includeTypes == listOf(org.jellyfin.sdk.model.api.BaseItemKind.VIDEO)
+                }
+            )
         }
 
     @Test
@@ -474,9 +526,16 @@ class VideoViewModelTest {
             return libraryResult(query)
         }
 
-        override suspend fun itemsPage(
-            query: CatalogItemsPageQuery
-        ): CatalogReadOutcome<List<FindroidItem>> = error("items must not run")
+        var countResult: (CatalogItemCountQuery) -> CatalogReadOutcome<Int> = {
+            error("item count must not run")
+        }
+        var pageResult: (CatalogItemsPageQuery) -> CatalogReadOutcome<List<FindroidItem>> = {
+            error("items must not run")
+        }
+
+        override suspend fun itemCount(query: CatalogItemCountQuery) = countResult(query)
+
+        override suspend fun itemsPage(query: CatalogItemsPageQuery) = pageResult(query)
 
         override suspend fun movie(query: CatalogMovieQuery): CatalogReadOutcome<FindroidMovie> =
             error("movie must not run")

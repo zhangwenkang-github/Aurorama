@@ -55,7 +55,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zhangwenkang.cinefin.R
 import com.zhangwenkang.cinefin.core.R as CoreR
-import com.zhangwenkang.cinefin.core.presentation.components.CinefinBackToDefaultChip
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinButton
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinButtonSize
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinButtonVariant
@@ -208,7 +207,7 @@ fun BookshelfScreen(
                     topLevel = true,
                     bookshelfPresentation = true,
                     onOpenDrawer = onOpenDrawer,
-                    onBackToDefault = onExitTemporaryLibrary,
+                    specificLibrary = temporaryLibraryId != null,
                     onOpenDownloads = onOpenDownloads,
                     // W6-T10：书架增强（作者 / 进度 / 最近阅读 / 移出标记）。
                     shelfMetaLine = { item -> extras.metaLineById[item.id] },
@@ -231,7 +230,6 @@ fun BookshelfScreen(
                     state = current,
                     onOpenDrawer = onOpenDrawer,
                     onRetry = { viewModel.load(force = true, libraryId = temporaryLibraryId) },
-                    onExitTemporaryLibrary = onExitTemporaryLibrary,
                     headerContent = shelfHeader,
                     topBarActions = {
                         BookshelfTopBarActions(
@@ -372,7 +370,6 @@ private fun BookshelfPlaceholder(
     state: BookshelfState,
     onOpenDrawer: (() -> Unit)?,
     onRetry: () -> Unit,
-    onExitTemporaryLibrary: (() -> Unit)? = null,
     /** W6-T10：无服务器书籍库时也要能看到最近阅读 / 本地书籍。 */
     headerContent: (@Composable (horizontalPadding: PaddingValues) -> Unit)? = null,
     topBarActions: @Composable RowScope.() -> Unit = {},
@@ -390,12 +387,7 @@ private fun BookshelfPlaceholder(
         CinefinPageTopBar(
             title = stringResource(CoreR.string.title_book_shelf),
             onOpenDrawer = onOpenDrawer,
-            actions = {
-                if (onExitTemporaryLibrary != null) {
-                    CinefinBackToDefaultChip(onClick = onExitTemporaryLibrary)
-                }
-                topBarActions()
-            },
+            actions = { topBarActions() },
         )
         Spacer(Modifier.height(CinefinSpacing.Space6))
 

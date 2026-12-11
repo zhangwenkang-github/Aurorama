@@ -60,4 +60,10 @@
     <string name="detail_delete_server_action">刪除伺服器檔案</string>
     <string name="detail_delete_server_message">將刪除伺服器上的《%1$s》，檔案無法還原。本機快取與下載紀錄將一併清理。</string>
     <string name="detail_delete_server_confirm">刪除</string>
+    <string name="search_current_library">搜尋範圍：%1$s</string>
+    <string name="family_video_previous_page">‹ 上一頁</string>
+    <string name="family_video_next_page">下一頁 ›</string>
+    <string name="family_video_jump_title">跳轉到頁碼</string>
+    <string name="family_video_jump_range">請輸入 1–%1$d</string>
+    <string name="family_video_jump_confirm">跳轉</string>
 </resources>

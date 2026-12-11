@@ -10,6 +10,7 @@ import com.zhangwenkang.cinefin.repository.catalog.CatalogScope
 import com.zhangwenkang.cinefin.repository.catalog.CatalogSearchQuery
 import com.zhangwenkang.cinefin.utils.Downloader
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,9 @@ constructor(
     private val downloader: Downloader,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+    private val libraryId = savedStateHandle.get<String>("libraryId")?.let(UUID::fromString)
+    val libraryName = libraryId?.let { savedStateHandle.get<String>("libraryName") }
+
     private val _state =
         MutableStateFlow(
             SearchState(
@@ -143,10 +147,12 @@ constructor(
                     _state.emit(SearchState(loading = true, query = query, scope = scope))
                 }
                 val downloadRecords =
-                    withContext(Dispatchers.IO) {
-                        runCatching { downloader.downloadedMediaRecords() }
-                            .getOrDefault(emptyList())
-                    }
+                    if (libraryId == null) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { downloader.downloadedMediaRecords() }
+                                .getOrDefault(emptyList())
+                        }
+                    } else emptyList()
                 val outcome =
                     executeSearch(
                         request = request,
@@ -156,10 +162,14 @@ constructor(
                                     term = it.query,
                                     scope = it.scope,
                                     frozenScope = frozenScope,
+                                    parentId = libraryId,
                                 )
                             )
                         },
-                        localSearch = { localLibraryRepository.search(it.query, it.scope) },
+                        localSearch = {
+                            if (libraryId == null) localLibraryRepository.search(it.query, it.scope)
+                            else emptyList()
+                        },
                         scope = frozenScope,
                         downloads = downloadRecords,
                     )
@@ -285,7 +295,7 @@ constructor(
                 search(query = action.query, scope = current.scope)
             }
             is SearchAction.ChangeScope -> {
-                if (action.scope == _state.value.scope) return
+                if (libraryId != null || action.scope == _state.value.scope) return
                 currentJob?.cancel()
                 catalogGuard.invalidate()
                 clearCompletedRequest()
