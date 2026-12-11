@@ -4,7 +4,7 @@
 
 **2026-12-11 · 当前签名 `68886d8e`（2.0.6（13））。** 双机覆盖并核对 ARM64 SHA-256 `397643EEEB431FC68B27C686E0A60D26277F3DC6F81924C32D489F146A8C411E`。PC-06 Pad 同片 Exo 2.004 秒切到 mpv 2.125 秒后 PGS 上屏，从 7.00 秒定位回 2.375 秒也上屏。mpv 竖屏 HLS 主次都在视频区，下方进度条无遮挡。Libre Debug、全仓格式、player/local、手机播放器和字幕定向、独立网格套件、JNI 与 Graphify 通过。[字幕红绿验收](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC06-Pad/SUMMARY.md) · [签名清单](F:/Develop/code_data/qa/aurorama-v206/68886d8e/candidate-manifest.json)
 
-**2026-12-11 · PC-07 及其他发布门。** `25e88578` 在 K60 恢复旧包写入的 Bengali 和 Afar，验证两项即时及冷启回显，实播自动选中非默认孟加拉语音轨与 Afar 字幕。186 项全部经双首选存取回归。当前签名 K60 的 PC-08 跨服录像共取 182 帧，样本未见旧库封面，B 目录可读。PC-10 Pad 外部应用获得长期焦点后原曲暂停于 226.693 秒，退出后点一次播放，同曲推进到 231.222 秒。两机回生产首页，无测试会话或夹具。M05 Pad 横屏已通过。已复核两机机内哈希，Pad 恢复原自动旋转并已回到竖屏生产首页，无反向映射或播放活动。耳机切换按用户裁决跳过。PC-11 Pad 整机断网后重连原 Wi-Fi，同一视频越过 95.000 秒旧缓冲上限，实际续播到 110.000 秒。已停播并回原生产首页。[Pad 同网恢复](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC11-Pad-Network-20261211/SUMMARY.md)用户明确保留 N01 发布门。生产公开接口 HTTP 200，Jellyfin 日志列表的只读请求返回 401，本机未找到已授权的只读日志入口。GitHub 只读预检未连通，默认入口返回代理 407，显式本机代理及直连未完成 TLS。远端 master 和 tag 待重新核对，R01 保持 `NOT_RUN`。[语言码](F:/Develop/code_data/qa/aurorama-v206/PC07-legacy-language-20261211/SUMMARY.md) · [跨服逐帧](F:/Develop/code_data/qa/aurorama-v206/PC08-cross-server-frames-20261211/SUMMARY.md) · [焦点与恢复](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC10-Pad-AudioFocus/SUMMARY.md)
+**2026-12-11 · PC-07 及其他发布门。** `25e88578` 在 K60 恢复旧包写入的 Bengali 和 Afar，验证两项即时及冷启回显，实播自动选中非默认孟加拉语音轨与 Afar 字幕。186 项全部经双首选存取回归。当前签名 K60 的 PC-08 跨服录像共取 182 帧，样本未见旧库封面，B 目录可读。PC-10 Pad 外部应用获得长期焦点后原曲暂停于 226.693 秒，退出后点一次播放，同曲推进到 231.222 秒。两机回生产首页，无测试会话或夹具。M05 Pad 横屏已通过。已复核两机机内哈希，Pad 恢复原自动旋转并已回到竖屏生产首页，无反向映射或播放活动。耳机切换按用户裁决跳过。PC-11 Pad 整机断网后重连原 Wi-Fi，同一视频越过 95.000 秒旧缓冲上限，实际续播到 110.000 秒。已停播并回原生产首页。[Pad 同网恢复](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC11-Pad-Network-20261211/SUMMARY.md)用户明确保留 N01 发布门。生产公开接口 HTTP 200，Jellyfin 日志列表的只读请求返回 401，本机未找到已授权的只读日志入口。08:58（上海时间）GitHub 直连只读预检通过。远端 `master=4ad980d2` 是本地候选分支祖先，`v2.0.6` 标签和正式或草稿 Release 均未占用，当前 GitHub 授权有写入权限。Git 配置内的默认代理仍返回 407，直连核验使用单次参数。N01 发布门未闭合，R01 保持 `NOT_RUN`。[语言码](F:/Develop/code_data/qa/aurorama-v206/PC07-legacy-language-20261211/SUMMARY.md) · [跨服逐帧](F:/Develop/code_data/qa/aurorama-v206/PC08-cross-server-frames-20261211/SUMMARY.md) · [焦点与恢复](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC10-Pad-AudioFocus/SUMMARY.md)
 
 **2026-12-11 · PC-07 范围已确认。** 用户明确要求旧字幕和音轨语言码随 2.0.6 修复。先复现明确语言码被丢弃、被短关键词误匹配和设置反查错项，修正共享匹配、优先级读写和设置回显。核对旧数据、全部可见选项、两个首选项的保存与回显及真实轨道选择。沿用自由文本规则。[旧候选 186 项审计](F:/Develop/code_data/qa/aurorama-v206/f302f784/R01-PC01-PC08-PC09-20261211/pc07-language-compiled.tsv) · [审计结论](F:/Develop/code_data/qa/aurorama-v206/f302f784/R01-PC01-PC08-PC09-20261211/SUMMARY.md)
 
@@ -76,8 +76,8 @@ Pad 同源原文件直放的慢轮在前 30 秒只读到 2.13 MB，健康轮为 
 2. 2.0.6（13）签名源码 68886d8e。双机核对 ARM64 397643EEEB431FC68B27C686E0A60D26277F3DC6F81924C32D489F146A8C411E，均回生产首页，无测试会话、反向映射或本轮本地测试音频。Pad 默认 ExoPlayer，最后核对为竖屏。证据链接见台账开头。
 3. M05 已验 Pad 横屏，原旋转设置已恢复。PC-10 耳机切换按用户裁决跳过。PC-11 已验 Pad 整机断网后重连原 Wi-Fi，同片越过旧缓冲边界继续播放。Pad 已归还，保持生产服务只读。
 4. PC-06 已在 68886d8e 覆盖 Exo→mpv 同位 PGS、mpv 同核定位及竖屏 HLS 双字幕。PC-07 在 25e88578 已过旧偏好升级、双首选即时和冷启回显及真实轨道。PC-08 当前签名已过跨服逐帧，PC-10 已验外部长期焦点后同位手动继续。复用已通过证据。
-5. 用户要求保留 N01 发布门。缺 12 月 8 日 23:39:06–23:39:45 上海时间的边缘或服务端只读访问日志。生产日志接口匿名返回 401。取得现有只读入口或脱敏日志后，与既有 Pad HTTP 响应体供流证据对齐。
-6. R01 为 NOT_RUN。远端只读预检遇到代理 407 和 TLS 失败，恢复连通后先核 master 及 v2.0.6 tag 占用。全部适用门及用户裁决闭合后按 master 对齐、v2.0.6 tag、Release、重下载双包哈希、更新识别推进。生产服务只读，设备系统设置保持原样。收口时更新项目焦点与本台账。
+5. 用户要求保留 N01 发布门。缺 12 月 8 日 23:39:06–23:39:45 上海时间的边缘或服务端只读访问日志。生产日志接口匿名返回 401。拿到入口或脱敏日志后，先关联 23:39:11.704 的 Range bytes=7214-、23:39:35.171 的客户端读取异常及 23:39:35.178 的后续 Range bytes=2103985-。
+6. R01 为 NOT_RUN。GitHub 默认 Git 代理返回 407，`git -c http.proxy= ls-remote origin` 直连可用。刚验证远端 master 为 4ad980d2，v2.0.6 标签及 Release 未占用。全部适用门和用户裁决闭合后，重核远端再按 master 对齐、v2.0.6 tag、Release、重下载双包哈希、更新识别推进。生产服务只读，设备系统设置保持原样。收口时更新项目焦点与本台账。
 ```
 
 
