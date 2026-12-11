@@ -69,6 +69,39 @@ class MusicNowPlayingTitleTest {
     }
 
     @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
+    fun landscapePhoneSongScrollsAndSeeksWithoutLeavingTrack() {
+        assertLandscapeSongScrollsAndSeeks()
+    }
+
+    @Test
+    @Config(qualifiers = "w1138dp-h711dp-land")
+    fun landscapePadSongScrollsAndSeeksWithoutLeavingTrack() {
+        assertLandscapeSongScrollsAndSeeks()
+    }
+
+    private fun assertLandscapeSongScrollsAndSeeks() {
+        val rows = List(30) { LyricsRow(it * 1000L, "原文 $it", "译文 $it") }
+        val seeks = mutableListOf<Long>()
+        setNowPlaying(
+            title = "横屏歌曲",
+            lyricsState = MusicModeViewModel.LyricsUiState(rows = rows, activeIndex = 0),
+            onSeekLyricLine = { seeks.add(it) },
+        )
+
+        compose.onNodeWithText("横屏歌曲").assertIsDisplayed()
+        compose
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            .performScrollToIndex(25)
+        compose.onNodeWithText("译文 25", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("原文 25").performClick()
+        assertEquals(listOf(25_000L), seeks)
+        compose.onNodeWithText("横屏歌曲").assertIsDisplayed()
+        compose.onNodeWithContentDescription("歌词显示设置").performClick()
+        compose.onNodeWithText("显示设置").assertIsDisplayed()
+    }
+
+    @Test
     fun `song lyric preview opens lyrics while controls stay shared`() {
         setNowPlaying(
             title = "Preview",
@@ -339,6 +372,7 @@ class MusicNowPlayingTitleTest {
         onCyclePlayMode: () -> Unit = {},
         onOpenEffects: () -> Unit = {},
         onOpenQueue: () -> Unit = {},
+        onSeekLyricLine: (Long) -> Unit = {},
         lyricsState: MusicModeViewModel.LyricsUiState = MusicModeViewModel.LyricsUiState(),
     ) {
         val itemId = UUID(0L, 1L)
@@ -384,7 +418,7 @@ class MusicNowPlayingTitleTest {
                             onSelectLyricsFontScale = {},
                             onSelectLyricsLineSpacing = {},
                             onSelectLyricsAlignment = {},
-                            onSeekLyricLine = {},
+                            onSeekLyricLine = onSeekLyricLine,
                         )
                     }
                 }

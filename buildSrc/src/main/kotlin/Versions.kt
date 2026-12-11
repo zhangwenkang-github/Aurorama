@@ -2,8 +2,8 @@ import org.gradle.api.JavaVersion
 
 object Versions {
     // 后续每次发布 versionCode +1（见 docs/RELEASE_PLAN.md §6）。
-    const val APP_CODE = 13
-    const val APP_NAME = "2.0.6"
+    const val APP_CODE = 14
+    const val APP_NAME = "2.0.7"
 
     const val COMPILE_SDK = 37
     const val TARGET_SDK = 36

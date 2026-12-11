@@ -1,5 +1,6 @@
 package com.zhangwenkang.cinefin.music.presentation
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -121,10 +124,11 @@ fun MusicNowPlayingScreen(
         derivedStateOf { NowPlayingTab.fromIndex(pagerState.currentPage) }
     }
     val scope = rememberCoroutineScope()
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var lyricsEntryToken by rememberSaveable { mutableLongStateOf(0L) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var followState by
-        remember(lyricsEntryToken) {
+        remember(item.itemId, lyricsEntryToken) {
             mutableStateOf(LyricsFollowUiState().onPageEntered(lyricsState.display.follow))
         }
     val lyricsPageState =
@@ -138,7 +142,19 @@ fun MusicNowPlayingScreen(
     val currentMs = if (isRestored) item.playbackPosition else positionMs
     var dragValue by remember(item.itemId) { mutableStateOf<Float?>(null) }
 
-    LaunchedEffect(selectedTab) { if (selectedTab == NowPlayingTab.LYRICS) lyricsEntryToken += 1L }
+    LaunchedEffect(selectedTab, landscape) {
+        if (!landscape && selectedTab == NowPlayingTab.LYRICS) lyricsEntryToken += 1L
+    }
+    val fullLyrics: @Composable () -> Unit = {
+        key(item.itemId) {
+            MusicLyricsPage(
+                state = lyricsPageState,
+                followState = followState,
+                onFollowStateChange = { followState = it },
+                onLineClick = onSeekLyricLine,
+            )
+        }
+    }
 
     fun selectTab(tab: NowPlayingTab) {
         val target = nowPlayingTabIndex(tab)
@@ -180,14 +196,9 @@ fun MusicNowPlayingScreen(
                             meta = meta,
                             onOpenArtist = onOpenArtist,
                             onOpenLyrics = { selectTab(NowPlayingTab.LYRICS) },
+                            landscapeLyrics = if (landscape) fullLyrics else null,
                         )
-                    NowPlayingTab.LYRICS ->
-                        MusicLyricsPage(
-                            state = lyricsPageState,
-                            followState = followState,
-                            onFollowStateChange = { followState = it },
-                            onLineClick = onSeekLyricLine,
-                        )
+                    NowPlayingTab.LYRICS -> fullLyrics()
                 }
             }
             SharedPlaybackControls(
@@ -329,6 +340,7 @@ private fun SongTabContent(
     meta: MusicSong?,
     onOpenArtist: (String) -> Unit,
     onOpenLyrics: () -> Unit,
+    landscapeLyrics: (@Composable () -> Unit)?,
 ) {
     val item = queue.currentItem ?: return
     BoxWithConstraints(
@@ -337,7 +349,7 @@ private fun SongTabContent(
                 .padding(horizontal = CinefinSpacing.Space5, vertical = CinefinSpacing.Space2)
     ) {
         val layout = playerLayoutMode(maxWidth, maxHeight)
-        if (layout == PlayerLayoutMode.Regular) {
+        if (layout == PlayerLayoutMode.Regular && landscapeLyrics == null) {
             Column(
                 modifier =
                     Modifier.align(Alignment.TopCenter)
@@ -365,7 +377,7 @@ private fun SongTabContent(
                 }
             }
         } else {
-            val compact = layout == PlayerLayoutMode.Compact
+            val compact = layout != PlayerLayoutMode.Wide
             val trackWidth =
                 minOf(
                     maxWidth * if (compact) 0.36f else 0.34f,
@@ -398,11 +410,17 @@ private fun SongTabContent(
                         )
                     }
                 }
-                LyricsPreview(
-                    state = lyricsState,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onOpenLyrics = onOpenLyrics,
-                )
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    if (landscapeLyrics != null) {
+                        landscapeLyrics()
+                    } else {
+                        LyricsPreview(
+                            state = lyricsState,
+                            modifier = Modifier.fillMaxSize(),
+                            onOpenLyrics = onOpenLyrics,
+                        )
+                    }
+                }
             }
         }
     }
