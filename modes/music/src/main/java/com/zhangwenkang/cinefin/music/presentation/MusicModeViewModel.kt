@@ -619,6 +619,7 @@ constructor(
     /** W82 #25：搜索结果打开曲目。直接从服务器 / 本地曲库快照起播，不受当前来源筛选影响； 曲库尚未加载时记下 id，等 [publishLibraries] 后补播一次。 */
     fun playSongFromRoute(rawItemId: String, rawQueueItemIds: String? = null) {
         val itemId = runCatching { UUID.fromString(rawItemId) }.getOrNull() ?: return
+        if (!savedStateHandle.consumeRoutePlayback(itemId, rawQueueItemIds)) return
         if (rawQueueItemIds == null) {
             playRouteSong(itemId)
         } else {
@@ -4747,4 +4748,13 @@ constructor(
          */
         const val QUEUE_FILL_BATCH_SIZE = 6
     }
+}
+
+/** 导航条目恢复时可以重建专辑详情，但同一次搜索或队列点击只发出一次播放命令。 */
+internal fun SavedStateHandle.consumeRoutePlayback(itemId: UUID, queueItemIds: String?): Boolean {
+    val request = arrayListOf(itemId.toString(), queueItemIds.orEmpty())
+    val key = "music.consumedRoutePlayback"
+    if (get<ArrayList<String>>(key) == request) return false
+    this[key] = request
+    return true
 }

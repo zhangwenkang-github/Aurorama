@@ -1,5 +1,6 @@
 package com.zhangwenkang.cinefin.music.presentation
 
+import androidx.lifecycle.SavedStateHandle
 import com.zhangwenkang.cinefin.music.data.MusicSong
 import com.zhangwenkang.cinefin.music.data.groupAlbums
 import com.zhangwenkang.cinefin.music.data.groupArtists
@@ -10,6 +11,19 @@ import org.junit.Test
 
 /** W1-T08：搜索结果按条目类型进音乐页对应详情层的纯函数单测。 */
 class MusicRouteDetailTargetTest {
+
+    @Test
+    fun playbackIsConsumedOncePerNavigationEntryAndOrderedQueue() {
+        val entry = SavedStateHandle()
+        val song = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        assertEquals(true, entry.consumeRoutePlayback(song, null))
+        assertEquals(false, entry.consumeRoutePlayback(song, null))
+        assertEquals(true, entry.consumeRoutePlayback(song, "$song,$other"))
+        assertEquals(false, entry.consumeRoutePlayback(song, "$song,$other"))
+        assertEquals(true, entry.consumeRoutePlayback(song, "$other,$song"))
+        assertEquals(true, SavedStateHandle().consumeRoutePlayback(song, null))
+    }
 
     @Test
     fun `专辑与艺术家按标题定位详情层`() {
