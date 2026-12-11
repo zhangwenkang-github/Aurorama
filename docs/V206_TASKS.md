@@ -2,9 +2,13 @@
 
 ## 当前状态
 
+**2026-12-11 · 2.0.6（13）已发布，资产验收通过。** 09:10:17（上海时间）公开 Release，远端 `master` 和 `v2.0.6` 指向 `979fac0f`，签名源码 `68886d8e`。双包已重新下载，SHA-256、v2 签名、证书和元数据一致。K60 已确认 2.0.6 为最新并回原首页。Pad 偶发慢播归因按用户裁决延期。[GitHub Release](https://github.com/zhangwenkang-github/Aurorama/releases/tag/v2.0.6) · [发布后验收](F:/Develop/code_data/qa/aurorama-v206/release-20261211/SUMMARY.md) · [发布说明](RELEASE_NOTES_v2.0.6.md)
+
+**GitHub 云端单测待查。** 发布时该工作流仍在执行，后续报 7 项失败。Build 和 Format 通过。6 项网格超时与 2.0.5 云端失败逐项相同，均在初次分页。下载超时恢复用例在发布提交本机定向通过 1/1，云端失败原因待复现。[本次工作流](https://github.com/zhangwenkang-github/Aurorama/actions/runs/48687194902) · [2.0.5 对照](https://github.com/zhangwenkang-github/Aurorama/actions/runs/47604980750)。
+
 **2026-12-11 · 当前签名 `68886d8e`（2.0.6（13））。** 双机覆盖并核对 ARM64 SHA-256 `397643EEEB431FC68B27C686E0A60D26277F3DC6F81924C32D489F146A8C411E`。PC-06 Pad 同片 Exo 2.004 秒切到 mpv 2.125 秒后 PGS 上屏，从 7.00 秒定位回 2.375 秒也上屏。mpv 竖屏 HLS 主次都在视频区，下方进度条无遮挡。Libre Debug、全仓格式、player/local、手机播放器和字幕定向、独立网格套件、JNI 与 Graphify 通过。[字幕红绿验收](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC06-Pad/SUMMARY.md) · [签名清单](F:/Develop/code_data/qa/aurorama-v206/68886d8e/candidate-manifest.json)
 
-**2026-12-11 · PC-07 及其他发布门。** `25e88578` 在 K60 恢复旧包写入的 Bengali 和 Afar，验证两项即时及冷启回显，实播自动选中非默认孟加拉语音轨与 Afar 字幕。186 项全部经双首选存取回归。当前签名 K60 的 PC-08 跨服录像共取 182 帧，样本未见旧库封面，B 目录可读。PC-10 Pad 外部应用获得长期焦点后原曲暂停于 226.693 秒，退出后点一次播放，同曲推进到 231.222 秒。两机回生产首页，无测试会话或夹具。M05 Pad 横屏已通过。已复核两机机内哈希，Pad 恢复原自动旋转并已回到竖屏生产首页，无反向映射或播放活动。耳机切换按用户裁决跳过。PC-11 Pad 整机断网后重连原 Wi-Fi，同一视频越过 95.000 秒旧缓冲上限，实际续播到 110.000 秒。已停播并回原生产首页。[Pad 同网恢复](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC11-Pad-Network-20261211/SUMMARY.md) 用户裁定 Pad 偶发慢播归因延期，并授权没有其他阻断项时发布。本版保留已验的同集详情修复。复核适用产品卡和 PC-01 至 PC-12，未发现其他发布阻断。签名双包的应用 ID、版本、ABI、v2 签名、体积和 SHA-256 已核对，R01 执行发布。[语言码](F:/Develop/code_data/qa/aurorama-v206/PC07-legacy-language-20261211/SUMMARY.md) · [跨服逐帧](F:/Develop/code_data/qa/aurorama-v206/PC08-cross-server-frames-20261211/SUMMARY.md) · [焦点与恢复](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC10-Pad-AudioFocus/SUMMARY.md)
+**2026-12-11 · PC-07 及其他发布门。** `25e88578` 在 K60 恢复旧包写入的 Bengali 和 Afar，验证两项即时及冷启回显，实播自动选中非默认孟加拉语音轨与 Afar 字幕。186 项全部经双首选存取回归。当前签名 K60 的 PC-08 跨服录像共取 182 帧，样本未见旧库封面，B 目录可读。PC-10 Pad 外部应用获得长期焦点后原曲暂停于 226.693 秒，退出后点一次播放，同曲推进到 231.222 秒。两机回生产首页，无测试会话或夹具。M05 Pad 横屏已通过。已复核两机机内哈希，Pad 恢复原自动旋转并已回到竖屏生产首页，无反向映射或播放活动。耳机切换按用户裁决跳过。PC-11 Pad 整机断网后重连原 Wi-Fi，同一视频越过 95.000 秒旧缓冲上限，实际续播到 110.000 秒。已停播并回原生产首页。[Pad 同网恢复](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC11-Pad-Network-20261211/SUMMARY.md) 用户裁定 Pad 偶发慢播归因延期，并授权没有其他阻断项时发布。本版保留已验的同集详情修复。复核适用产品卡和 PC-01 至 PC-12，未发现其他发布阻断。签名双包的应用 ID、版本、ABI、v2 签名、体积和 SHA-256 已核对。[语言码](F:/Develop/code_data/qa/aurorama-v206/PC07-legacy-language-20261211/SUMMARY.md) · [跨服逐帧](F:/Develop/code_data/qa/aurorama-v206/PC08-cross-server-frames-20261211/SUMMARY.md) · [焦点与恢复](F:/Develop/code_data/qa/aurorama-v206/68886d8e/PC10-Pad-AudioFocus/SUMMARY.md)
 
 **2026-12-11 · PC-07 范围已确认。** 用户明确要求旧字幕和音轨语言码随 2.0.6 修复。先复现明确语言码被丢弃、被短关键词误匹配和设置反查错项，修正共享匹配、优先级读写和设置回显。核对旧数据、全部可见选项、两个首选项的保存与回显及真实轨道选择。沿用自由文本规则。[旧候选 186 项审计](F:/Develop/code_data/qa/aurorama-v206/f302f784/R01-PC01-PC08-PC09-20261211/pc07-language-compiled.tsv) · [审计结论](F:/Develop/code_data/qa/aurorama-v206/f302f784/R01-PC01-PC08-PC09-20261211/SUMMARY.md)
 
@@ -63,21 +67,20 @@ Pad 同源原文件直放的慢轮在前 30 秒只读到 2.13 MB，健康轮为 
 | V02 · 视频主页下拉刷新 | K60 正确夹具下的库卡和聚合均发起真实 Items 查询，并显示新库名；Pad 原夹具触发查询已验 | 默认库卡和聚合网格下拉实际刷新，旧内容可继续看 |
 | N01 · Pad 间歇超时与速度差 | 同集详情缓存缺陷已修，K60 签名夹具复验通过。Pad 原文件偶发慢播的故障归属按用户裁决延期 | 保留客户端供流证据，后续取得边缘或服务端日志再归因 |
 | M05 · 音乐播放页布局 | K60 竖屏、Pad 竖屏及 `68886d8e` Pad 横屏通过 | [Pad 横屏实证](F:/Develop/code_data/qa/aurorama-v206/68886d8e/M05-Pad-Landscape-20261211/SUMMARY.md) |
-| R01 · 2.0.6 正式发布 | 当前签名 `68886d8e`，适用核心验收和双包预检通过 | 按 [R01](#r01--候选验证和发布) 完成远端对齐、正式发布和发布后验收 |
+| R01 · 2.0.6 正式发布 | 已发布并完成双包与更新识别验收，`v2.0.6` 与远端 `master` 对齐 `979fac0f` | [发布后验收](F:/Develop/code_data/qa/aurorama-v206/release-20261211/SUMMARY.md) |
 
 术语见[项目词汇表](../GLOSSARY.md)。同一工作树由当任主会话管理，DeepSeek 按卡和文件所有权办事。P01 与 P02 共同修改播放器主控件，串行合入。出图取设备参照与 N01 使用同一设备时由主会话排程，设备归还后再交给下一卡。
 
 ### 下会话开工提示词
 
 ```
-继续完成 Aurorama 2.0.6 的 R01。全程用简体中文，按获准条件推进发布。
-
-1. 附加并只用 F:/Develop/codex_data/work_tree/v2.0.6/Aurorama，分支 codex/v2.0.6，主检出只读。按 AGENTS.md 开工，读项目焦点、本台账、TEST_PLAN §1.2 和 §8 及共享 Engramory。DeepSeek 上轮实时查询关闭，派单时再查。
-2. 2.0.6（13）签名源码 68886d8e。双机核对 ARM64 397643EEEB431FC68B27C686E0A60D26277F3DC6F81924C32D489F146A8C411E，均回生产首页，无测试会话、反向映射或本轮本地测试音频。Pad 默认 ExoPlayer，最后核对为竖屏。证据链接见台账开头。
-3. M05 已验 Pad 横屏，原旋转设置已恢复。PC-10 耳机切换按用户裁决跳过。PC-11 已验 Pad 整机断网后重连原 Wi-Fi，同片越过旧缓冲边界继续播放。Pad 已归还，保持生产服务只读。
-4. PC-06 已在 68886d8e 覆盖 Exo→mpv 同位 PGS、mpv 同核定位及竖屏 HLS 双字幕。PC-07 在 25e88578 已过旧偏好升级、双首选即时和冷启回显及真实轨道。PC-08 当前签名已过跨服逐帧，PC-10 已验外部长期焦点后同位手动继续。复用已通过证据。
-5. 用户裁定本版延期处理 Pad 偶发慢播归因。同集详情修复已验。后续取得 12 月 8 日 23:39:06–23:39:45 上海时间的日志，关联 23:39:11.704 的 Range bytes=7214-、23:39:35.171 的读取异常及 23:39:35.178 的后续 Range bytes=2103985-。
-6. R01 已完成适用门复核和双包预检。GitHub Git 命令用 `-c http.proxy=` 可直连。重核远端后对齐 master，推送 v2.0.6 tag，发布 Release，重下载双包复核，并抽验 K60 更新识别。生产服务只读，设备系统设置保持原样。收口时更新项目焦点与本台账。
+1. 角色与工作区：继续维护 Aurorama。2.0.6 发布工作树为 F:/Develop/codex_data/work_tree/v2.0.6/Aurorama（codex/v2.0.6），主检出保持只读。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V206_TASKS.md 当前状态 → 共享 Engramory。
+3. 现状：2.0.6（13）已发布，远端 master 与 v2.0.6 标签在发布时均为 979fac0f，签名源码 68886d8e。公开双 APK 实际下载后的哈希、签名和元数据已核对，K60 检查更新显示已是最新。
+4. 后续维护：GitHub Unit Tests 有 6 项历史网格超时和 1 项下载超时恢复断言，见台账顶部。先在 CI 环境复现并核对失败断言，发布资产保持现状。Pad 原文件偶发慢播归因按用户裁决延期。用户授权接续后，先取 2026-12-08 23:39:06–23:39:45（上海时间）的边缘或服务器访问日志，与 N01 的 206 Range 和客户端读取断点对齐。同集详情修复已随 2.0.6 发布。
+5. 设计和取证：沿用已批准定稿。耳机切换及换到另一网络按本版用户裁决未验；P02 自由小窗和折叠形态待合适设备。
+6. 门禁和末态：见 AGENTS.md。两机保留本版，K60 已回原生产首页、无播放会话或反向映射。生产服务只读。
+7. 证据：F:/Develop/code_data/qa/aurorama-v206/release-20261211/SUMMARY.md。后续按用户点名的工作推进。
 ```
 
 
