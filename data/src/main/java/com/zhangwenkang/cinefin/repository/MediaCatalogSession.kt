@@ -53,6 +53,9 @@ constructor(
         )
     }
 
+    /** 播放队列随服务器和账号隔离，离线模式与目录修订号不改变归属。 */
+    fun currentAccountKey(): String? = currentScope()?.let { "${it.serverId}/${it.userId}" }
+
     fun isCurrent(scope: MediaCatalogScope?): Boolean = scope != null && currentScope() == scope
 
     fun observeChanges(): Flow<Unit> = callbackFlow {

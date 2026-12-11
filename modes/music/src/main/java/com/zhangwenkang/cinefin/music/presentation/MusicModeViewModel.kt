@@ -465,9 +465,13 @@ constructor(
     /** 上次会话的队列快照（W21-R2）：未点播放前只在本地展示 / 编辑。 */
     private val _restoredQueue = MutableStateFlow<MusicQueue?>(null)
 
+    private val queueOwner = MutableStateFlow(persister.currentOwner())
+
     /** 正在播放的队列（当前曲目 / 播放模式 / 顺序）；无播放会话时回落到恢复快照，底栏与队列面板直接消费。 */
     val queue: StateFlow<MusicQueue?> =
-        combine(playbackController.queue, _restoredQueue) { live, restored -> live ?: restored }
+        combine(playbackController.queue, _restoredQueue, queueOwner) { live, restored, owner ->
+                live?.takeIf { it.owner == owner } ?: restored?.takeIf { it.owner == owner }
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** 点歌后、目标曲解析完成前的乐观展示目标；只影响当前曲高亮与底部条，不碰真实播放队列。 */
@@ -499,8 +503,8 @@ constructor(
 
     /** 播放模式（W23-MUSIC · C 组）：从队列的 repeatMode + shuffleEnabled 反推五种模式， 队列被持久化时模式跟着一起落盘，不需要额外偏好键。 */
     val playMode: StateFlow<MusicPlayMode> =
-        combine(playbackController.queue, _restoredQueue) { live, restored ->
-                val queue = live ?: restored
+        queue
+            .map { queue ->
                 musicPlayModeOf(
                     repeatMode = queue?.repeatMode ?: RepeatMode.OFF,
                     shuffleEnabled = queue?.shuffleEnabled ?: false,
@@ -778,7 +782,19 @@ constructor(
                 }
                 appPreferences.offlineMode.backendName,
                 appPreferences.currentServer.backendName,
-                appPreferences.mediaCatalogScopeRevision.backendName -> refresh()
+                appPreferences.mediaCatalogScopeRevision.backendName -> {
+                    val owner = persister.currentOwner()
+                    if (owner != queueOwner.value) {
+                        playJob?.cancel()
+                        restorePlayJob?.cancel()
+                        _pendingPlayback.value = null
+                        _restoredQueue.value = null
+                        restoredSnapshot = null
+                        queueOwner.value = owner
+                        restoreQueue()
+                    }
+                    refresh()
+                }
             }
         }
 
@@ -877,8 +893,10 @@ constructor(
      * 续播路径（MU-9 同一条）。
      */
     private fun restoreQueue() {
+        val owner = queueOwner.value
         viewModelScope.launch {
             val snapshot = runCatching { persister.load() }.getOrNull()
+            if (queueOwner.value != owner || persister.currentOwner() != owner) return@launch
             restoredSnapshot = snapshot
             if (snapshot == null) return@launch
             if (playbackController.queue.value == null) {
@@ -889,13 +907,15 @@ constructor(
 
     /** 优先用活动队列，其次用本次恢复态编辑后的队列，最后才用磁盘只读快照。 */
     private fun latestQueueSnapshot(): MusicQueueSnapshot? =
-        playbackController.queue.value?.let { queue ->
-            MusicQueueSnapshot(
-                queue = queue,
-                positionMs = playbackController.positionMs.value,
-                savedAt = 0L,
-            )
-        }
+        playbackController.queue.value
+            ?.takeIf { it.owner == queueOwner.value }
+            ?.let { queue ->
+                MusicQueueSnapshot(
+                    queue = queue,
+                    positionMs = playbackController.positionMs.value,
+                    savedAt = 0L,
+                )
+            }
             ?: _restoredQueue.value?.let { queue ->
                 MusicQueueSnapshot(
                     queue = queue,

@@ -14,6 +14,7 @@ import com.zhangwenkang.cinefin.player.core.domain.models.RepeatMode
 import com.zhangwenkang.cinefin.player.core.domain.models.TrackSourceType
 import com.zhangwenkang.cinefin.player.local.domain.MusicPlaybackController
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -33,6 +34,40 @@ import org.junit.Test
  * → UnknownHost / BUFFERING 卡死。修复后同一快照必须命中本机已下载文件。
  */
 class MusicQueueRestoreReparseTest {
+
+    @Test
+    fun `旧快照必须同时匹配服务器路径和账号`() {
+        val base = "https://fixture.example/jellyfin"
+        val track = "$base/Audio/$downloadedId/universal?UserId=user-one"
+        assertTrue(legacyQueueItemMatches(track, base, "user-one"))
+        assertFalse(legacyQueueItemMatches(track, base, "user-two"))
+        assertFalse(legacyQueueItemMatches(track, "https://fixture.example/other", "user-one"))
+        assertFalse(legacyQueueItemMatches(track, "https://other.example/jellyfin", "user-one"))
+        assertFalse(legacyQueueItemMatches(track.substringBefore('?'), base, "user-one"))
+        assertFalse(legacyQueueItemMatches(track, null, null))
+    }
+
+    @Test
+    fun `其他服务器或账号的快照在下载重解析前丢弃`() = runBlocking {
+        val storage = mockk<MusicStorage>()
+        val stored = storedQueue()
+        coEvery { storage.loadQueue() } returns stored
+        val session = mockk<MediaCatalogSession>()
+        val repository = mockk<JellyfinRepository>()
+        val persister =
+            MusicQueuePersister(
+                MusicQueueStore(storage),
+                mockk(),
+                appPreferences(),
+                repository,
+                session,
+            )
+        for (owner in listOf("server/other", "other/account", null)) {
+            every { session.currentAccountKey() } returns owner
+            org.junit.Assert.assertNull(persister.load())
+        }
+        coVerify(exactly = 0) { repository.getDownloadedLocalSource(any()) }
+    }
 
     private val downloadedId = UUID.fromString("354cc62f-e51d-ae66-693d-6e12d747e56b")
     private val missingId = UUID.fromString("7a2b1e55-3f5a-4d7e-9a6b-0c1d2e3f4a5b")
@@ -106,6 +141,7 @@ class MusicQueueRestoreReparseTest {
                     source = QueueSource.MANUAL.name,
                     sourceId = null,
                     savedAt = 5L,
+                    owner = "server/account",
                 ),
         )
 
@@ -153,6 +189,7 @@ class MusicQueueRestoreReparseTest {
                 playbackController = mockk<MusicPlaybackController>(relaxed = true),
                 appPreferences = appPreferences(),
                 repository = repository,
+                catalogSession = mockk { every { currentAccountKey() } returns "server/account" },
             )
 
         val snapshot = persister.load()!!

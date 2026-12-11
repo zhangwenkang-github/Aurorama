@@ -80,6 +80,7 @@ internal fun MusicQueue.toStored(positionMs: Long, savedAt: Long): StoredQueue =
                 shuffleOrder = shuffleOrder.takeIf { canPersistOrder }?.joinToString(","),
                 shuffleSeed = shuffleSeed.takeIf { canPersistOrder },
                 shuffleKeepCurrentFirst = shuffleKeepCurrentFirst && shuffleEnabled,
+                owner = owner,
             ),
     )
 }
@@ -129,6 +130,7 @@ internal fun StoredQueue.toSnapshot(): MusicQueueSnapshot? {
                 shuffleSeed = restoredShuffleSeed,
                 upNext = restoredUpNext,
                 shuffleKeepCurrentFirst = state.shuffleKeepCurrentFirst && state.shuffleEnabled,
+                owner = state.owner,
             ),
         positionMs = positionMs,
         savedAt = state.savedAt,

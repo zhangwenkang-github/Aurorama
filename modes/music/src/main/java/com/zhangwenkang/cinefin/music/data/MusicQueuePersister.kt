@@ -4,6 +4,7 @@ import com.zhangwenkang.cinefin.player.core.domain.models.MusicQueue
 import com.zhangwenkang.cinefin.player.core.domain.models.isValidShuffleOrder
 import com.zhangwenkang.cinefin.player.local.domain.MusicPlaybackController
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -15,6 +16,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * 音乐队列自动存档（W21-R2）。
@@ -32,6 +34,7 @@ constructor(
     private val playbackController: MusicPlaybackController,
     private val appPreferences: AppPreferences,
     private val repository: JellyfinRepository,
+    private val catalogSession: MediaCatalogSession,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -53,13 +56,32 @@ constructor(
         }
     }
 
+    fun currentOwner(): String? = catalogSession.currentAccountKey()
+
     /** 读取上次快照；用户在偏好里关闭恢复开关时返回 null。 */
     suspend fun load(): MusicQueueSnapshot? {
         if (!enabled()) return null
+        val owner = currentOwner()
         val snapshot = store.load() ?: return null
-        return snapshot.withLocalDownloadedSources { itemId ->
-            runCatching { repository.getDownloadedLocalSource(itemId) }.getOrNull()
+        val queue = snapshot.queue
+        if (queue.owner != null) {
+            if (queue.owner != owner) return null
+        } else {
+            val scope = catalogSession.currentScope()
+            val baseUrl = runCatching { repository.getBaseUrl() }.getOrNull()
+            if (
+                !queue.playbackItems.all {
+                    legacyQueueItemMatches(it.mediaSourceUri, baseUrl, scope?.userId?.toString())
+                }
+            )
+                return null
         }
+        return snapshot
+            .copy(queue = queue.copy(owner = owner))
+            .withLocalDownloadedSources { itemId ->
+                runCatching { repository.getDownloadedLocalSource(itemId) }.getOrNull()
+            }
+            .takeIf { currentOwner() == owner }
     }
 
     /** 恢复态下的队列编辑（拖拽 / 移除）立即落盘。 */
@@ -89,6 +111,25 @@ constructor(
         /** 位置落盘节流：最多丢 5 秒播放进度。 */
         const val SAVE_INTERVAL_MS = 5_000L
     }
+}
+
+/** 旧队列只在所有曲目的来源都可核对时恢复。系统文档 URI 来自设备媒体库。 */
+internal fun legacyQueueItemMatches(raw: String, baseUrl: String?, userId: String?): Boolean {
+    if (raw.startsWith("content://", ignoreCase = true)) return true
+    val item = raw.toHttpUrlOrNull() ?: return false
+    val base = baseUrl?.toHttpUrlOrNull() ?: return false
+    if (
+        userId.isNullOrBlank() ||
+            item.scheme != base.scheme ||
+            item.host != base.host ||
+            item.port != base.port
+    )
+        return false
+    val prefix = base.pathSegments.dropLastWhile { it.isEmpty() }
+    val path = item.pathSegments
+    return path.take(prefix.size) == prefix &&
+        path.getOrNull(prefix.size).equals("Audio", true) &&
+        item.queryParameter("UserId").equals(userId, true)
 }
 
 /**

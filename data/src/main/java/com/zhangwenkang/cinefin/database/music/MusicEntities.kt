@@ -42,6 +42,7 @@ data class MusicQueueStateEntity(
     val shuffleSeed: Long? = null,
     /** W5 T5（MUSIC-12）：随机并保持当前曲目居首；v3 旧数据由迁移补默认值 false。 */
     @ColumnInfo(defaultValue = "0") val shuffleKeepCurrentFirst: Boolean = false,
+    val owner: String? = null,
 ) {
     companion object {
         const val SINGLETON_ID = 0

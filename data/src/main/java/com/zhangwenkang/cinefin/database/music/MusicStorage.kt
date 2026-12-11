@@ -58,13 +58,13 @@ constructor(
                     shuffleOrder = queue.state.shuffleOrder,
                     shuffleSeed = queue.state.shuffleSeed,
                     shuffleKeepCurrentFirst = queue.state.shuffleKeepCurrentFirst,
+                    owner = queue.state.owner,
                 ),
         )
     }
 
     override suspend fun loadQueue(): StoredQueue? {
-        val state = musicQueueDao.getState() ?: return null
-        val items = musicQueueDao.getItems()
+        val (state, items) = musicQueueDao.readSnapshot() ?: return null
         if (items.isEmpty()) return null
         return StoredQueue(
             items =
@@ -95,6 +95,7 @@ constructor(
                     shuffleOrder = state.shuffleOrder,
                     shuffleSeed = state.shuffleSeed,
                     shuffleKeepCurrentFirst = state.shuffleKeepCurrentFirst,
+                    owner = state.owner,
                 ),
         )
     }

@@ -20,7 +20,7 @@ import androidx.sqlite.execSQL
             LocalPlaylistEntity::class,
             LocalPlaylistEntryEntity::class,
         ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -135,6 +135,12 @@ abstract class MusicDatabase : RoomDatabase() {
                 override suspend fun migrate(connection: SQLiteConnection) {
                     musicMigration6To7Statements { table -> connection.tableColumns(table) }
                         .forEach { sql -> connection.execSQL(sql) }
+                }
+            }
+        val MIGRATION_7_8 =
+            object : Migration(7, 8) {
+                override suspend fun migrate(connection: SQLiteConnection) {
+                    connection.execSQL("ALTER TABLE music_queue_state ADD COLUMN owner TEXT")
                 }
             }
     }

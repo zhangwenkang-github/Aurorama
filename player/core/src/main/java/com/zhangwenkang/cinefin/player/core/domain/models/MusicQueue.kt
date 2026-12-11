@@ -63,6 +63,8 @@ data class MusicQueue(
     val upNextPlaying: PlayerItem? = null,
     /** 随机细分（MUSIC-12）：true = 当前曲目固定在随机序首位。 */
     val shuffleKeepCurrentFirst: Boolean = false,
+    /** 建队时的服务器与账号，旧版快照没有该字段。 */
+    val owner: String? = null,
 ) {
     /** 当前曲目；队列为空时返回 null。 */
     val currentItem: PlayerItem?

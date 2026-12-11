@@ -26,6 +26,7 @@ import com.zhangwenkang.cinefin.player.local.audio.ReplayGainReadResult
 import com.zhangwenkang.cinefin.player.local.audio.ReplayGainTagReader
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerHolder
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -66,6 +67,7 @@ constructor(
     private val coordinator: PlaybackCoordinator,
     private val serviceStarter: PlaybackServiceStarter,
     private val repository: JellyfinRepository,
+    private val catalogSession: MediaCatalogSession,
     private val audioEffects: MusicAudioEffectsController,
     private val replayGainReader: ReplayGainTagReader,
     private val sleepTimer: SleepTimerController,
@@ -299,6 +301,15 @@ constructor(
         }
         // W5-T6：音乐倍速（进程级，不落偏好）——只在音乐会话内写共享播放器。
         scope.launch { audioEffects.playbackSpeed.collect { speed -> applyPlaybackSpeed(speed) } }
+        scope.launch {
+            catalogSession.observeChanges().collect {
+                val owner = _queue.value?.owner
+                if (owner != null && owner != catalogSession.currentAccountKey()) {
+                    // 身份已提交，不能把旧曲目的停止位置写到新账号。
+                    stop(reportPlayback = false)
+                }
+            }
+        }
         // ReplayGain 模式切换（UI 面板）时立刻按当前曲目重算增益。
         scope.launch { audioEffects.replayGainMode.collect { refreshReplayGain() } }
         // W35：本机增益覆盖写入 / 清除后重读标签（覆盖文件优先级最高，立即生效）。
@@ -311,7 +322,10 @@ constructor(
             return
         }
         val normalized =
-            queue.copy(currentIndex = normalizeStartIndex(startIndex, queue.items.size))
+            queue.copy(
+                currentIndex = normalizeStartIndex(startIndex, queue.items.size),
+                owner = queue.owner ?: catalogSession.currentAccountKey(),
+            )
         _queue.value = normalized
         // W5-T7：换队列重新开始 → 淡化资格复位（随后由 PLAYLIST_CHANGED 过渡保持"不可淡化"）
         crossfadeEligibility.reset()
@@ -656,7 +670,9 @@ constructor(
         _queue.value = player.captureShuffleSnapshot(updated)
     }
 
-    override fun stop() {
+    override fun stop() = stop(reportPlayback = true)
+
+    private fun stop(reportPlayback: Boolean) {
         playbackJob?.cancel()
         playbackJob = null
         // W5-T8：停止 = 本轮播放结束，清掉挂起的错误重试与重试记忆
@@ -698,7 +714,7 @@ constructor(
         audioEffects.resetPlaybackSpeedForSessionStart()
         player.setPlaybackSpeed(MUSIC_DEFAULT_PLAYBACK_SPEED)
         playerHolder.applyMusicPlaybackTuning(inMusicSession = false)
-        if (itemId != null) {
+        if (reportPlayback && itemId != null) {
             reportStop(itemId, positionMs, durationMs)
         }
     }

@@ -41,6 +41,7 @@ data class StoredQueueState(
     val shuffleSeed: Long? = null,
     /** 随机模式细分（W5 T5）：true = 随机并保持当前曲目居首。 */
     val shuffleKeepCurrentFirst: Boolean = false,
+    val owner: String? = null,
 )
 
 /** 一份完整的队列快照（items 按 [StoredQueueItem.position] 升序）。 */

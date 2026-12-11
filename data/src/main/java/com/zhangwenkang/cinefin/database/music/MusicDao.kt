@@ -16,6 +16,10 @@ interface MusicQueueDao {
     @Query("SELECT * FROM music_queue_state WHERE id = 0")
     suspend fun getState(): MusicQueueStateEntity?
 
+    @Transaction
+    suspend fun readSnapshot(): Pair<MusicQueueStateEntity, List<MusicQueueItemEntity>>? =
+        getState()?.let { it to getItems() }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertItems(items: List<MusicQueueItemEntity>)
 
