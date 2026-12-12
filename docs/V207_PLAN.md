@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-**2026-12-12 · Android 2.0.7（14）本地签名候选 `7959dc34`，待 K60 验证离线冷启与回在线补同步，未发布。** [本轮验收与可执行步骤](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/ACCEPTANCE.md) · [ARM64](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/Aurorama-2.0.7-7959dc34-arm64-v8a.apk) · [通用包](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/Aurorama-2.0.7-7959dc34-universal.apk) · [接续提示词](#android-开发)
+**2026-12-12 · Android 2.0.7（14）本地签名候选 `7959dc34`，K60 已验，授权内的开发与验收已完成，未发布。** [本轮验收](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/ACCEPTANCE.md) · [ARM64](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/Aurorama-2.0.7-7959dc34-arm64-v8a.apk) · [通用包](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/Aurorama-2.0.7-7959dc34-universal.apk) · [发布说明草稿](RELEASE_NOTES_v2.0.7.md) · [接续提示词](#android-开发)
 
 | 候选 | 已验与待验 |
 |---|---|
 | `a74151d9` 音乐热切 | K60 在线 → 离线 → 在线 PID 1064，离线 01 实播至 12.590 秒，请求 74 → 74，切回在线 02 恢复歌词、起播、暂停、继续、周期进度和停止。[同进程](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/a74151d9/k60/checks-onA.json) · [离线冷启后回在线](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/a74151d9/k60/checks-offCold.json)。另见冷启点播前一次 UserData，路径模板未记录正文，未证实收藏变化。 |
-| `7959dc34` 补同步 | 离线冷启不调度用户数据上传，后台任务在发送前复核模式，回在线复用原调度。待确认离线保留进度、回在线按同源曲目补传一次，并核对字段。新夹具 QA26895S 已备，未启动。 |
-| 检查 | 两次 Debug、签名 Release、JNI、全仓 ktfmtCheck 和 Graphify 已完成。首轮[数据、播放器、音乐、手机 2,798 项](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/a74151d9/junit-summary.json)，后续[核心、手机 1,350 项](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/junit-summary.json)，零失败、零跳过。K60 [机内包](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/a74151d9/k60/candidate.json)仍为 a74151d9，[原账号首页](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/a74151d9/k60/cleanup-ui.json)与[运行时清理](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/a74151d9/k60/fixture/cleanup-runtime.json)已核对，已释放。未操作 Pad。 |
+| `7959dc34` 补同步 | [K60 离线 01](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/k60/checks-offSync.json) 点播、暂停、继续及停播后冷启，PID 8073 → 10867，请求数 47 → 47。主动选择测试服时只读账号，登录后[仅补传一次](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/k60/sync-verified.json)，同源 01 为 14.552 秒，收藏和已播均为 false。[在线 02](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/k60/checks-onSync.json) 歌词、音频、起停和进度恢复，停止 14.805 秒。 |
+| 检查 | 两轮 Debug、签名 Release、JNI、全仓 ktfmtCheck 和 Graphify 已完成。首轮[数据、播放器、音乐、手机 2,798 项](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/a74151d9/junit-summary.json)，后续[核心、手机 1,350 项](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/junit-summary.json)，零失败、零跳过。K60 [机内 SHA-256](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/k60/candidate.json) 与新 ARM64 一致，[原账号首页](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/k60/cleanup-ui.json)及[运行时清理](F:/Develop/code_data/qa/aurorama-v207/music-switch-20261212/7959dc34/k60/fixture/cleanup-runtime.json)已核对，已释放。通用包仅核对产物。本轮未操作 Pad。 |
 | 前序 | `d5467906` 修正家庭录像页码范围，`4b26f15e` 恢复横屏歌曲菜单滚动，K60 已验。共用检查 PC-01 至 PC-12 依[分候选记录](F:/Develop/code_data/qa/aurorama-v207/final-20261212/ACCEPTANCE.md)复用，PC-10 热切换见本轮。A6 日用反馈前不主动采样，Pad 慢流延期。 |
 
 ### 上一轮本地候选 7fc68a86
@@ -91,13 +91,13 @@ A1/A2 签名候选 b0bff97d 的 SHA-256 为 `738353da82669964aea7a348625cc52d003
 ### Android 开发
 
 ```text
-1. 角色与工作区：你是接续主负责人，继续 Android 2.0.7 至本版授权工作完成。仅在 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama（codex/v2.0.7）工作，桌面默认主树不适用。所有仓库命令显式 workdir，先核对 git status 和 git log，不建新树。
+1. 角色与工作区：你是 Android 2.0.7 接续主负责人，按用户新增反馈或发布授权处理。仅在 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama（codex/v2.0.7）工作，桌面默认主树不适用。所有仓库命令显式 workdir，先核对 git status 和 git log，不建新树。
 2. 开工读序：该树 AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V207_PLAN.md 当前状态 → 共享 Engramory 索引。按 Graphify 规则查代码。
-3. 现状：签名源码 7959dc34，未装机。K60 已装 a74151d9，双向热切与离线冷启转在线的歌词、起停和进度均已通过，但离线冷启动时额外发出一次 UserData。7959dc34 已修后台调度，通过本地检查。K60 原账号首页，已释放，临时服务器、监听和映射已清。本轮详情及可运行步骤见 F:\Develop\code_data\qa\aurorama-v207\music-switch-20261212\ACCEPTANCE.md，先读完。
-4. 首步：只在 K60 空闲时按该记录“7959dc34 K60 首步与验收”登记设备并核对机内包，原位安装新候选。使用已备未启动的 QA26895S 回环夹具实测。在线下载 01、离线点播与停止、离线冷启不上传、回在线补传同源进度、在线 02 正常上报。核对曲目、位置、收藏和已播字段。遇实证问题继续修复验收，不只读确认。
+3. 现状：Android 2.0.7（14）源码 7959dc34，后续仅文档。K60 已覆盖并验过离线冷启不上传、回在线同源进度仅补传一次，在线起停正常。已恢复原账号首页、清场并释放。见 F:\Develop\code_data\qa\aurorama-v207\music-switch-20261212\ACCEPTANCE.md。
+4. 首步：按用户新指示接续。收到 A6 日用反馈时按设备与时段查两份轮转日志。若获发布授权，先核对授权范围、分支差异、签名清单及 docs/RELEASE_NOTES_v2.0.7.md，按 AGENTS.md 先对齐 master，再按授权发布。无需复跑已通过项。
 5. 边界：沿用定稿，不改 UI。保留无账号本机点播、混合队列保护、跨来源隔离、Exo 同源同位两次预算和 3 秒间隔。A1–A5 已执行，A6 短页已修，收到日用反馈前禁止主动采样。只做 Android。
-6. 门禁：见 AGENTS.md。禁止创建、重试或续派 GPT 子代理，不自行开开关。DeepSeek 派发前查实时开关。Gradle 串行，按候选复用通过项。只用 K60 8e875894，锁在 F:\Develop\codex_work\.planning\cinefin-expansion\device-lock.md。Pad 属其他会话，慢流延期。不用模拟器，不清数据、卸载、降级或改系统设置。生产只读。未授权合并、推送、打标签或 Release。
-7. 收口：清理本次测试下载、服务器、映射和进程，核对原账号首页和播放末态并释放设备。更新验收记录、活动台账和焦点。直接推进至授权工作完成，不重复派新主会话。
+6. 门禁：见 AGENTS.md。禁止创建、重试或续派 GPT 子代理，不自行开开关。DeepSeek 派发前查实时开关。Gradle 串行，按候选复用通过项。只用 K60 8e875894，锁在 F:\Develop\codex_work\.planning\cinefin-expansion\device-lock.md。Pad 属其他会话，慢流延期。不用模拟器，不清数据、卸载、降级或改系统设置。生产只读。仅在用户明确授权的范围内合并、推送、打标签或建 Release。
+7. 收口：按 AGENTS.md 更新验收记录、活动台账和焦点。若使用设备，清理本次夹具、下载和映射，核对原账号与停播状态并释放。
 ```
 
 ### Windows 产品图
