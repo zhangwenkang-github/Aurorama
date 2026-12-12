@@ -2,6 +2,19 @@
 
 ## 当前状态
 
+**2026-12-12 · Android 2.0.7（14）本地签名候选 `7fc68a86`，未发布。** [本轮修前与修后](F:/Develop/code_data/qa/aurorama-v207/followup-20261212/ACCEPTANCE.md) · [ARM64 安装包](F:/Develop/code_data/qa/aurorama-v207/followup-20261212/7fc68a86/Aurorama-2.0.7-7fc68a86-arm64-v8a.apk) · [签名及哈希](F:/Develop/code_data/qa/aurorama-v207/followup-20261212/7fc68a86/signed-apk.json) · [接续提示词](#android-开发)。本轮未安装到设备，未合并、推送、打标签或建立 Release。
+
+| 本轮范围 | 结果与限制 |
+|---|---|
+| 视频 `5b856ba1` | A6 具体库 93 项刷新只到 90 项时，尾部目标卡修前消失，修后离场、返回待补和补齐均为 y=162 px。真实 Compose 和 Paging 夹具覆盖前补、手势、二次返回及缩库。复用最多 500 项的旧画面，超出范围沿用已有恢复。未将日用跳动全部归因为此。家庭录像回前台保留下拉与翻页，503 留旧卡，服务器确认空页才清除。 |
+| 书籍 `ef738d0c` | 在线阅读、书封、角标与批量下载核对来源。指定任务、仅 ID 及冷恢复旧回执均防误删异源成品。同 ID 仍共用一个路径，冲突时保留旧书并阻止第二份整书下载。历史记录自洽却实际错标时无法反推归属。明确离线仍可打开无凭据旧书。 |
+| 音乐 `7fc68a86` | 普通点播与恢复主队列、待播均核对来源。当前曲目不明时保留原盘记录，不起播。明确离线可按清单指定的本机源无账号播放。混合队列离线省略在线项时保留完整快照，离线新增进度仅在当前会话有效。 |
+| 候选检查 | Debug、签名 Release、mpv JNI、全仓 ktfmtCheck 和本地十模块 4,086 项单测通过，零跳过。 [构建与测试](F:/Develop/code_data/qa/aurorama-v207/followup-20261212/gates-7fc68a86/gradle.log) · [JUnit 汇总](F:/Develop/code_data/qa/aurorama-v207/followup-20261212/7fc68a86/junit-summary.json) · [重点用例](F:/Develop/code_data/qa/aurorama-v207/followup-20261212/7fc68a86/targeted.json) · [Graphify](F:/Develop/code_data/qa/aurorama-v207/followup-20261212/graphify-7fc68a86.log)。2.0.6 云端失败的同名用例在本版本机通过，未复跑旧工作流，旧下载断言细节仍不可得。[同名用例对照](F:/Develop/code_data/qa/aurorama-v207/followup-20261212/7fc68a86/ci-seven.json)。 |
+
+本轮没有设备操作。上轮 K60 同位恢复证据属于 `7a6b0735`。Pad 慢流归因继续延期，未做长时内存和功耗量测。
+
+### 上一轮质量修复
+
 **2026-12-12 · Android 2.0.7（14）本地签名候选 `7a6b0735`。** 已按[原位清单](F:/Develop/code_data/qa/aurorama-v207/review-20261212/checkpoint/wip.json)核对 9 份在途文件并分批收口。[逐项首差与修后结果](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/ACCEPTANCE.md) · [签名 APK](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/7a6b0735/Aurorama-2.0.7-7a6b0735-arm64-v8a.apk) · [签名和哈希](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/7a6b0735/signed-apk.json) · [接续提示词](#android-开发)。未获发布授权，未合并、推送、打标签或建 Release。
 
 | 范围 | 本轮结论 |
@@ -69,11 +82,11 @@ A1/A2 签名候选 b0bff97d 的 SHA-256 为 `738353da82669964aea7a348625cc52d003
 ```text
 1. 角色与工作区：接手 Aurorama 2.0.7 Android，仅在 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama（codex/v2.0.7）工作。先核对 git status 和 git log。
 2. 开工读序：该树 AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V207_PLAN.md 当前状态 → 共享 Engramory 索引。
-3. 现状：本地签名源码 7a6b0735，按活动台账核对本轮证据 F:\Develop\code_data\qa\aurorama-v207\review-20261212\resume。历史候选仅供对照。
-4. 首步：本轮 P0/P1 和视频翻页回归已收口，K60 已停播、保留候选并回原账号首页。按用户下一条反馈确定范围。若收到 A6 日用复现，先按时间窗口取现有诊断记录。无新反馈不扩测。
+3. 现状：本地签名候选 7fc68a86，未发布。见 F:\Develop\code_data\qa\aurorama-v207\followup-20261212\ACCEPTANCE.md。K60 最近实装为 7a6b0735，本轮只用本地夹具。
+4. 首步：用户要求接手后主动继续至 2.0.7 全部完成。核对 A1–A6 和本版适用验收项，优先核对 K60 是否可用并验本轮签名候选与改动路径。发现缺陷就修、验证、收口，不停在确认接手。A6 不主动采样，若有日用反馈先取对应版本和时间窗口的诊断。
 5. 设计与行为：沿既有 UI 定稿。普通已起播 Exo 直放保留两次预算和 3 秒间隔，保留同源同位和用户新意图。跨来源不认领下载，已有错误来源不猜测迁移。
 6. 门禁：见 AGENTS.md。只用 K60 8e875894，Pad 归其他会话，不用模拟器，不清数据、卸载、降级或改设置。生产只读。无当次授权不合并、不推送、不打标签、不建 Release。
-7. 交接：按 AGENTS.md 和代理开关分派，独立高耗时任务并行，Gradle 串行。复用已通过的同候选证据，更新焦点与接续提示词。
+7. 交接：用户已要求停止创建 GPT 子代理，不再派发。其他类型按 AGENTS.md 实时查开关，不自行启用。Gradle 串行，复用同候选通过证据，更新焦点与接续提示词。
 ```
 
 ### Windows 产品图
@@ -128,7 +141,7 @@ A1/A2 签名候选 b0bff97d 的 SHA-256 为 `738353da82669964aea7a348625cc52d003
 
 **效果图。** 用户认可翻页控件排列及去掉「返回默认」的方向，要求基于设备实拍局部修改。首批整屏生成稿撤回。新稿以装有原签名候选 `b0bff97d` 的 K60、Pad 实拍画面为底图，保留原有导航、工具、卡片布局和配色。取图使用虚构媒体的本机测试夹具。用户授权后已提交七笔。工作台取回五张 PNG，01 视频总览及 03 家庭录像翻页保留原 ID 待核账。专用项目分钟用量显示六笔，额外一笔尚未匹配原任务。五张已取件的工作台本地估算合计 0.329390 美元，两笔待核账继续预留 0.406456 美元。审阅稿以原始截图合成，逐像素验证改动区域以外与实拍一致。用户明确批准全部七张。原对照图及无损手机、Pad 独立 PNG 已按状态保存，位置及 SHA-256 见[定稿清单](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/approved/manifest.json)。[查看七张对照稿](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/review/index.html)。已按上述定稿实施并对照实拍。[验收证据](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/93e5a21e/ACCEPTANCE.md) · [设备实拍底图](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/baselines) · [工作台预览任务](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/edit-previews.json)
 
-**海报墙诊断。** 正式包使用 `Android/data/io.github.zhangwenkang.aurorama/files/diagnostics/` 下的 `video-grid-scroll.log` 和 `video-grid-scroll.previous.log`，各 256 KiB，后台写入。记录时间、匿名锚点、索引、偏移、加载状态、手动拖动及恢复请求。用户报告设备和大概发生时间后，使用 ADB 读取两个文件。仅报告诊断就绪；故障修复仍待日用证据。
+**海报墙诊断。** 正式包使用 `Android/data/io.github.zhangwenkang.aurorama/files/diagnostics/` 下的 `video-grid-scroll.log` 和 `video-grid-scroll.previous.log`，各 256 KiB，后台写入。记录时间、匿名锚点、索引、偏移、加载状态、手动拖动及恢复请求。用户报告设备和大概发生时间后，使用 ADB 读取两个文件。短页触发的跳动已由本地夹具复现并修复，其他日用触发条件仍待对应诊断。
 
 早期诊断代码通过 Libre Debug 构建、Libre Release Kotlin 编译和全仓 `ktfmtCheck`。手机端单测合跑 781 项时，六项 `VideoGridReturnJvmTest` 曾呈现旧版已记录的 Compose 超时。该组与新增轮转测试、位置记忆、缓存画面测试单独执行，共 21 项通过。[分组验证](F:/Develop/code_data/qa/aurorama-v207/A6/scroll-journal-focused.log) · [Release 编译](F:/Develop/code_data/qa/aurorama-v207/A6/scroll-journal-release.log) · [旧版超时记录](V205_TASKS.md) 合跑超时已在 `97a97253` 修复，见[当前状态](#当前状态)。
 

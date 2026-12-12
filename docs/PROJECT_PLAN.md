@@ -44,7 +44,7 @@ Cinefin = 基于 **Findroid**（GPL-3.0）改造的**自用 Jellyfin 客户端**
 
 ## 当前焦点
 
-**Android 2.0.7（14）本地签名候选 `7a6b0735` 已验，未发布。** 本轮已修视频重开与定位、下载代次、音乐与书籍跨账号来源、书架空页、视频刷新与翻页。Debug、签名 Release、全仓格式和五模块 3,311 项测试通过。K60 延迟放行自动续播和持续断供后单点重试均同集同位，已回原账号首页。未操作 Pad，A6 等日用反馈，Pad 慢流按原决定延期。[审查和签名包](V207_PLAN.md#当前状态) · [验收记录](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/ACCEPTANCE.md) · [Android 接续提示词](V207_PLAN.md#android-开发) · [Windows 产品图提示词](V207_PLAN.md#windows-产品图)
+**2026-12-12 · Android 2.0.7（14）本地签名候选 `7fc68a86`，未发布。** 已修复具体库返回补页时海报跳动、家庭录像刷新和空页、书籍跨账号误读误删、音乐队列与普通点播串源，保留无账号离线入口。Debug、签名 Release、mpv JNI、全仓 ktfmtCheck 和本地十模块 4,086 项单测通过，零跳过。 A6 已验证一种触发条件，日用反馈仍看诊断。未操作设备，Pad 慢流继续延期。[本版状态和签名包](V207_PLAN.md#当前状态) · [验收记录](F:/Develop/code_data/qa/aurorama-v207/followup-20261212/ACCEPTANCE.md) · [Android 接续提示词](V207_PLAN.md#android-开发) · [Windows 产品图提示词](V207_PLAN.md#windows-产品图)
 
 **2.0.6（13）已发布。** 远端 `master` 和 `v2.0.6` 对齐 `979fac0f`，签名源码 `68886d8e`。双包重新下载复核，K60 识别为最新。GitHub Unit Tests 有 7 项失败，单列待查。Pad 偶发慢播归因按用户裁决延期。[GitHub Release](https://github.com/zhangwenkang-github/Aurorama/releases/tag/v2.0.6) · [发布后验收](F:/Develop/code_data/qa/aurorama-v206/release-20261211/SUMMARY.md) · [执行台账](V206_TASKS.md#当前状态)。
 
