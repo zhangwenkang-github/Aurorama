@@ -7,23 +7,33 @@ import com.zhangwenkang.cinefin.database.music.StoredQueue
 import com.zhangwenkang.cinefin.database.music.StoredQueueItem
 import com.zhangwenkang.cinefin.database.music.StoredQueueKind
 import com.zhangwenkang.cinefin.database.music.StoredQueueState
+import com.zhangwenkang.cinefin.local.LocalLibraryRepository
+import com.zhangwenkang.cinefin.local.LocalMediaKind
+import com.zhangwenkang.cinefin.local.LocalPlayableSource
+import com.zhangwenkang.cinefin.local.localItemIdFor
 import com.zhangwenkang.cinefin.models.FindroidSource
 import com.zhangwenkang.cinefin.models.FindroidSourceType
 import com.zhangwenkang.cinefin.player.core.domain.models.QueueSource
 import com.zhangwenkang.cinefin.player.core.domain.models.RepeatMode
 import com.zhangwenkang.cinefin.player.core.domain.models.TrackSourceType
 import com.zhangwenkang.cinefin.player.local.domain.MusicPlaybackController
+import com.zhangwenkang.cinefin.repository.JellyfinOrigin
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogAccessMode
+import com.zhangwenkang.cinefin.repository.MediaCatalogScope
 import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,35 +48,216 @@ class MusicQueueRestoreReparseTest {
     @Test
     fun `旧快照必须同时匹配服务器路径和账号`() {
         val base = "https://fixture.example/jellyfin"
-        val track = "$base/Audio/$downloadedId/universal?UserId=user-one"
-        assertTrue(legacyQueueItemMatches(track, base, "user-one"))
-        assertFalse(legacyQueueItemMatches(track, base, "user-two"))
-        assertFalse(legacyQueueItemMatches(track, "https://fixture.example/other", "user-one"))
-        assertFalse(legacyQueueItemMatches(track, "https://other.example/jellyfin", "user-one"))
-        assertFalse(legacyQueueItemMatches(track.substringBefore('?'), base, "user-one"))
-        assertFalse(legacyQueueItemMatches(track, null, null))
+        val track = "$base/Audio/$downloadedId/universal?UserId=$accountA"
+        assertTrue(queueStreamMatches(track, base, accountA, downloadedId))
+        assertFalse(queueStreamMatches(track, base, accountB, downloadedId))
+        assertFalse(queueStreamMatches(track, base, accountA, missingId))
+        assertFalse(
+            queueStreamMatches(track, "https://fixture.example/other", accountA, downloadedId)
+        )
+        assertFalse(
+            queueStreamMatches(track, "https://other.example/jellyfin", accountA, downloadedId)
+        )
+        assertFalse(queueStreamMatches(track.substringBefore('?'), base, accountA, downloadedId))
+        assertFalse(queueStreamMatches("$track&UserId=$accountB", base, accountA, downloadedId))
+        assertFalse(queueStreamMatches(track, null, accountA, downloadedId))
     }
 
     @Test
     fun `其他服务器或账号的快照在下载重解析前丢弃`() = runBlocking {
-        val storage = mockk<MusicStorage>()
         val stored = storedQueue()
-        coEvery { storage.loadQueue() } returns stored
-        val session = mockk<MediaCatalogSession>()
         val repository = mockk<JellyfinRepository>()
-        val persister =
-            MusicQueuePersister(
-                MusicQueueStore(storage),
-                mockk(),
-                appPreferences(),
-                repository,
-                session,
-            )
-        for (owner in listOf("server/other", "other/account", null)) {
-            every { session.currentAccountKey() } returns owner
-            org.junit.Assert.assertNull(persister.load())
+        val session = session(repository)
+        val persister = persister(stored, session)
+        for (scope in listOf(scope(accountB), scope(accountA).copy(serverId = "other"), null)) {
+            every { session.currentScope() } returns scope
+            assertNull(persister.load())
         }
+        coVerify(exactly = 0) { repository.getMusicQueueDownload(any(), any(), any(), any()) }
         coVerify(exactly = 0) { repository.getDownloadedLocalSource(any()) }
+    }
+
+    @Test
+    fun `升级后原账号能恢复含下载文件和待播项的旧队列`() = runBlocking {
+        val base = "https://fixture.example/jellyfin"
+        val stored = storedQueue()
+        val current = stored.items[0].copy(mediaSourceUri = localPath)
+        val online =
+            stored.items[1].copy(
+                mediaSourceUri = "$base/Audio/$missingId/universal?UserId=$accountA"
+            )
+        val upNext = stored.items[2].copy(mediaSourceUri = upNextLocalPath)
+        val repository = repositoryWithDownloads()
+        every { repository.getBaseUrl() } returns base
+        val persister =
+            persister(
+                stored.copy(
+                    items = listOf(current, online, upNext),
+                    state = stored.state.copy(owner = null),
+                ),
+                session(repository),
+            )
+
+        val snapshot = requireNotNull(persister.load())
+        assertEquals("server/$accountA", snapshot.queue.owner)
+        assertEquals(localPath, snapshot.queue.currentItem?.mediaSourceUri)
+        assertEquals(12_000L, snapshot.queue.currentItem?.playbackPosition)
+        assertEquals(online.mediaSourceUri, snapshot.queue.items[1].mediaSourceUri)
+        assertEquals(upNextLocalPath, snapshot.queue.upNext.single().mediaSourceUri)
+        assertEquals(snapshot.queue, persister.prepareForPlayback(snapshot.queue))
+    }
+
+    @Test
+    fun `恢复 B 的主队列和待播不借用 A 下载 起播只查询远端`() = runBlocking {
+        val base = "https://fixture.example/jellyfin"
+        val stored = storedQueue()
+        val bTracks =
+            stored.items.map { item ->
+                item.copy(mediaSourceUri = "$base/Audio/${item.itemId}/universal?UserId=$accountB")
+            }
+        val repository = repositoryWithDownloads()
+        every { repository.getBaseUrl() } returns base
+        val currentUri = bTracks[0].mediaSourceUri + "&DeviceId=current-device"
+        coEvery { repository.getRemoteMusicQueueSources(downloadedId) } returns
+            listOf(localSource(downloadedId, localPath), remoteSource)
+        every { repository.getMusicStreamUrl(downloadedId, any()) } returns currentUri
+        val persister =
+            persister(
+                stored.copy(items = bTracks, state = stored.state.copy(owner = "server/$accountB")),
+                session(repository, accountB),
+            )
+        val snapshot = requireNotNull(persister.load())
+        assertEquals(bTracks[0].mediaSourceUri, snapshot.queue.currentItem?.mediaSourceUri)
+        assertEquals(bTracks[2].mediaSourceUri, snapshot.queue.upNext.single().mediaSourceUri)
+
+        val resolver = resolver(repository)
+        val ready =
+            persister.prepareForPlayback(snapshot.queue) { queue, currentRepository, scope ->
+                val fresh =
+                    resolver.resolveRestoredItem(queue.items[0], currentRepository, scope)
+                        ?: return@prepareForPlayback null
+                queue.copy(items = listOf(fresh) + queue.items.drop(1))
+            }
+        assertEquals(currentUri, ready?.currentItem?.mediaSourceUri)
+        assertEquals(remoteSource.id, ready?.currentItem?.mediaSourceId)
+        assertEquals(12_000L, ready?.currentItem?.playbackPosition)
+        coVerify(exactly = 1) { repository.getRemoteMusicQueueSources(downloadedId) }
+        coVerify(exactly = 0) { repository.getDownloadedLocalSource(any()) }
+        coVerify(exactly = 0) { repository.getMediaSources(any(), any(), any()) }
+    }
+
+    @Test
+    fun `owner 匹配也拒绝主队列或待播中不符的本地路径`() = runBlocking {
+        val repository = repositoryWithDownloads()
+        val stored = storedQueue()
+        for (position in listOf(0, 2)) {
+            val invalidItems =
+                stored.items.mapIndexed { index, item ->
+                    if (index == position) item.copy(mediaSourceUri = "/unrelated.mp3") else item
+                }
+            val persister = persister(stored.copy(items = invalidItems), session(repository))
+            assertNull(persister.load())
+        }
+    }
+
+    @Test
+    fun `点击起播时复核下载源和挂起后的账号`() = runBlocking {
+        val repository = repositoryWithDownloads()
+        val session = session(repository)
+        val persister = persister(storedQueue(), session)
+        val queue = requireNotNull(persister.load()).queue
+        assertNull(
+            persister.prepareForPlayback(queue) { validated, _, _ ->
+                every { session.currentScope() } returns scope(accountB)
+                validated
+            }
+        )
+        every { session.currentScope() } returns scope(accountA)
+        coEvery {
+            repository.getMusicQueueDownload(
+                upNextDownloadedId,
+                "local-$upNextDownloadedId",
+                JellyfinOrigin("server", accountA),
+                upNextLocalPath,
+            )
+        } returns null
+        assertNull(persister.prepareForPlayback(queue))
+    }
+
+    @Test
+    fun `旧设备文档必须有同条目的音乐索引和原文档 URI`() = runBlocking {
+        val documentUri = "content://fixture/music/123"
+        val id = localItemIdFor(documentUri)
+        val repository = repositoryWithDownloads()
+        every { repository.getBaseUrl() } returns "https://fixture.example"
+        val stored = storedQueue()
+        val local = storedItem(0, id, "设备音乐", documentUri).copy(mediaSourceId = "local")
+        val localOnly = stored.copy(items = listOf(local), state = stored.state.copy(owner = null))
+        val library = mockk<LocalLibraryRepository>()
+        val persister = persister(localOnly, session(repository), library)
+
+        coEvery { library.playable(id) } returns null
+        assertNull(persister.load())
+        coEvery { library.playable(id) } returns
+            LocalPlayableSource(
+                id,
+                "设备音乐",
+                "content://fixture/music/elsewhere",
+                LocalMediaKind.MUSIC,
+            )
+        assertNull(persister.load())
+        coEvery { library.playable(id) } returns
+            LocalPlayableSource(id, "设备音乐", documentUri, LocalMediaKind.MUSIC)
+        val queue = requireNotNull(persister.load()).queue
+        assertEquals(documentUri, queue.currentItem?.mediaSourceUri)
+
+        coEvery { library.playable(id) } throws IOException("文档索引无法读取")
+        assertNull(persister.prepareForPlayback(queue))
+        coEvery { library.playable(id) } throws CancellationException("视图已关闭")
+        val result = runCatching { persister.prepareForPlayback(queue) }
+        assertTrue(result.exceptionOrNull() is CancellationException)
+    }
+
+    @Test
+    fun `下载查询失败时远端仍可恢复 本机路径拒绝起播`() = runBlocking {
+        val repository = repositoryWithDownloads()
+        val persister = persister(storedQueue(), session(repository))
+        val queue = requireNotNull(persister.load()).queue
+        coEvery { repository.getMusicQueueDownload(any(), any(), any(), any()) } throws
+            IOException("下载表无法读取")
+
+        assertEquals(staleUri, persister.load()?.queue?.currentItem?.mediaSourceUri)
+        assertNull(persister.prepareForPlayback(queue))
+    }
+
+    private val accountA = UUID.fromString("ad4b9da1-2135-43ed-8a0a-e62fbaec5e21")
+    private val accountB = UUID.fromString("baa6a551-cca1-49b2-9068-7dd22a132146")
+    private val remoteSource =
+        FindroidSource("remote", "远端", FindroidSourceType.REMOTE, "", 0L, emptyList())
+
+    private fun scope(account: UUID) =
+        MediaCatalogScope("server", account, MediaCatalogAccessMode.Online, revision = 0L)
+
+    private fun session(repository: JellyfinRepository, account: UUID = accountA) =
+        mockk<MediaCatalogSession> {
+            every { currentScope() } returns scope(account)
+            every { repository() } returns repository
+        }
+
+    private fun persister(
+        stored: StoredQueue,
+        session: MediaCatalogSession,
+        localLibrary: LocalLibraryRepository = mockk(),
+    ): MusicQueuePersister {
+        val storage = mockk<MusicStorage>()
+        coEvery { storage.loadQueue() } returns stored
+        return MusicQueuePersister(
+            store = MusicQueueStore(storage),
+            playbackController = mockk<MusicPlaybackController>(relaxed = true),
+            appPreferences = appPreferences(),
+            catalogSession = session,
+            localLibrary = localLibrary,
+        )
     }
 
     private val downloadedId = UUID.fromString("354cc62f-e51d-ae66-693d-6e12d747e56b")
@@ -108,7 +299,7 @@ class MusicQueueRestoreReparseTest {
             position = position,
             itemId = itemId.toString(),
             name = name,
-            mediaSourceId = "old-source-$position",
+            mediaSourceId = "local-$itemId",
             playbackPositionMs = playbackPositionMs,
             mediaSourceUri = uri,
             thumbnailUri = null,
@@ -141,7 +332,7 @@ class MusicQueueRestoreReparseTest {
                     source = QueueSource.MANUAL.name,
                     sourceId = null,
                     savedAt = 5L,
-                    owner = "server/account",
+                    owner = "server/$accountA",
                 ),
         )
 
@@ -171,6 +362,29 @@ class MusicQueueRestoreReparseTest {
             coEvery { repository.getDownloadedLocalSource(upNextDownloadedId) } returns
                 localSource(upNextDownloadedId, upNextLocalPath)
             coEvery { repository.getDownloadedLocalSource(missingId) } returns null
+            coEvery { repository.getMusicQueueDownload(any(), any(), any(), any()) } answers
+                {
+                    val itemId = firstArg<UUID>()
+                    val sourceId = secondArg<String>()
+                    val origin = thirdArg<JellyfinOrigin>()
+                    val expectedPath = arg<String?>(3)
+                    val path =
+                        when (itemId) {
+                            downloadedId -> localPath
+                            upNextDownloadedId -> upNextLocalPath
+                            else -> null
+                        }
+                    if (
+                        origin == JellyfinOrigin("server", accountA) &&
+                            sourceId == "local-$itemId" &&
+                            path != null &&
+                            (expectedPath == null || expectedPath == path)
+                    ) {
+                        localSource(itemId, path)
+                    } else {
+                        null
+                    }
+                }
             coEvery { repository.getMediaSources(any(), any(), any()) } throws
                 IllegalStateException("恢复已下载曲目不得查 PlaybackInfo")
             coEvery { repository.getMusicStreamUrl(any(), any()) } throws
@@ -180,17 +394,8 @@ class MusicQueueRestoreReparseTest {
     /** 恢复入口（`MusicQueuePersister.load`）：断网冷启动后底栏「播放」用的就是这份快照。 */
     @Test
     fun `恢复快照时过期跨服务器地址命中本机已下载文件 未下载条目保留原地址`() = runBlocking {
-        val storage = mockk<MusicStorage>()
-        coEvery { storage.loadQueue() } returns storedQueue()
         val repository = repositoryWithDownloads()
-        val persister =
-            MusicQueuePersister(
-                store = MusicQueueStore(storage),
-                playbackController = mockk<MusicPlaybackController>(relaxed = true),
-                appPreferences = appPreferences(),
-                repository = repository,
-                catalogSession = mockk { every { currentAccountKey() } returns "server/account" },
-            )
+        val persister = persister(storedQueue(), session(repository))
 
         val snapshot = persister.load()!!
 
@@ -207,21 +412,25 @@ class MusicQueueRestoreReparseTest {
         coVerify(exactly = 0) { repository.getMusicStreamUrl(any(), any()) }
     }
 
-    /** 按播放键路径：恢复态起播前按当前解析链重解析当前曲（下载曲在解析链内本地短路）。 */
+    /** 按播放键路径：已证明归属的本地曲目复核后直接续播。 */
     @Test
-    fun `按播放键起播时当前曲按当前解析链命中本地文件`() = runBlocking {
+    fun `按播放键起播已校验文件 保留续播位置`() = runBlocking {
         val repository = repositoryWithDownloads()
-        val focus = storedQueue().toSnapshot()!!.queue.currentItem!!
-
-        val played = focus.reparsedForPlayback { song -> resolver(repository).toPlayerItem(song) }
+        val persister = persister(storedQueue(), session(repository))
+        val queue = requireNotNull(persister.load()).queue
+        val validated = requireNotNull(persister.prepareForPlayback(queue))
+        val focus = requireNotNull(validated.currentItem)
+        val played =
+            requireNotNull(
+                resolver(repository).resolveRestoredItem(focus, repository, scope(accountA))
+            )
 
         assertEquals(localPath, played.mediaSourceUri)
         assertEquals(TrackSourceType.LOCAL, played.trackSource?.sourceType)
         assertEquals(12_000L, played.playbackPosition)
         assertEquals(focus.name, played.name)
-        coVerify(exactly = 1) { repository.getDownloadedLocalSource(downloadedId) }
-        coVerify(exactly = 0) { repository.getMediaSources(any(), any(), any()) }
-        coVerify(exactly = 0) { repository.getMusicStreamUrl(any(), any()) }
+        coVerify(exactly = 0) { repository.getDownloadedLocalSource(downloadedId) }
+        coVerify(exactly = 0) { repository.getRemoteMusicQueueSources(any()) }
     }
 
     /** tap 路径：点快照 / 降级曲库里的曲目也走同一解析链，命中本地文件即可离线起播。 */
@@ -243,13 +452,17 @@ class MusicQueueRestoreReparseTest {
     fun `重解析失败沿用快照地址不抛出`() = runBlocking {
         val stale = storedQueue().toSnapshot()!!.queue.items[0]
 
-        val fallback = stale.reparsedForPlayback {
-            throw IllegalStateException("HTTP host unreachable")
-        }
+        val fallback =
+            stale.reparsedForPlayback(canReuseSavedAddress = true) {
+                throw IllegalStateException("HTTP host unreachable")
+            }
 
-        assertEquals(stale.mediaSourceUri, fallback.mediaSourceUri)
-        assertEquals(stale.mediaSourceId, fallback.mediaSourceId)
-        assertEquals(stale.playbackPosition, fallback.playbackPosition)
+        assertEquals(stale, fallback)
+        assertNull(
+            stale.reparsedForPlayback(canReuseSavedAddress = false) {
+                throw IllegalStateException("HTTP host unreachable")
+            }
+        )
     }
 
     /** 本地地址（文档 / 文件 / 绝对路径）直接复用，不再解析；http(s) 一律视为需要重解析。 */
@@ -257,7 +470,7 @@ class MusicQueueRestoreReparseTest {
     fun `本地地址不重解析 服务器流地址重解析`() = runBlocking {
         var resolves = 0
         val local = storedQueue().toSnapshot()!!.queue.items[0].copy(mediaSourceUri = localPath)
-        local.reparsedForPlayback {
+        local.reparsedForPlayback(canReuseSavedAddress = false) {
             resolves++
             error("本地地址不得重解析")
         }

@@ -1,13 +1,21 @@
 package com.zhangwenkang.cinefin.music.data
 
+import com.zhangwenkang.cinefin.local.LocalLibraryRepository
+import com.zhangwenkang.cinefin.local.LocalMediaKind
+import com.zhangwenkang.cinefin.local.localItemIdFor
 import com.zhangwenkang.cinefin.player.core.domain.models.MusicQueue
+import com.zhangwenkang.cinefin.player.core.domain.models.PlayerItem
 import com.zhangwenkang.cinefin.player.core.domain.models.isValidShuffleOrder
 import com.zhangwenkang.cinefin.player.local.domain.MusicPlaybackController
+import com.zhangwenkang.cinefin.repository.JellyfinOrigin
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogScope
 import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import timber.log.Timber
 
 /**
  * 音乐队列自动存档（W21-R2）。
@@ -24,7 +33,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * App 进程级单例：用户离开音乐页后（音乐仍在后台播放）位置照样持续落盘， 队列结构变化立即保存、播放位置按 [SAVE_INTERVAL_MS] 节流保存，杀进程 /
  * 重启后从最近一次快照恢复。 存档只写不清：音乐被视频抢占（`stop()`）时保留快照，下次进入音乐模式仍可恢复。
  *
- * W9-T5（F4b）：快照里的 http(s) 流地址只当「上个会话的地址提示」，读取时按本机已下载记录换成本地文件； 未下载的曲目留给起播路径按当前会话重解析。
+ * 快照中的下载文件按保存的媒体源和当前账号核对，未下载的曲目在起播时重新协商。
  */
 @Singleton
 class MusicQueuePersister
@@ -33,8 +42,8 @@ constructor(
     private val store: MusicQueueStore,
     private val playbackController: MusicPlaybackController,
     private val appPreferences: AppPreferences,
-    private val repository: JellyfinRepository,
     private val catalogSession: MediaCatalogSession,
+    private val localLibrary: LocalLibraryRepository,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -61,27 +70,81 @@ constructor(
     /** 读取上次快照；用户在偏好里关闭恢复开关时返回 null。 */
     suspend fun load(): MusicQueueSnapshot? {
         if (!enabled()) return null
-        val owner = currentOwner()
+        val scope = catalogSession.currentScope() ?: return null
         val snapshot = store.load() ?: return null
+        val owner = scope.accountKey
         val queue = snapshot.queue
-        if (queue.owner != null) {
-            if (queue.owner != owner) return null
-        } else {
-            val scope = catalogSession.currentScope()
-            val baseUrl = runCatching { repository.getBaseUrl() }.getOrNull()
-            if (
-                !queue.playbackItems.all {
-                    legacyQueueItemMatches(it.mediaSourceUri, baseUrl, scope?.userId?.toString())
+        if (queue.owner != null && queue.owner != owner) return null
+        val repository = catalogSession.repository()
+        val legacyBaseUrl = if (queue.owner == null) repository.getBaseUrl() else null
+        val restored =
+            queue.withValidatedSources { item ->
+                item.validateRestoredSource(repository, scope, legacyBaseUrl, queue.owner == null)
+            } ?: return null
+        if (catalogSession.currentScope() != scope) return null
+        return snapshot.copy(queue = restored.copy(owner = owner))
+    }
+
+    /** 播放器会同时装载主队列和待播。起播前再次核对已恢复的本地地址和当前身份。 */
+    internal suspend fun prepareForPlayback(
+        queue: MusicQueue,
+        prepare: suspend (MusicQueue, JellyfinRepository, MediaCatalogScope) -> MusicQueue? =
+            { validated, _, _ ->
+                validated
+            },
+    ): MusicQueue? {
+        val scope = catalogSession.currentScope() ?: return null
+        if (queue.owner != scope.accountKey) return null
+        val repository = catalogSession.repository()
+        val validated =
+            queue.withValidatedSources { item ->
+                if (isLocalPlaybackUri(item.mediaSourceUri)) {
+                    item.validateRestoredSource(repository, scope)
+                } else {
+                    item
                 }
-            )
-                return null
+            } ?: return null
+        if (catalogSession.currentScope() != scope) return null
+        return prepare(validated, repository, scope)?.takeIf {
+            catalogSession.currentScope() == scope
         }
-        return snapshot
-            .copy(queue = queue.copy(owner = owner))
-            .withLocalDownloadedSources { itemId ->
-                runCatching { repository.getDownloadedLocalSource(itemId) }.getOrNull()
+    }
+
+    private suspend fun PlayerItem.validateRestoredSource(
+        repository: JellyfinRepository,
+        scope: MediaCatalogScope,
+        legacyBaseUrl: String? = null,
+        legacy: Boolean = false,
+    ): PlayerItem? {
+        val uri = mediaSourceUri
+        val local = isLocalPlaybackUri(uri)
+        if (!local) {
+            if (uri.toHttpUrlOrNull() == null) return null
+            if (legacy && !queueStreamMatches(uri, legacyBaseUrl, scope.userId, itemId)) return null
+        }
+        return try {
+            if (uri.startsWith("content://", ignoreCase = true)) {
+                if (mediaSourceId != LOCAL_MUSIC_SOURCE_ID || localItemIdFor(uri) != itemId) {
+                    return null
+                }
+                val indexed = localLibrary.playable(itemId) ?: return null
+                takeIf {
+                    indexed.itemId == itemId &&
+                        indexed.kind == LocalMediaKind.MUSIC &&
+                        indexed.uri == uri
+                }
+            } else {
+                val origin = JellyfinOrigin(scope.serverId, scope.userId)
+                val path = uri.takeIf { local }
+                val download = repository.getMusicQueueDownload(itemId, mediaSourceId, origin, path)
+                download?.let { withRestoredDownload(it) } ?: takeUnless { local }
             }
-            .takeIf { currentOwner() == owner }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            Timber.w(error, "恢复音乐队列时无法核对来源：%s", itemId)
+            takeUnless { local }
+        }
     }
 
     /** 恢复态下的队列编辑（拖拽 / 移除）立即落盘。 */
@@ -113,23 +176,31 @@ constructor(
     }
 }
 
-/** 旧队列只在所有曲目的来源都可核对时恢复。系统文档 URI 来自设备媒体库。 */
-internal fun legacyQueueItemMatches(raw: String, baseUrl: String?, userId: String?): Boolean {
-    if (raw.startsWith("content://", ignoreCase = true)) return true
+private val MediaCatalogScope.accountKey: String
+    get() = "$serverId/$userId"
+
+/** 旧队列的远端地址必须对应当前反代路径、账号及曲目。 */
+internal fun queueStreamMatches(
+    raw: String,
+    baseUrl: String?,
+    userId: UUID,
+    itemId: UUID,
+): Boolean {
     val item = raw.toHttpUrlOrNull() ?: return false
     val base = baseUrl?.toHttpUrlOrNull() ?: return false
-    if (
-        userId.isNullOrBlank() ||
-            item.scheme != base.scheme ||
-            item.host != base.host ||
-            item.port != base.port
-    )
-        return false
+    if (item.scheme != base.scheme || item.host != base.host || item.port != base.port) return false
     val prefix = base.pathSegments.dropLastWhile { it.isEmpty() }
     val path = item.pathSegments
-    return path.take(prefix.size) == prefix &&
-        path.getOrNull(prefix.size).equals("Audio", true) &&
-        item.queryParameter("UserId").equals(userId, true)
+    if (path.take(prefix.size) != prefix) return false
+    val audioPath = path.drop(prefix.size)
+    return audioPath.size == 3 &&
+        audioPath[0].equals("Audio", ignoreCase = true) &&
+        audioPath[1].equals(itemId.toString(), ignoreCase = true) &&
+        audioPath[2].equals("universal", ignoreCase = true) &&
+        item
+            .queryParameterValues("UserId")
+            .singleOrNull()
+            .equals(userId.toString(), ignoreCase = true)
 }
 
 /**

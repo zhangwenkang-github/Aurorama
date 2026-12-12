@@ -165,38 +165,31 @@ internal fun restoredCurrentIndex(
  */
 internal fun isLocalPlaybackUri(uri: String): Boolean =
     uri.startsWith("content://", ignoreCase = true) ||
-        uri.startsWith("file://", ignoreCase = true) ||
+        uri.startsWith("file:", ignoreCase = true) ||
         uri.startsWith("/")
 
-/**
- * 恢复快照按当前会话的已下载记录重解析条目（W9-T5 F4b）。
- *
- * 命中本机已下载文件时换成本地地址（离线可起播）；未命中保留原条目——网络解析交给起播路径，恢复本身不发请求。
- */
-internal suspend fun MusicQueueSnapshot.withLocalDownloadedSources(
-    localSource: suspend (UUID) -> FindroidSource?
-): MusicQueueSnapshot {
-    var rebound = 0
-    suspend fun PlayerItem.rebased(): PlayerItem {
-        if (isLocalPlaybackUri(mediaSourceUri)) return this
-        val source =
-            localSource(itemId)?.takeIf { source -> source.path.isNotBlank() } ?: return this
-        rebound++
-        return copy(
-            mediaSourceUri = source.path,
-            mediaSourceId = source.id.ifBlank { mediaSourceId },
-            trackSource = localDownloadedTrackSource(source),
-            unavailable = false,
-        )
-    }
-
-    val items = queue.items.map { item -> item.rebased() }
-    val upNext = queue.upNext.map { item -> item.rebased() }
-    val upNextPlaying = queue.upNextPlaying?.rebased()
-    if (rebound == 0) return this
-    Timber.d("队列快照恢复：%d 条命中本机已下载文件", rebound)
-    return copy(queue = queue.copy(items = items, upNext = upNext, upNextPlaying = upNextPlaying))
+internal suspend fun MusicQueue.withValidatedSources(
+    validate: suspend (PlayerItem) -> PlayerItem?
+): MusicQueue? {
+    val validatedItems = items.map { item -> validate(item) ?: return null }
+    val validatedUpNext = upNext.map { item -> validate(item) ?: return null }
+    val validatedPlaying = upNextPlaying?.let { item -> validate(item) ?: return null }
+    return copy(items = validatedItems, upNext = validatedUpNext, upNextPlaying = validatedPlaying)
 }
+
+internal fun PlayerItem.withRestoredDownload(source: FindroidSource): PlayerItem =
+    copy(
+        mediaSourceUri = source.path,
+        mediaSourceId = source.id,
+        trackSource =
+            TrackSource(
+                id = source.id,
+                sourceType = TrackSourceType.LOCAL,
+                streamUrl = source.path,
+                isTranscoded = false,
+            ),
+        unavailable = false,
+    )
 
 /** 恢复条目 → 起播重解析用的 [MusicSong]（只需要 id / 名称 / 封面与快照续播位置）。 */
 internal fun PlayerItem.toRestoreMusicSong(): MusicSong =
@@ -211,15 +204,10 @@ internal fun PlayerItem.toRestoreMusicSong(): MusicSong =
         resumePositionMs = playbackPosition.coerceAtLeast(0L),
     )
 
-/**
- * 起播前按当前解析链重解析快照条目（W9-T5 F4b）。
- *
- * 本地地址直接复用；其余交给 [resolve]（[MusicTrackResolver] 内部先走 `getDownloadedLocalSource` 本地短路，
- * 再按当前会话协商流地址）。解析失败沿用快照条目——离线且未下载的曲目维持既有「打不开后跳过」行为， 不因重解析让起播整体失败。
- */
 internal suspend fun PlayerItem.reparsedForPlayback(
-    resolve: suspend (MusicSong) -> PlayerItem
-): PlayerItem {
+    canReuseSavedAddress: Boolean,
+    resolve: suspend (MusicSong) -> PlayerItem,
+): PlayerItem? {
     if (isLocalPlaybackUri(mediaSourceUri)) return this
     val resolved =
         try {
@@ -227,19 +215,11 @@ internal suspend fun PlayerItem.reparsedForPlayback(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Exception) {
-            Timber.w(error, "恢复条目重解析失败，沿用快照地址：%s", name)
-            return this
+            Timber.w(error, "恢复条目重解析失败：%s", name)
+            return takeIf { canReuseSavedAddress }
         }
     return resolved.copy(playbackPosition = playbackPosition.coerceAtLeast(0L))
 }
-
-private fun localDownloadedTrackSource(source: FindroidSource): TrackSource =
-    TrackSource(
-        id = source.id,
-        sourceType = TrackSourceType.LOCAL,
-        streamUrl = source.path,
-        isTranscoded = false,
-    )
 
 internal fun decodeShuffleOrder(raw: String?): List<Int>? {
     if (raw.isNullOrBlank()) return null

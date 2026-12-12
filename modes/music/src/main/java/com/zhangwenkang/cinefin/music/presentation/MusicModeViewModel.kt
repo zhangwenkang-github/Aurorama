@@ -74,7 +74,6 @@ import com.zhangwenkang.cinefin.music.data.musicQueueRemoveAt
 import com.zhangwenkang.cinefin.music.data.next
 import com.zhangwenkang.cinefin.music.data.planLocalPlaylistUpload
 import com.zhangwenkang.cinefin.music.data.projectLocalPlaylistTrack
-import com.zhangwenkang.cinefin.music.data.reparsedForPlayback
 import com.zhangwenkang.cinefin.music.data.serverPlaylistTracksForLocalCopy
 import com.zhangwenkang.cinefin.music.data.suggestedPlaylistCopyName
 import com.zhangwenkang.cinefin.music.data.toLocalMusicSong
@@ -895,7 +894,15 @@ constructor(
     private fun restoreQueue() {
         val owner = queueOwner.value
         viewModelScope.launch {
-            val snapshot = runCatching { persister.load() }.getOrNull()
+            val snapshot =
+                try {
+                    persister.load()
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    Timber.w(error, "读取音乐队列快照失败")
+                    null
+                }
             if (queueOwner.value != owner || persister.currentOwner() != owner) return@launch
             restoredSnapshot = snapshot
             if (snapshot == null) return@launch
@@ -3787,7 +3794,16 @@ constructor(
                 }
             if (_pendingPlayback.value?.requestId != requestId) return@launch
             try {
-                appendAndStart(first, source, sourceId)
+                val restored =
+                    _restoredQueue.value?.takeIf { playbackController.queue.value == null }
+                val validated = restored?.let { persister.prepareForPlayback(it) }
+                if (_pendingPlayback.value?.requestId != requestId) return@launch
+                appendAndStart(
+                    first,
+                    source,
+                    sourceId,
+                    validated?.takeIf { _restoredQueue.value == restored },
+                )
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
@@ -3813,9 +3829,13 @@ constructor(
     }
 
     /** W3-T17：把首曲放进队列并起播（活动队列追加 / 恢复快照续上 / 无队列新建）。 */
-    private fun appendAndStart(first: PlayerItem, source: QueueSource, sourceId: String?) {
+    private fun appendAndStart(
+        first: PlayerItem,
+        source: QueueSource,
+        sourceId: String?,
+        restored: MusicQueue?,
+    ) {
         val liveQueue = playbackController.queue.value
-        val restored = _restoredQueue.value
         if (liveQueue == null && restored != null) {
             val rebuilt =
                 restored.copy(
@@ -4078,8 +4098,7 @@ constructor(
     /**
      * 恢复态下点播放 / 切歌：把恢复快照交给播放器（按保存位置续播），随后进入正常播放语义。
      *
-     * W9-T5（F4b）：快照里的 http(s) 流地址是上个会话的产物（旧主机 / 旧账号 / 已断网），起播前按当前解析链重解析当前曲目；
-     * 下载曲在解析链内本地短路，离线也能直接命中本地文件。解析失败沿用快照条目，不阻断这次起播。
+     * 起播前复核本地来源和队列身份，当前远端曲目重新协商播放地址。
      */
     private fun resumeRestored(queue: MusicQueue, index: Int) {
         // W5-T12：恢复态点播放 / 切歌 = 传输操作，Auto DJ 刹车计数清零。
@@ -4087,19 +4106,23 @@ constructor(
         if (index !in queue.items.indices) return
         restorePlayJob?.cancel()
         restorePlayJob = viewModelScope.launch {
-            val focus = queue.upNextPlaying ?: queue.items[index]
-            val reparsed = focus.reparsedForPlayback { song -> trackResolver.toPlayerItem(song) }
             val ready =
-                if (queue.upNextPlaying != null) {
-                    queue.copy(upNextPlaying = reparsed)
-                } else {
-                    queue.copy(
-                        items =
-                            queue.items.mapIndexed { itemIndex, item ->
-                                if (itemIndex == index) reparsed else item
-                            }
-                    )
-                }
+                persister.prepareForPlayback(queue) { validated, repository, scope ->
+                    val focus = validated.upNextPlaying ?: validated.items[index]
+                    val reparsed =
+                        trackResolver.resolveRestoredItem(focus, repository, scope)
+                            ?: return@prepareForPlayback null
+                    if (validated.upNextPlaying != null) {
+                        validated.copy(upNextPlaying = reparsed)
+                    } else {
+                        validated.copy(
+                            items =
+                                validated.items.mapIndexed { itemIndex, item ->
+                                    if (itemIndex == index) reparsed else item
+                                }
+                        )
+                    }
+                } ?: return@launch
             _restoredQueue.value = null
             playbackController.setQueue(ready, startIndex = index)
         }

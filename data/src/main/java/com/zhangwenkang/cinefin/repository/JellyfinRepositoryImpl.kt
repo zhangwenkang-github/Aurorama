@@ -2011,51 +2011,60 @@ class JellyfinRepositoryImpl(
             getDownloadedLocalSource(itemId)?.let {
                 return@withContext listOf(it)
             }
-            /*
-             * 码率档位：0 = 自动（不设上限，服务器自行判断直连 / 转码）、
-             * -1 = 原始画质（只直连，明确禁用转码）、>0 = 具体 bps（只映射 maxStreamingBitrate）。
-             * 选具体码率且片源超过上限时，服务器会在 mediaSources 里给出 transcodingUrl，
-             * 播放侧（PlaylistManager）优先使用它。分辨率标签参考 Android client v2.7.3 快照，
-             * 是非协议硬限制标签，不会新增 maxWidth / maxHeight 请求。
-             */
-            val request =
-                PlaybackInfoSourceRequestFactory.create(
-                    appPreferences = appPreferences,
-                    userId = jellyfinApi.userId!!,
-                    startPositionTicks = startPositionTicks,
-                )
-            /*
-             * W16 解码回退链第 2 档：本地硬解报「解码能力不足」后，按回退档位强制服务器转码——
-             * 明确不允许直连 / 直传（enableDirectPlay / enableDirectStream = false），否则服务器会
-             * 认为参数没超限继续 DirectPlay，客户端还是解不了。用户显式选码率后档位会清零。
-             */
-            val deviceProfile = request.deviceProfile
-            Timber.d(
-                "getMediaSources bitrate=%d maxStreamingBitrate=%d transcoding=%b forceTranscode=%b directPlay=%d transcodingProfiles=%d startTimeTicks=%d",
-                appPreferences.getPlayerStreamingBitrate(),
-                request.maxStreamingBitrate ?: 0,
-                request.enableTranscoding == true,
-                request.enableDirectPlay == false && request.enableDirectStream == false,
-                deviceProfile?.directPlayProfiles?.size ?: 0,
-                deviceProfile?.transcodingProfiles?.size ?: 0,
-                request.startTimeTicks ?: 0L,
-            )
-            val sources = mutableListOf<FindroidSource>()
-            sources.addAll(
-                jellyfinApi.mediaInfoApi
-                    .getPostedPlaybackInfo(itemId, request)
-                    .content
-                    .mediaSources
-                    .map { it.toFindroidSource(this@JellyfinRepositoryImpl, itemId, includePath) }
-            )
-            sources.addAll(
+            val remote = fetchRemotePlaybackSources(itemId, includePath, startPositionTicks)
+            val local =
                 database
                     .getSources(itemId)
                     .map { it.toFindroidSource(database) }
                     .filter { it.isAvailableForSourceSelection() }
-            )
-            sources
+            remote + local
         }
+
+    override suspend fun getRemoteMusicQueueSources(itemId: UUID): List<FindroidSource> =
+        withContext(Dispatchers.IO) {
+            fetchRemotePlaybackSources(itemId, includePath = false, startPositionTicks = 0L)
+        }
+
+    private suspend fun fetchRemotePlaybackSources(
+        itemId: UUID,
+        includePath: Boolean,
+        startPositionTicks: Long,
+    ): List<FindroidSource> {
+        /*
+         * 码率档位：0 = 自动（不设上限，服务器自行判断直连 / 转码）、
+         * -1 = 原始画质（只直连，明确禁用转码）、>0 = 具体 bps（只映射 maxStreamingBitrate）。
+         * 选具体码率且片源超过上限时，服务器会在 mediaSources 里给出 transcodingUrl，
+         * 播放侧（PlaylistManager）优先使用它。分辨率标签参考 Android client v2.7.3 快照，
+         * 是非协议硬限制标签，不会新增 maxWidth / maxHeight 请求。
+         */
+        val request =
+            PlaybackInfoSourceRequestFactory.create(
+                appPreferences = appPreferences,
+                userId = jellyfinApi.userId!!,
+                startPositionTicks = startPositionTicks,
+            )
+        /*
+         * W16 解码回退链第 2 档：本地硬解报「解码能力不足」后，按回退档位强制服务器转码——
+         * 明确不允许直连 / 直传（enableDirectPlay / enableDirectStream = false），否则服务器会
+         * 认为参数没超限继续 DirectPlay，客户端还是解不了。用户显式选码率后档位会清零。
+         */
+        val deviceProfile = request.deviceProfile
+        Timber.d(
+            "getMediaSources bitrate=%d maxStreamingBitrate=%d transcoding=%b forceTranscode=%b directPlay=%d transcodingProfiles=%d startTimeTicks=%d",
+            appPreferences.getPlayerStreamingBitrate(),
+            request.maxStreamingBitrate ?: 0,
+            request.enableTranscoding == true,
+            request.enableDirectPlay == false && request.enableDirectStream == false,
+            deviceProfile?.directPlayProfiles?.size ?: 0,
+            deviceProfile?.transcodingProfiles?.size ?: 0,
+            request.startTimeTicks ?: 0L,
+        )
+        return jellyfinApi.mediaInfoApi
+            .getPostedPlaybackInfo(itemId, request)
+            .content
+            .mediaSources
+            .map { it.toFindroidSource(this, itemId, includePath) }
+    }
 
     /**
      * V2-DOWNLOAD 03：音乐下载走 `/Audio/{itemId}/stream.{container}`（容器取自媒体源元数据）， 视频 / 书籍仍走官方
@@ -2093,6 +2102,13 @@ class JellyfinRepositoryImpl(
                 it.isAvailableForSourceSelection()
             }
         }
+
+    override suspend fun getMusicQueueDownload(
+        itemId: UUID,
+        sourceId: String,
+        origin: JellyfinOrigin,
+        expectedPath: String?,
+    ): FindroidSource? = database.findMusicQueueDownload(itemId, sourceId, origin, expectedPath)
 
     /**
      * W9-T5（F4）：离线 / 已下载条目的本地播放源。

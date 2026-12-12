@@ -421,6 +421,13 @@ class JellyfinRepositoryOfflineImpl(
             database.getSources(itemId).map { it.toFindroidSource(database) }
         }
 
+    override suspend fun getMusicQueueDownload(
+        itemId: UUID,
+        sourceId: String,
+        origin: JellyfinOrigin,
+        expectedPath: String?,
+    ): FindroidSource? = database.findMusicQueueDownload(itemId, sourceId, origin, expectedPath)
+
     /** W9-T5（F4）：与在线实现同口径——按 itemId 直查下载行，本地文件在即返回（离线模式不打服务器）。 */
     override suspend fun getDownloadedLocalSource(itemId: UUID): FindroidSource? =
         withContext(Dispatchers.IO) {

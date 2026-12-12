@@ -157,6 +157,17 @@ interface JellyfinRepository {
      */
     suspend fun getDownloadedLocalSource(itemId: UUID): FindroidSource? = null
 
+    /** 只认领属于该账号和媒体源的完整下载文件。已保存本地地址时同时核对路径。 */
+    suspend fun getMusicQueueDownload(
+        itemId: UUID,
+        sourceId: String,
+        origin: JellyfinOrigin,
+        expectedPath: String? = null,
+    ): FindroidSource? = null
+
+    /** 恢复时更新远端协商信息，跳过所有本地源与通用下载查询。 */
+    suspend fun getRemoteMusicQueueSources(itemId: UUID): List<FindroidSource> = emptyList()
+
     suspend fun getStreamUrl(itemId: UUID, mediaSourceId: String): String
 
     /**

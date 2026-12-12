@@ -14,6 +14,7 @@ import com.zhangwenkang.cinefin.player.core.playback.MusicAudioDecision
 import com.zhangwenkang.cinefin.player.core.playback.MusicAudioNegotiation
 import com.zhangwenkang.cinefin.player.local.capabilities.DeviceCapabilitiesProbe
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogScope
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.settings.domain.MusicStreamingQuality
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -23,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.model.api.MediaStreamType
 import timber.log.Timber
+
+internal const val LOCAL_MUSIC_SOURCE_ID = "local"
 
 /**
  * 音乐曲目 → [PlayerItem] 的解析（W1 R2；W5-T4 改为 `/Audio/{itemId}/universal` 协商）。
@@ -46,6 +49,37 @@ constructor(
 
     /** 单曲解析（W3-R3b）：起播只需要被点的那一首，先解析它就能立刻出声， 其余曲目由调用方随后按需补齐——避免"点歌曲页任意一首要先串行解析整份列表"。 */
     suspend fun toPlayerItem(song: MusicSong): PlayerItem = song.resolve()
+
+    /** 起播前本地曲目已经验证，远端地址按当前账号重新协商。 */
+    internal suspend fun resolveRestoredItem(
+        item: PlayerItem,
+        currentRepository: JellyfinRepository,
+        scope: MediaCatalogScope,
+    ): PlayerItem? {
+        if (isLocalPlaybackUri(item.mediaSourceUri)) return item
+        val canReuseSavedAddress =
+            queueStreamMatches(
+                item.mediaSourceUri,
+                currentRepository.getBaseUrl(),
+                scope.userId,
+                item.itemId,
+            )
+        return item.reparsedForPlayback(canReuseSavedAddress) { song ->
+            resolveRestoredRemote(song, currentRepository)
+        }
+    }
+
+    /** 恢复的在线条目只重新协商远端地址。恢复时的本地源由队列校验单独处理。 */
+    private suspend fun resolveRestoredRemote(
+        song: MusicSong,
+        currentRepository: JellyfinRepository,
+    ): PlayerItem {
+        val source =
+            currentRepository.getRemoteMusicQueueSources(song.itemId).firstOrNull {
+                it.type == FindroidSourceType.REMOTE
+            } ?: error("曲目「${song.name}」没有可用的远端媒体源")
+        return song.serverPlayerItem(source, currentRepository)
+    }
 
     private suspend fun MusicSong.resolve(): PlayerItem {
         // W37：本地媒体库曲目直接使用 SAF content:// 文档 URI，不经过服务器（离线也可播）。
@@ -96,7 +130,7 @@ constructor(
 
     private fun MusicSong.localPlayerItem(
         uri: String,
-        mediaSourceId: String = LOCAL_SOURCE_ID,
+        mediaSourceId: String = LOCAL_MUSIC_SOURCE_ID,
     ): PlayerItem =
         PlayerItem(
             name = name,
@@ -122,7 +156,10 @@ constructor(
                 ),
         )
 
-    private fun MusicSong.serverPlayerItem(source: FindroidSource): PlayerItem {
+    private fun MusicSong.serverPlayerItem(
+        source: FindroidSource,
+        streamRepository: JellyfinRepository = repository,
+    ): PlayerItem {
         val audioStream = source.mediaStreams.firstOrNull { it.type == MediaStreamType.AUDIO }
         val sourceCodec = audioStream?.codec?.takeIf { it.isNotBlank() } ?: codec
         val sourceBitrate = audioStream?.bitRate ?: bitrate ?: source.bitrate
@@ -168,7 +205,8 @@ constructor(
                     )
             }
         val streamUrl =
-            repository.getMusicStreamUrl(itemId, request) ?: error("曲目「$name」无法构造播放地址（服务器地址无效）")
+            streamRepository.getMusicStreamUrl(itemId, request)
+                ?: error("曲目「$name」无法构造播放地址（服务器地址无效）")
         Timber.d(
             "音乐协商 item=%s codec=%s bitrate=%s pref=%s containers=%s decision=%s",
             itemId,
@@ -227,7 +265,6 @@ constructor(
     }
 
     private companion object {
-        const val LOCAL_SOURCE_ID = "local"
         const val TICKS_PER_MS = 10_000L
 
         /** 转码协议：渐进式 HTTP（ExoPlayer 直接按字节流播，不依赖 HLS）。 */
