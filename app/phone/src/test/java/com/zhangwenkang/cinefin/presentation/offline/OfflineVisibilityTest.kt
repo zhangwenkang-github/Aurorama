@@ -65,6 +65,12 @@ class OfflineVisibilityTest {
     }
 
     @Test
+    fun musicPlaybackKeepsTheSelectedOfflineSource() {
+        val music = sampleMusic("离线曲目", 1).copy(sourceId = "offline-source")
+        assertEquals(music.sourceId, music.toMusicSong().offlineSourceId)
+    }
+
+    @Test
     fun musicIsGroupedByAlbumWithTrackOrder() {
         val entries =
             listOf(

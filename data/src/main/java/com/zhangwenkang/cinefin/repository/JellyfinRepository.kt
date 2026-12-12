@@ -165,7 +165,20 @@ interface JellyfinRepository {
         expectedPath: String? = null,
     ): FindroidSource? = null
 
-    /** 恢复时更新远端协商信息，跳过所有本地源与通用下载查询。 */
+    /** 普通音乐点播：只从明确属于本次账号的完整下载中选源。 */
+    suspend fun getMusicQueueDownload(
+        itemId: UUID,
+        origin: JellyfinOrigin,
+        expectedPath: String? = null,
+    ): FindroidSource? = null
+
+    /** 用于恢复队列来源核验的服务器地址。离线时读取已保存地址。 */
+    suspend fun getMusicQueueBaseUrl(serverId: String): String? = getBaseUrl()
+
+    /** 仅离线仓库可解析离线清单选中的具体下载，线上媒体库不得走此路径。 */
+    suspend fun getOfflineMusicDownload(itemId: UUID, sourceId: String): FindroidSource? = null
+
+    /** 只协商远端音乐源，跳过通用下载查询。 */
     suspend fun getRemoteMusicQueueSources(itemId: UUID): List<FindroidSource> = emptyList()
 
     suspend fun getStreamUrl(itemId: UUID, mediaSourceId: String): String

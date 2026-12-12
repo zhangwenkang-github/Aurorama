@@ -82,6 +82,37 @@ class MusicQueueDownloadTest {
         }
     }
 
+    @Test
+    fun offlineInventoryChecksTheSelectedSourceAndCurrentPermission() = runBlocking {
+        val file = files.newFile("offline.flac").apply { writeText("music") }
+        val source = storedSource(file).copy(originServerId = null, originUserId = null)
+        coEvery { dao.getMediaStreamsBySourceId(source.id) } returns emptyList()
+        coEvery { dao.getSource(source.id) } returns source
+        assertEquals(file.path, dao.findOfflineMusicDownload(itemId, source.id)?.path)
+        assertNull(dao.findOfflineMusicDownload(UUID.randomUUID(), source.id))
+        coEvery { dao.getSource(source.id) } returns source.copy(allowOffline = false)
+        assertNull(dao.findOfflineMusicDownload(itemId, source.id))
+        coEvery { dao.getSource(source.id) } returns source.copy(taskStatus = "FAILED")
+        assertNull(dao.findOfflineMusicDownload(itemId, source.id))
+        coVerify(exactly = 0) { dao.getSources(any()) }
+    }
+
+    @Test
+    fun normalPlaybackSelectsTheCurrentAccountFileAmongMatchingItemIds() = runBlocking {
+        val local = files.newFile("account-a.flac").apply { writeText("media A") }
+        val foreign = files.newFile("account-b.flac").apply { writeText("media B") }
+        val current = storedSource(local)
+        val other =
+            storedSource(foreign)
+                .copy(id = "other-source", originUserId = UUID.randomUUID().toString())
+        coEvery { dao.getSources(itemId) } returns listOf(other, current)
+        coEvery { dao.getMediaStreamsBySourceId(current.id) } returns emptyList()
+
+        assertEquals(local.path, dao.findMusicQueueDownload(itemId, origin)?.path)
+        assertNull(dao.findMusicQueueDownload(itemId, origin, foreign.path))
+        coVerify(exactly = 0) { dao.getMediaStreamsBySourceId(other.id) }
+    }
+
     private fun storedSource(file: File): FindroidSourceDto =
         FindroidSourceDto(
             id = "music-source",

@@ -112,6 +112,8 @@ data class MusicSong(
      * 服务器曲目取 `DateCreated`（Jellyfin 以 UTC 墙钟返回），本地曲目取文件 `lastModified`；取不到为 null（排序时排末尾）。
      */
     val dateAddedMillis: Long? = null,
+    /** 仅由离线清单携带，点播时按这条本机下载记录重新检查离线权限。 */
+    val offlineSourceId: String? = null,
 )
 
 /**

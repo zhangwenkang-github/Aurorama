@@ -65,6 +65,8 @@ data class MusicQueue(
     val shuffleKeepCurrentFirst: Boolean = false,
     /** 建队时的服务器与账号，旧版快照没有该字段。 */
     val owner: String? = null,
+    /** 离线起播省略了已核对的在线条目，存档应保留原队列供回到在线后恢复。 */
+    val preserveStoredSnapshot: Boolean = false,
 ) {
     /** 当前曲目；队列为空时返回 null。 */
     val currentItem: PlayerItem?

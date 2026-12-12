@@ -2110,6 +2110,12 @@ class JellyfinRepositoryImpl(
         expectedPath: String?,
     ): FindroidSource? = database.findMusicQueueDownload(itemId, sourceId, origin, expectedPath)
 
+    override suspend fun getMusicQueueDownload(
+        itemId: UUID,
+        origin: JellyfinOrigin,
+        expectedPath: String?,
+    ): FindroidSource? = database.findMusicQueueDownload(itemId, origin, expectedPath)
+
     /**
      * W9-T5（F4）：离线 / 已下载条目的本地播放源。
      *

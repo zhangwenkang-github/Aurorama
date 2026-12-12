@@ -3,7 +3,10 @@ package com.zhangwenkang.cinefin.music.data
 import android.content.Context
 import android.net.Uri
 import com.zhangwenkang.cinefin.api.MusicStreamRequest
+import com.zhangwenkang.cinefin.local.LocalLibraryRepository
 import com.zhangwenkang.cinefin.local.LocalMediaExtensions
+import com.zhangwenkang.cinefin.local.LocalMediaKind
+import com.zhangwenkang.cinefin.local.localItemIdFor
 import com.zhangwenkang.cinefin.models.FindroidSource
 import com.zhangwenkang.cinefin.models.FindroidSourceType
 import com.zhangwenkang.cinefin.player.core.domain.models.PlayerItem
@@ -13,8 +16,10 @@ import com.zhangwenkang.cinefin.player.core.playback.AudioCodec
 import com.zhangwenkang.cinefin.player.core.playback.MusicAudioDecision
 import com.zhangwenkang.cinefin.player.core.playback.MusicAudioNegotiation
 import com.zhangwenkang.cinefin.player.local.capabilities.DeviceCapabilitiesProbe
+import com.zhangwenkang.cinefin.repository.JellyfinOrigin
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.repository.MediaCatalogScope
+import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.settings.domain.MusicStreamingQuality
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -35,14 +40,14 @@ internal const val LOCAL_MUSIC_SOURCE_ID = "local"
  * 2. 已下载 / 合成 LOCAL 源 → 直连本地路径（离线可播，不经过服务器协商）；
  * 3. 服务器曲目 → 按设备音频解码能力 + 音质偏好决定直连 / 转码，再用 [MusicStreamRequest] 拼 `/Audio/{itemId}/universal`。
  *
- * 第 3 条路径仍然先取一次 `getMediaSources`：既确认有没有可用的本地下载源，也拿到音频流参数（codec / 码率 / 采样率 / 位深）； 起播地址不再使用服务器返回的
- * `transcodingPath ?: path`，统一由本类协商后构造。
+ * 下载文件归属按当前账号核对，远端协商走独立的音乐源查询。
  */
 @Singleton
 class MusicTrackResolver
 @Inject
 constructor(
-    private val repository: JellyfinRepository,
+    private val catalogSession: MediaCatalogSession,
+    private val localLibrary: LocalLibraryRepository,
     private val appPreferences: AppPreferences,
     @ApplicationContext private val context: Context,
 ) {
@@ -65,12 +70,12 @@ constructor(
                 item.itemId,
             )
         return item.reparsedForPlayback(canReuseSavedAddress) { song ->
-            resolveRestoredRemote(song, currentRepository)
+            resolveRemote(song, currentRepository)
         }
     }
 
-    /** 恢复的在线条目只重新协商远端地址。恢复时的本地源由队列校验单独处理。 */
-    private suspend fun resolveRestoredRemote(
+    /** 远端协商只接受服务器媒体源。 */
+    private suspend fun resolveRemote(
         song: MusicSong,
         currentRepository: JellyfinRepository,
     ): PlayerItem {
@@ -82,29 +87,38 @@ constructor(
     }
 
     private suspend fun MusicSong.resolve(): PlayerItem {
-        // W37：本地媒体库曲目直接使用 SAF content:// 文档 URI，不经过服务器（离线也可播）。
-        localUri?.let { uri ->
-            return localPlayerItem(uri).withLocalReadability()
+        if (offlineSourceId != null && appPreferences.getValue(appPreferences.offlineMode)) {
+            val source =
+                catalogSession.repository().getOfflineMusicDownload(itemId, offlineSourceId)
+                    ?: error("离线曲目已不可用")
+            check(appPreferences.getValue(appPreferences.offlineMode)) { "已退出离线模式" }
+            return localPlayerItem(source.path, mediaSourceId = source.id)
         }
-        /*
-         * W9-T5（F4）：已下载曲目先把本机文件交给播放器——按 itemId 直查下载记录（下载行自带身份），
-         * 不依赖当前会话 identity，也不发 PlaybackInfo / 任何网络请求；断网时绝不会退化成 HTTP 流。
-         */
-        repository.getDownloadedLocalSource(itemId)?.let { downloaded ->
-            Timber.d("已下载曲目直开本地文件：item=%s path=%s", itemId, downloaded.path)
-            return localPlayerItem(downloaded.path, mediaSourceId = downloaded.id)
-                .withLocalReadability()
+        val indexed = localLibrary.playable(itemId)
+        if (
+            indexed?.kind == LocalMediaKind.MUSIC &&
+                indexed.itemId == itemId &&
+                indexed.uri.startsWith("content://", ignoreCase = true) &&
+                localItemIdFor(indexed.uri) == itemId &&
+                (localUri == null || localUri == indexed.uri)
+        ) {
+            return localPlayerItem(indexed.uri).withLocalReadability()
         }
-        val sources = repository.getMediaSources(itemId, includePath = true)
-        val source =
-            sources.firstOrNull { it.type == FindroidSourceType.LOCAL }
-                ?: sources.firstOrNull()
-                ?: error("曲目「$name」没有可用的媒体源")
-        // 已下载 / 本地合成源：直接播本地路径，不做服务器协商（离线链路）。
-        if (source.type == FindroidSourceType.LOCAL) {
-            return localPlayerItem(source.path, mediaSourceId = source.id).withLocalReadability()
-        }
-        return serverPlayerItem(source)
+        check(localUri?.startsWith("content://", ignoreCase = true) != true) { "本地音乐文档已不在当前索引中" }
+        val scope = catalogSession.currentScope() ?: error("无法确认音乐来源账号")
+        val repository = catalogSession.repository()
+        val origin = JellyfinOrigin(scope.serverId, scope.userId)
+        val downloaded = repository.getMusicQueueDownload(itemId, origin, expectedPath = localUri)
+        check(localUri == null || downloaded != null) { "无法确认音乐文件来源" }
+        check(catalogSession.isCurrent(scope)) { "音乐来源账号已切换" }
+        val item =
+            if (downloaded == null) {
+                resolveRemote(this, repository)
+            } else {
+                localPlayerItem(downloaded.path, mediaSourceId = downloaded.id)
+            }
+        check(catalogSession.isCurrent(scope)) { "音乐来源账号已切换" }
+        return item
     }
 
     /**
@@ -158,7 +172,7 @@ constructor(
 
     private fun MusicSong.serverPlayerItem(
         source: FindroidSource,
-        streamRepository: JellyfinRepository = repository,
+        streamRepository: JellyfinRepository,
     ): PlayerItem {
         val audioStream = source.mediaStreams.firstOrNull { it.type == MediaStreamType.AUDIO }
         val sourceCodec = audioStream?.codec?.takeIf { it.isNotBlank() } ?: codec

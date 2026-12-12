@@ -1930,8 +1930,7 @@ constructor(
     /**
      * W36 离线曲库：本机已下载且「允许离线观看」的曲目（按专辑 / 艺术家聚合）。
      *
-     * 曲目元数据来自下载侧车（专辑 / 艺人 / 音轨号）；播放走 [MusicTrackResolver] → 离线仓库 `getMediaSources` 优先 LOCAL
-     * 来源，即本地文件。
+     * 曲目元数据来自下载侧车。显式离线时按清单的媒体源校验文件，在线断网时仍需核对账号。
      *
      * W9-T5（F4）：除 App 内离线模式外，在线模式服务器曲库加载失败（飞行模式 / 断网）也以本索引兜底，冷启动可继续播放已下载音乐。
      */
@@ -1953,6 +1952,7 @@ constructor(
                         imageUri = entry.imageUri,
                         serverId = entry.provenance?.serverId,
                         userId = entry.provenance?.userId?.toString(),
+                        offlineSourceId = entry.sourceId,
                     )
                 }
                 .sortedWith(compareBy({ it.albumName }, { it.indexNumber ?: 0 }, { it.name }))
@@ -3796,7 +3796,9 @@ constructor(
             try {
                 val restored =
                     _restoredQueue.value?.takeIf { playbackController.queue.value == null }
-                val validated = restored?.let { persister.prepareForPlayback(it) }
+                val validated = restored?.let {
+                    persister.prepareForPlayback(it, requireCurrent = false)
+                }
                 if (_pendingPlayback.value?.requestId != requestId) return@launch
                 appendAndStart(
                     first,
@@ -3968,9 +3970,8 @@ constructor(
             val first =
                 try {
                     // W9-T5（F4b）：歌单快照的流地址可能是上个会话的，只复用本地可播条目；其余按当前解析链重解析。
-                    snapshotItems[song.itemId]?.takeIf { item ->
-                        isLocalPlaybackUri(item.mediaSourceUri)
-                    } ?: trackResolver.toPlayerItem(song)
+                    snapshotItems[song.itemId]?.let { persister.validateLocalForPlayback(it) }
+                        ?: trackResolver.toPlayerItem(song)
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (error: Exception) {
@@ -4067,7 +4068,7 @@ constructor(
         snapshotItems: Map<UUID, PlayerItem> = emptyMap(),
     ): PlayerItem? =
         // W9-T5（F4b）：歌单快照只复用本地可播地址，服务器流地址按当前会话重解析。
-        snapshotItems[song.itemId]?.takeIf { item -> isLocalPlaybackUri(item.mediaSourceUri) }
+        snapshotItems[song.itemId]?.let { persister.validateLocalForPlayback(it) }
             ?: try {
                 trackResolver.toPlayerItem(song)
             } catch (cancellation: CancellationException) {
@@ -4105,10 +4106,17 @@ constructor(
         autoDjController.onUserTransportAction()
         if (index !in queue.items.indices) return
         restorePlayJob?.cancel()
+        playJob?.cancel()
+        val requestId = ++nextPlayRequestId
+        val restoredAtRequest = _restoredQueue.value
+        _pendingPlayback.value = null
         restorePlayJob = viewModelScope.launch {
             val ready =
-                persister.prepareForPlayback(queue) { validated, repository, scope ->
-                    val focus = validated.upNextPlaying ?: validated.items[index]
+                persister.prepareForPlayback(queue.copy(currentIndex = index)) {
+                    validated,
+                    repository,
+                    scope ->
+                    val focus = validated.currentItem ?: return@prepareForPlayback null
                     val reparsed =
                         trackResolver.resolveRestoredItem(focus, repository, scope)
                             ?: return@prepareForPlayback null
@@ -4118,13 +4126,16 @@ constructor(
                         validated.copy(
                             items =
                                 validated.items.mapIndexed { itemIndex, item ->
-                                    if (itemIndex == index) reparsed else item
+                                    if (itemIndex == validated.currentIndex) reparsed else item
                                 }
                         )
                     }
                 } ?: return@launch
+            if (requestId != nextPlayRequestId || restoredAtRequest != _restoredQueue.value) {
+                return@launch
+            }
             _restoredQueue.value = null
-            playbackController.setQueue(ready, startIndex = index)
+            playbackController.setQueue(ready, startIndex = ready.currentIndex)
         }
     }
 

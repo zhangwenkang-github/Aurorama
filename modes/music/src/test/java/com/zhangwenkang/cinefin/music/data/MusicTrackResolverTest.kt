@@ -1,13 +1,23 @@
 package com.zhangwenkang.cinefin.music.data
 
 import android.content.Context
+import android.content.SharedPreferences
+import com.zhangwenkang.cinefin.local.LocalLibraryRepository
+import com.zhangwenkang.cinefin.local.LocalMediaKind
+import com.zhangwenkang.cinefin.local.LocalPlayableSource
+import com.zhangwenkang.cinefin.local.localItemIdFor
 import com.zhangwenkang.cinefin.models.FindroidSource
 import com.zhangwenkang.cinefin.models.FindroidSourceType
 import com.zhangwenkang.cinefin.player.core.domain.models.TrackSourceType
+import com.zhangwenkang.cinefin.repository.JellyfinOrigin
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogAccessMode
+import com.zhangwenkang.cinefin.repository.MediaCatalogScope
+import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
@@ -20,6 +30,10 @@ class MusicTrackResolverTest {
     private val itemId = UUID.fromString("354cc62f-e51d-ae66-693d-6e12d747e56b")
     private val localPath =
         "/storage/emulated/0/Android/data/io.github.zhangwenkang.aurorama/files/downloads/song.g1"
+
+    private val origin = JellyfinOrigin("server", UUID.randomUUID())
+    private val scope =
+        MediaCatalogScope(origin.serverId, origin.userId, MediaCatalogAccessMode.Offline, 0)
 
     private fun downloadedSong() =
         MusicSong(
@@ -43,18 +57,54 @@ class MusicTrackResolverTest {
             downloadTaskStatus = "COMPLETED",
         )
 
-    private fun resolver(repository: JellyfinRepository) =
+    private fun resolver(
+        repository: JellyfinRepository,
+        localLibrary: LocalLibraryRepository = mockk { coEvery { playable(any()) } returns null },
+    ) =
         MusicTrackResolver(
-            repository = repository,
+            catalogSession =
+                mockk {
+                    every { currentScope() } returns scope
+                    every { isCurrent(scope) } returns true
+                    every { repository() } returns repository
+                },
+            localLibrary = localLibrary,
             appPreferences = mockk<AppPreferences>(relaxed = true),
             context = mockk<Context>(relaxed = true),
         )
 
     @Test
+    fun `offline inventory can play its exact permitted file without a signed in account`() =
+        runBlocking {
+            val repository = mockk<JellyfinRepository>()
+            val session = mockk<MediaCatalogSession>()
+            every { session.currentScope() } returns null
+            every { session.repository() } returns repository
+            val storage = mockk<SharedPreferences>(relaxed = true)
+            val prefs = AppPreferences(storage)
+            every { storage.getBoolean(prefs.offlineMode.backendName, false) } returns true
+            val resolver =
+                MusicTrackResolver(
+                    session,
+                    mockk { coEvery { playable(any()) } returns null },
+                    prefs,
+                    mockk(relaxed = true),
+                )
+            val song = downloadedSong().copy(offlineSourceId = "local-source")
+            coEvery { repository.getOfflineMusicDownload(itemId, "local-source") } returns
+                localSource()
+            assertEquals(localPath, resolver.toPlayerItem(song).mediaSourceUri)
+            coEvery { repository.getOfflineMusicDownload(itemId, "local-source") } returns null
+            assertEquals(true, runCatching { resolver.toPlayerItem(song) }.isFailure)
+            coVerify(exactly = 0) { repository.getRemoteMusicQueueSources(any()) }
+            coVerify(exactly = 0) { repository.getDownloadedLocalSource(any()) }
+        }
+
+    @Test
     fun `downloaded song resolves the local file without any server source request`() =
         runBlocking {
             val repository = mockk<JellyfinRepository>()
-            coEvery { repository.getDownloadedLocalSource(itemId) } returns localSource()
+            coEvery { repository.getMusicQueueDownload(itemId, origin, null) } returns localSource()
             coEvery { repository.getMediaSources(any(), any(), any()) } throws
                 IllegalStateException("下载曲目不得再查 PlaybackInfo")
             coEvery { repository.getMusicStreamUrl(any(), any()) } throws
@@ -65,40 +115,42 @@ class MusicTrackResolverTest {
             assertEquals(localPath, item.mediaSourceUri)
             assertEquals(TrackSourceType.LOCAL, item.trackSource?.sourceType)
             assertEquals("local-source", item.mediaSourceId)
-            coVerify(exactly = 1) { repository.getDownloadedLocalSource(itemId) }
+            coVerify(exactly = 1) { repository.getMusicQueueDownload(itemId, origin, null) }
+            coVerify(exactly = 0) { repository.getDownloadedLocalSource(itemId) }
             coVerify(exactly = 0) { repository.getMediaSources(any(), any(), any()) }
             coVerify(exactly = 0) { repository.getMusicStreamUrl(any(), any()) }
             coVerify(exactly = 0) { repository.getItem(any()) }
             coVerify(exactly = 0) { repository.getStreamUrl(any(), any()) }
         }
 
-    /** 非下载来源（合成 LOCAL 源）仍走既有 PlaybackInfo 分支，不回归。 */
     @Test
-    fun `local synthetic source keeps the existing source selection path`() = runBlocking {
+    fun `local synthetic song resolves the exact indexed document`() = runBlocking {
         val repository = mockk<JellyfinRepository>()
-        coEvery { repository.getDownloadedLocalSource(itemId) } returns null
-        coEvery {
-            repository.getMediaSources(itemId, includePath = true, startPositionTicks = 0L)
-        } returns listOf(localSource())
+        val uri = "content://media/external/audio/media/43"
+        val id = localItemIdFor(uri)
+        val library = mockk<LocalLibraryRepository>()
+        coEvery { library.playable(id) } returns
+            LocalPlayableSource(id, "设备音乐", uri, LocalMediaKind.MUSIC)
 
-        val item = resolver(repository).toPlayerItem(downloadedSong())
+        val item = resolver(repository, library).toPlayerItem(downloadedSong().copy(itemId = id))
 
-        assertEquals(localPath, item.mediaSourceUri)
+        assertEquals(uri, item.mediaSourceUri)
         assertEquals(TrackSourceType.LOCAL, item.trackSource?.sourceType)
-        coVerify(exactly = 1) {
-            repository.getMediaSources(itemId, includePath = true, startPositionTicks = 0L)
-        }
-        coVerify(exactly = 0) { repository.getMusicStreamUrl(any(), any()) }
+        coVerify(exactly = 0) { repository.getRemoteMusicQueueSources(any()) }
     }
 
     @Test
     fun `local media library song never asks the repository for sources`() = runBlocking {
         val repository = mockk<JellyfinRepository>()
 
-        resolver(repository)
-            .toPlayerItem(
-                downloadedSong().copy(localUri = "content://media/external/audio/media/42")
-            )
+        val uri = "content://media/external/audio/media/42"
+        val id = localItemIdFor(uri)
+        val library = mockk<LocalLibraryRepository>()
+        coEvery { library.playable(id) } returns
+            LocalPlayableSource(id, "设备音乐", uri, LocalMediaKind.MUSIC)
+
+        resolver(repository, library)
+            .toPlayerItem(downloadedSong().copy(itemId = id, localUri = uri))
 
         coVerify(exactly = 0) { repository.getDownloadedLocalSource(any()) }
         coVerify(exactly = 0) { repository.getMediaSources(any(), any(), any()) }

@@ -53,6 +53,7 @@ dependencies {
     implementation(libs.jellyfin.core)
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.slf4j.api)
     testImplementation("io.mockk:mockk:1.13.16")
 }

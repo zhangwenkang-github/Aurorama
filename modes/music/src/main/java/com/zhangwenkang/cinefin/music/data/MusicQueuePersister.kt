@@ -9,6 +9,7 @@ import com.zhangwenkang.cinefin.player.core.domain.models.isValidShuffleOrder
 import com.zhangwenkang.cinefin.player.local.domain.MusicPlaybackController
 import com.zhangwenkang.cinefin.repository.JellyfinOrigin
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogAccessMode
 import com.zhangwenkang.cinefin.repository.MediaCatalogScope
 import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
@@ -24,6 +25,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
 
@@ -76,7 +78,8 @@ constructor(
         val queue = snapshot.queue
         if (queue.owner != null && queue.owner != owner) return null
         val repository = catalogSession.repository()
-        val legacyBaseUrl = if (queue.owner == null) repository.getBaseUrl() else null
+        val legacyBaseUrl =
+            if (queue.owner == null) repository.getMusicQueueBaseUrl(scope.serverId) else null
         val restored =
             queue.withValidatedSources { item ->
                 item.validateRestoredSource(repository, scope, legacyBaseUrl, queue.owner == null)
@@ -85,9 +88,10 @@ constructor(
         return snapshot.copy(queue = restored.copy(owner = owner))
     }
 
-    /** 播放器会同时装载主队列和待播。起播前再次核对已恢复的本地地址和当前身份。 */
+    /** 播放器会同时装载主队列和待播。起播前复核全部地址和当前身份。 */
     internal suspend fun prepareForPlayback(
         queue: MusicQueue,
+        requireCurrent: Boolean = true,
         prepare: suspend (MusicQueue, JellyfinRepository, MediaCatalogScope) -> MusicQueue? =
             { validated, _, _ ->
                 validated
@@ -96,16 +100,39 @@ constructor(
         val scope = catalogSession.currentScope() ?: return null
         if (queue.owner != scope.accountKey) return null
         val repository = catalogSession.repository()
+        val baseUrl = repository.getMusicQueueBaseUrl(scope.serverId)
+        val isOnline = scope.accessMode == MediaCatalogAccessMode.Online
+        val retainsOnlineItems =
+            !isOnline &&
+                queue.playbackItems.any { item ->
+                    queueStreamMatches(item.mediaSourceUri, baseUrl, scope.userId, item.itemId)
+                }
         val validated =
-            queue.withValidatedSources { item ->
+            queue.withValidatedSources(requireCurrent) { item ->
                 if (isLocalPlaybackUri(item.mediaSourceUri)) {
                     item.validateRestoredSource(repository, scope)
                 } else {
-                    item
+                    item.takeIf {
+                        isOnline &&
+                            queueStreamMatches(it.mediaSourceUri, baseUrl, scope.userId, it.itemId)
+                    }
                 }
             } ?: return null
         if (catalogSession.currentScope() != scope) return null
-        return prepare(validated, repository, scope)?.takeIf {
+        return prepare(validated, repository, scope)
+            ?.takeIf { catalogSession.currentScope() == scope }
+            ?.let { queue ->
+                queue.copy(
+                    preserveStoredSnapshot = queue.preserveStoredSnapshot || retainsOnlineItems
+                )
+            }
+    }
+
+    /** 歌单再次起播前，已恢复的本地条目仍需核对同一账号及本机路径。 */
+    internal suspend fun validateLocalForPlayback(item: PlayerItem): PlayerItem? {
+        if (!isLocalPlaybackUri(item.mediaSourceUri)) return null
+        val scope = catalogSession.currentScope() ?: return null
+        return item.validateRestoredSource(catalogSession.repository(), scope)?.takeIf {
             catalogSession.currentScope() == scope
         }
     }
@@ -119,7 +146,14 @@ constructor(
         val uri = mediaSourceUri
         val local = isLocalPlaybackUri(uri)
         if (!local) {
-            if (uri.toHttpUrlOrNull() == null) return null
+            val address = uri.toHttpUrlOrNull() ?: return null
+            val users = address.queueUsers()
+            if (
+                users.isNotEmpty() &&
+                    !users.singleOrNull().equals(scope.userId.toString(), ignoreCase = true)
+            ) {
+                return null
+            }
             if (legacy && !queueStreamMatches(uri, legacyBaseUrl, scope.userId, itemId)) return null
         }
         return try {
@@ -155,7 +189,7 @@ constructor(
     suspend fun clear() = store.clear()
 
     private suspend fun persist(queue: MusicQueue) {
-        if (!enabled()) return
+        if (!enabled() || queue.preserveStoredSnapshot) return
         val liveQueuePresent = playbackController.queue.value != null
         if (!queueCanPersistShuffleSnapshot(queue, liveQueuePresent)) return
         // 活动会话读实时位置；恢复态（播放器未装载）读快照里写回的续播位置，避免编辑队列时把位置清零。
@@ -189,6 +223,7 @@ internal fun queueStreamMatches(
     val item = raw.toHttpUrlOrNull() ?: return false
     val base = baseUrl?.toHttpUrlOrNull() ?: return false
     if (item.scheme != base.scheme || item.host != base.host || item.port != base.port) return false
+    if (item.username.isNotEmpty() || item.password.isNotEmpty()) return false
     val prefix = base.pathSegments.dropLastWhile { it.isEmpty() }
     val path = item.pathSegments
     if (path.take(prefix.size) != prefix) return false
@@ -197,10 +232,15 @@ internal fun queueStreamMatches(
         audioPath[0].equals("Audio", ignoreCase = true) &&
         audioPath[1].equals(itemId.toString(), ignoreCase = true) &&
         audioPath[2].equals("universal", ignoreCase = true) &&
-        item
-            .queryParameterValues("UserId")
-            .singleOrNull()
-            .equals(userId.toString(), ignoreCase = true)
+        item.queueUsers().singleOrNull().equals(userId.toString(), ignoreCase = true)
+}
+
+private fun HttpUrl.queueUsers(): List<String?> = buildList {
+    for (index in 0 until querySize) {
+        if (queryParameterName(index).equals("UserId", ignoreCase = true)) {
+            add(queryParameterValue(index))
+        }
+    }
 }
 
 /**

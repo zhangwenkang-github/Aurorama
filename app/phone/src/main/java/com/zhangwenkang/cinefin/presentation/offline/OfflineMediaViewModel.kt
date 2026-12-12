@@ -197,4 +197,5 @@ internal fun OfflineMediaEntry.toMusicSong(): MusicSong =
         indexNumber = trackIndex.takeIf { it > 0 },
         runtimeTicks = 0,
         imageUri = null,
+        offlineSourceId = sourceId,
     )

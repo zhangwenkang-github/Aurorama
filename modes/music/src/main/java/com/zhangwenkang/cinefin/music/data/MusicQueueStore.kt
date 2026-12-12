@@ -168,13 +168,31 @@ internal fun isLocalPlaybackUri(uri: String): Boolean =
         uri.startsWith("file:", ignoreCase = true) ||
         uri.startsWith("/")
 
+/** 保留通过核验的原始顺序，用户指定的当前曲目无法核验时由调用方决定是否放弃。 */
 internal suspend fun MusicQueue.withValidatedSources(
-    validate: suspend (PlayerItem) -> PlayerItem?
+    requireCurrent: Boolean = true,
+    validate: suspend (PlayerItem) -> PlayerItem?,
 ): MusicQueue? {
-    val validatedItems = items.map { item -> validate(item) ?: return null }
-    val validatedUpNext = upNext.map { item -> validate(item) ?: return null }
-    val validatedPlaying = upNextPlaying?.let { item -> validate(item) ?: return null }
-    return copy(items = validatedItems, upNext = validatedUpNext, upNextPlaying = validatedPlaying)
+    val validatedMain = items.mapIndexedNotNull { index, item ->
+        validate(item)?.let { index to it }
+    }
+    val nextCurrent = validatedMain.indexOfFirst { (index, _) -> index == currentIndex }
+    if (validatedMain.isEmpty() || (requireCurrent && nextCurrent < 0)) return null
+    val validatedUpNext = upNext.mapNotNull { item -> validate(item) }
+    val validatedPlaying = upNextPlaying?.let { item -> validate(item) }
+    if (requireCurrent && upNextPlaying != null && validatedPlaying == null) return null
+    val topologyMatches =
+        validatedMain.size == items.size &&
+            validatedUpNext.size == upNext.size &&
+            (upNextPlaying == null || validatedPlaying != null)
+    return copy(
+        items = validatedMain.map { (_, item) -> item },
+        currentIndex = nextCurrent.coerceAtLeast(0),
+        upNext = validatedUpNext,
+        upNextPlaying = validatedPlaying,
+        shuffleOrder = shuffleOrder.takeIf { topologyMatches },
+        shuffleSeed = shuffleSeed.takeIf { topologyMatches },
+    )
 }
 
 internal fun PlayerItem.withRestoredDownload(source: FindroidSource): PlayerItem =
