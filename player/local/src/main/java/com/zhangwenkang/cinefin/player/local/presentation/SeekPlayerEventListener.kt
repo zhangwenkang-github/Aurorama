@@ -1058,7 +1058,7 @@ internal constructor(
     private fun mediaSourceUri(item: MediaItem): String = mediaSourceUriProvider(item)
 }
 
-private fun seekSourceUriFromItem(item: MediaItem): String =
+internal fun seekSourceUriFromItem(item: MediaItem): String =
     item.mediaMetadata.extras?.getString(PLAYER_EXTRA_SEEK_SOURCE_URI)?.takeIf(String::isNotBlank)
         ?: item.localConfiguration?.uri?.toString()
         ?: item.requestMetadata.mediaUri?.toString().orEmpty()

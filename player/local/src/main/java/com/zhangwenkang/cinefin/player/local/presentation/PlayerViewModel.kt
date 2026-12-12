@@ -562,7 +562,23 @@ constructor(
 
     /* ---------- W73（#8）：网络类播放错误的原地重试状态 ---------- */
 
+    private data class ExoNetworkRetryBinding(
+        val player: ExoPlayer,
+        val source: SeekMediaIdentity,
+        val sourceEpoch: Long,
+        val userSeekGeneration: Long,
+    )
+
+    private data class DeferredExoNetworkRetry(
+        val binding: ExoNetworkRetryBinding,
+        val error: PlaybackException,
+        val resume: Boolean,
+        val job: Job,
+    )
+
     private var lastExoNetworkError: PlaybackException? = null
+    private var lastExoDirectReopen: Pair<SeekMediaIdentity, Long>? = null
+    private var deferredExoNetworkRetry: DeferredExoNetworkRetry? = null
     private var lastNetworkErrorMediaId: String? = null
     private var lastNetworkErrorPositionMs: Long? = null
     private var lastNetworkErrorAtMs = 0L
@@ -1017,6 +1033,8 @@ constructor(
     ) {
         if (explicitExitController.isExited) return
         activityBackgroundPausePlayer = null
+        cancelDeferredExoNetworkRetry()
+        lastExoDirectReopen = null
         lastExoNetworkError = null
         lastNetworkErrorMediaId = null
         automaticSourceReopenBudget.reset()
@@ -1286,6 +1304,7 @@ constructor(
         activityBackgroundPausePlayer = null
         playWhenReady = play
         active.playWhenReady = play
+        interruptDeferredExoNetworkRetryOnIntentChange(active, play)
         refreshPlaybackSession()
     }
 
@@ -1583,6 +1602,8 @@ constructor(
     }
 
     private fun cancelPlaybackWork(cancelSessionSampler: Boolean) {
+        cancelDeferredExoNetworkRetry()
+        lastExoDirectReopen = null
         subtitleOverlayJob?.cancel()
         subtitleOverlayJob = null
         playbackStartupJob?.cancel()
@@ -1777,6 +1798,15 @@ constructor(
             return
         }
         Timber.d("Playing MediaItem: ${mediaItem?.mediaId}")
+        val currentSource = activePlayer.currentMediaItem?.let(::seekMediaIdentityFromItem)
+        if (lastExoDirectReopen?.first != currentSource) lastExoDirectReopen = null
+        deferredExoNetworkRetry?.let { pending ->
+            if (
+                activePlayer !== pending.binding.player || currentSource != pending.binding.source
+            ) {
+                cancelDeferredExoNetworkRetry()
+            }
+        }
         // 条目 / 媒体源一变化先清空旧快照；后续只有同一 identity 的结果能重新填入。
         refreshUiStateFromPlayer()
         refreshPlaybackSession()
@@ -1964,6 +1994,7 @@ constructor(
             )
             return
         }
+        interruptDeferredExoNetworkRetryOnIntentChange(activePlayer, playWhenReady)
         val startupInProgress = startupStateMachine.startupInProgress
         if (!startupInProgress) {
             val isActivityBackgroundPause =
@@ -2134,6 +2165,7 @@ constructor(
             }
             ExoPlayer.STATE_READY -> {
                 stateString = "ExoPlayer.STATE_READY     -"
+                cancelDeferredExoNetworkRetry()
                 // 能进 READY 就说明上一次失败已经恢复，顺手收起错误卡片
                 errorPolicy.onPlaybackFileLoaded()
                 // 2.0.3-A Bug 11：真的出画面 = 兜底重启生效，复位内核切换熔断器
@@ -2170,6 +2202,14 @@ constructor(
     }
 
     private fun handlePlayerError(error: PlaybackException) {
+        val pending = deferredExoNetworkRetry
+        if (
+            pending != null &&
+                pending.error !== error &&
+                (playerAccess.existingPlayer() as? ExoPlayer)?.playerError === error
+        ) {
+            cancelDeferredExoNetworkRetry()
+        }
         Timber.e(error, "Player error on backend=$playerBackend: ${error.errorCodeName}")
         seriesPlaybackTrace?.recordEngineError(error.errorCodeName)
         // Retry network errors in place instead of restarting the page.
@@ -2179,11 +2219,18 @@ constructor(
             // A handled fallback keeps the error card hidden.
             if (handleCodecFallback(error)) return
         }
+        publishUnrecoveredPlayerError(error)
+    }
+
+    private fun publishUnrecoveredPlayerError(
+        error: PlaybackException,
+        notifySeek: Boolean = true,
+    ) {
         val failedSeek =
-            if (isNetworkOrSourceError(error)) {
+            if (notifySeek && isNetworkOrSourceError(error)) {
                 playerAccess.existingPlayer()?.let(seekSink::failOwnedNetworkSeek)
             } else null
-        if (failedSeek == null) {
+        if (notifySeek && failedSeek == null) {
             seekSink.onEngineError(mediaIdentity = seekMediaIdentity(), retryable = true)
         }
         val canSwitchBackend = PlaybackErrorClassification.isCodecCapabilityError(error.errorCode)
@@ -2206,7 +2253,7 @@ constructor(
         refreshPlaybackSession()
     }
 
-    // Retry transient network failures once or reopen a transcode session.
+    // Retry transient network failures in place or reopen a transcode session.
     private fun handleTransientNetworkError(error: PlaybackException): Boolean {
         if (!isNetworkOrSourceError(error)) return false
         if (!playerAccess.isOpen()) return false
@@ -2295,19 +2342,135 @@ constructor(
             )
             seekSink.restartTranscodeForNetwork(seekLease, "network-retry")
         } else {
-            Timber.w(
-                "网络错误（%s）第 %d 次：原地重试当前内核 position=%d",
-                error.errorCodeName,
-                retryAttempt,
-                position,
-            )
-            retryPlaybackAt(
-                position,
-                activePlayer = activePlayer,
-                resume = activePlayer.playWhenReady,
-            )
+            if (
+                activePlayer is ExoPlayer &&
+                    !startupSourcePhase &&
+                    !isTranscode &&
+                    ownedTarget == null &&
+                    !seekSink.seekOwnsBuffering &&
+                    retryDirectExoNetworkError(
+                        activePlayer,
+                        currentMediaItem,
+                        error,
+                        retryAttempt,
+                        position,
+                    )
+            ) {
+                return true
+            }
+            reopenAfterNetworkError(activePlayer, error, retryAttempt, position)
         }
         return true
+    }
+
+    private fun retryDirectExoNetworkError(
+        player: ExoPlayer,
+        item: MediaItem,
+        error: PlaybackException,
+        attempt: Int,
+        positionMs: Long,
+    ): Boolean {
+        when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE -> Unit
+            else -> return false
+        }
+        val uri = seekSourceUriFromItem(item)
+        if (
+            (!uri.startsWith("https://", ignoreCase = true) &&
+                !uri.startsWith("http://", ignoreCase = true)) ||
+                isTranscodeStreamUri(uri) ||
+                item.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8
+        )
+            return false
+        val binding =
+            ExoNetworkRetryBinding(
+                player = player,
+                source = seekMediaIdentityFromItem(item) ?: return false,
+                sourceEpoch = seekSink.coordinator.sourceEpoch,
+                userSeekGeneration = seekSink.userSeekGeneration,
+            )
+        val nowMs = SystemClock.elapsedRealtime()
+        val previousReopen = lastExoDirectReopen?.takeIf { it.first == binding.source }?.second
+        val waitMs =
+            if (attempt == 2 && previousReopen != null) {
+                NETWORK_RETRY_MIN_INTERVAL_MS - (nowMs - previousReopen)
+            } else 0L
+        if (waitMs <= 0L) {
+            lastExoDirectReopen = binding.source to nowMs
+            reopenAfterNetworkError(player, error, attempt, positionMs)
+            return true
+        }
+
+        val job = viewModelScope.launch {
+            delay(waitMs)
+            val pending =
+                deferredExoNetworkRetry?.takeIf { it.job === coroutineContext[Job] }
+                    ?: return@launch
+            deferredExoNetworkRetry = null
+            if (
+                !pending.ownsCurrentError() ||
+                    binding.sourceEpoch != seekSink.coordinator.sourceEpoch
+            ) {
+                return@launch
+            }
+            if (
+                binding.userSeekGeneration != seekSink.userSeekGeneration ||
+                    player.playWhenReady != pending.resume
+            ) {
+                pending.publishInterruptedError()
+                return@launch
+            }
+            reopenAfterNetworkError(player, error, attempt, positionMs)
+        }
+        deferredExoNetworkRetry = DeferredExoNetworkRetry(binding, error, player.playWhenReady, job)
+        Timber.d("Exo 网络错误等待重开 wait=%dms position=%d", waitMs, positionMs)
+        return true
+    }
+
+    private fun DeferredExoNetworkRetry.ownsCurrentError(): Boolean {
+        val player = binding.player
+        return playerAccess.existingPlayer() === player &&
+            player.playerError === error &&
+            player.currentMediaItem?.let(::seekMediaIdentityFromItem) == binding.source &&
+            errorPolicy.current == null
+    }
+
+    // The failed open predated any seek accepted during the delay. Only the engine card owns it.
+    private fun DeferredExoNetworkRetry.publishInterruptedError() {
+        if (ownsCurrentError()) publishUnrecoveredPlayerError(error, notifySeek = false)
+    }
+
+    private fun cancelDeferredExoNetworkRetry(): DeferredExoNetworkRetry? {
+        val pending = deferredExoNetworkRetry ?: return null
+        deferredExoNetworkRetry = null
+        pending.job.cancel()
+        return pending
+    }
+
+    private fun interruptDeferredExoNetworkRetryOnIntentChange(player: Player, resume: Boolean) {
+        val pending = deferredExoNetworkRetry ?: return
+        if (pending.binding.player !== player || resume == pending.resume) return
+        cancelDeferredExoNetworkRetry()
+        pending.publishInterruptedError()
+    }
+
+    private fun reopenAfterNetworkError(
+        player: Player,
+        error: PlaybackException,
+        attempt: Int,
+        positionMs: Long,
+    ) {
+        Timber.w(
+            "网络错误（%s）第 %d 次：原地重试当前内核 position=%d",
+            error.errorCodeName,
+            attempt,
+            positionMs,
+        )
+        retryPlaybackAt(positionMs, activePlayer = player, resume = player.playWhenReady)
     }
 
     // Network, IO and unspecified mpv failures use the in-place retry path.
@@ -3671,19 +3834,31 @@ constructor(
     }
 
     fun retryPlayerError() {
+        cancelDeferredExoNetworkRetry()
+        lastExoDirectReopen = null
         lastNetworkErrorMediaId = null
         automaticSourceReopenBudget.reset()
         // 2.0.3-A Bug 11：用户显式重试 = 重新给内核切换兜底一次机会
         playerHolder.backendSwitchCircuitBreaker.reset()
         val playerError = errorPolicy.current
         val failedSeek = networkSeekFailure?.takeIf { it.first === playerError }?.second
-        if (failedSeek != null && seekSink.state == failedSeek) {
-            val player = playerAccess.existingPlayer()
+        val player = playerAccess.existingPlayer()
+        val retryDuringSeek =
+            player is ExoPlayer &&
+                playerError != null &&
+                player.playerError?.let(::isNetworkOrSourceError) == true &&
+                seekSink.ownedSeekTargetMs(player) != null
+        if (retryDuringSeek || (failedSeek != null && seekSink.state == failedSeek)) {
             if (player != null && seekSink.retryOwnedFailedSeek(player)) {
                 networkSeekFailure = null
                 errorPolicy.clear()
                 publishPlayerError()
                 refreshPlaybackSession()
+                return
+            }
+            if (retryDuringSeek && seekSink.seekOwnsBuffering) {
+                // Prepare the idle engine without replacing the seek sink's newer target.
+                retryPlaybackAt(0L, activePlayer = player, resume = player.playWhenReady)
                 return
             }
         }
@@ -3726,6 +3901,7 @@ constructor(
     ) {
         if (!playerAccess.isOpen()) return
         val active = activePlayer ?: return
+        cancelDeferredExoNetworkRetry()
         errorPolicy.clear()
         publishPlayerError()
         // prepare() 可能把内核的条目上下文重置到 0 号条（mpv）；重试必须带上出错条目的序号。
@@ -3887,6 +4063,8 @@ constructor(
         }
 
         val snapshot = captureEngineSwitchSnapshot(activePlayer, positionOverrideMs)
+        val interruptedRetry = cancelDeferredExoNetworkRetry()
+        lastExoDirectReopen = null
         Timber.i(
             "原地切换内核：%s -> %s，位置 %d ms，播放态=%s，音轨=%s，字幕轨=%s",
             playerBackend,
@@ -3897,13 +4075,18 @@ constructor(
             snapshot.subtitleTrack?.language ?: snapshot.subtitleTrack?.title,
         )
         val outcome =
-            playerHolder.switchBackendInPlace(
-                target = target,
-                snapshot = snapshot,
-                onEngineInstalled = onEngineInstalled,
-                sessionOnly = sessionOnly,
-                forceSoftwareDecode = forceSoftwareDecode,
-            )
+            try {
+                playerHolder.switchBackendInPlace(
+                    target = target,
+                    snapshot = snapshot,
+                    onEngineInstalled = onEngineInstalled,
+                    sessionOnly = sessionOnly,
+                    forceSoftwareDecode = forceSoftwareDecode,
+                )
+            } catch (cancellation: CancellationException) {
+                interruptedRetry?.publishInterruptedError()
+                throw cancellation
+            }
         return when (outcome) {
             is EngineSwitchOutcome.Success -> {
                 if (!sessionOnly) {
@@ -3922,6 +4105,7 @@ constructor(
                     outcome.rolledBack,
                 )
                 if (outcome.rolledBack) rebindAfterBackendSwitch(activePlayer, snapshot)
+                interruptedRetry?.publishInterruptedError()
                 BackendSwitchExecution(
                     BackendSwitchResult.Failure(outcome.reason, outcome.rolledBack),
                     snapshot,
