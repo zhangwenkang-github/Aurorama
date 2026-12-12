@@ -4,6 +4,8 @@ import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.paging.PagingDataEvent
+import androidx.paging.PagingDataPresenter
 import com.zhangwenkang.cinefin.core.presentation.dummy.dummyMovie
 import com.zhangwenkang.cinefin.film.presentation.library.FamilyVideoPage
 import com.zhangwenkang.cinefin.models.CollectionType
@@ -28,12 +30,17 @@ import com.zhangwenkang.cinefin.repository.catalog.CatalogSearchQuery
 import com.zhangwenkang.cinefin.repository.catalog.CatalogSnapshot
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.settings.domain.models.VideoDisplayMode
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -97,6 +104,78 @@ class VideoViewModelTest {
             vm.refresh()
             advanceUntilIdle()
             assertTrue(vm.state.value.libraries.isEmpty())
+        }
+
+    @Test
+    fun recoveredDirectoryReplacesCachedPostersForTheSameLibrary() =
+        assertDirectoryRecovery(hasCachedPosters = true)
+
+    @Test
+    fun recoveredDirectoryLoadsMissingPostersForTheSameLibrary() =
+        assertDirectoryRecovery(hasCachedPosters = false)
+
+    private fun assertDirectoryRecovery(hasCachedPosters: Boolean) =
+        runTest(mainDispatcher.scheduler) {
+            val mediaLibrary = library("A")
+            val libraryResult = availableLibraries(SCOPE, listOf(mediaLibrary))
+            val firstRefresh = CompletableDeferred<Unit>()
+            val oldPoster = dummyMovie.copy(name = "Cached title")
+            val freshPoster = dummyMovie.copy(name = "Fresh title")
+            val freshPosterRequests = mutableListOf<CatalogItemsPageQuery>()
+            val catalog =
+                FakeVideoCatalog(SCOPE).apply {
+                    cached = libraryResult
+                    this.libraryResult = {
+                        firstRefresh.await()
+                        throw IOException("HTTP 503")
+                    }
+                    pageResult = {
+                        if (!hasCachedPosters) throw IOException("No cached poster page")
+                        availablePage(listOf(oldPoster))
+                    }
+                }
+            val preferences = appPreferences()
+            preferences.setValue(preferences.uiVideoDisplayMode, VideoDisplayMode.Aggregated.value)
+            val viewModel =
+                installViewModel(
+                    VideoViewModel(
+                        catalog,
+                        preferences,
+                        MutableStateFlow(SleepTimerController.State()),
+                    )
+                )
+            val presenter =
+                object : PagingDataPresenter<FindroidItem>(Dispatchers.Main) {
+                    override suspend fun presentPagingDataEvent(
+                        event: PagingDataEvent<FindroidItem>
+                    ) = Unit
+                }
+            backgroundScope.launch {
+                viewModel.state
+                    .map { it.aggregateItems }
+                    .distinctUntilChanged()
+                    .collectLatest { pages -> pages.collectLatest(presenter::collectFrom) }
+            }
+
+            viewModel.load()
+            runCurrent()
+            val expectedBefore = if (hasCachedPosters) listOf(oldPoster) else emptyList()
+            assertEquals(expectedBefore, presenter.snapshot().items)
+
+            firstRefresh.complete(Unit)
+            runCurrent()
+            assertEquals(expectedBefore, presenter.snapshot().items)
+
+            catalog.libraryResult = { libraryResult }
+            catalog.pageResult = {
+                freshPosterRequests += it
+                availablePage(listOf(freshPoster))
+            }
+            viewModel.refresh()
+            runCurrent()
+
+            assertEquals(listOf(mediaLibrary.id), freshPosterRequests.map { it.parentId })
+            assertEquals(listOf(freshPoster), presenter.snapshot().items)
         }
 
     @Test
@@ -382,6 +461,46 @@ class VideoViewModelTest {
         }
 
     @Test
+    fun resumingTheFamilyLibraryKeepsAUserPageRequestInFlight() =
+        runTest(mainDispatcher.scheduler) {
+            val family = library("Family").copy(type = CollectionType.HomeVideos)
+            val targetPage = CompletableDeferred<Unit>()
+            val pageRequests = mutableListOf<Int>()
+            val catalog =
+                FakeVideoCatalog(SCOPE).apply {
+                    libraryResult = { availableLibraries(SCOPE, listOf(family)) }
+                    countResult = {
+                        CatalogReadOutcome.Available(
+                            CatalogSnapshot(SCOPE, 3L, CatalogFreshness.FRESH, 1L, 24)
+                        )
+                    }
+                    pageResult = {
+                        pageRequests += it.startIndex
+                        if (it.startIndex == 12) targetPage.await()
+                        availablePage(listOf(dummyMovie))
+                    }
+                }
+            val viewModel = installViewModel(newViewModel(catalog))
+            val libraryId = family.id.toString()
+            viewModel.load(libraryId)
+            runCurrent()
+
+            viewModel.openFamilyPage(2)
+            runCurrent()
+            assertEquals(listOf(0, 12), pageRequests)
+            assertEquals(FamilyVideoPage(1, 2), viewModel.state.value.familyPage)
+
+            viewModel.load(libraryId)
+            runCurrent()
+            targetPage.complete(Unit)
+            runCurrent()
+
+            assertEquals(FamilyVideoPage(2, 2), viewModel.state.value.familyPage)
+            assertEquals(listOf(0, 12), pageRequests)
+            assertFalse(viewModel.state.value.isRefreshing)
+        }
+
+    @Test
     fun `pull refresh keeps content visible and coalesces duplicate requests`() =
         runTest(mainDispatcher.scheduler) {
             val releaseRefresh = CompletableDeferred<Unit>()
@@ -473,6 +592,9 @@ class VideoViewModelTest {
         return provider[VideoViewModel::class.java]
     }
 
+    private fun availablePage(items: List<FindroidItem>): CatalogReadOutcome<List<FindroidItem>> =
+        CatalogReadOutcome.Available(CatalogSnapshot(SCOPE, 3L, CatalogFreshness.FRESH, 1L, items))
+
     private fun availableLibraries(
         scope: CatalogScope,
         libraries: List<FindroidCollection>,
@@ -529,9 +651,10 @@ class VideoViewModelTest {
         var countResult: (CatalogItemCountQuery) -> CatalogReadOutcome<Int> = {
             error("item count must not run")
         }
-        var pageResult: (CatalogItemsPageQuery) -> CatalogReadOutcome<List<FindroidItem>> = {
-            error("items must not run")
-        }
+        var pageResult: suspend (CatalogItemsPageQuery) -> CatalogReadOutcome<List<FindroidItem>> =
+            {
+                error("items must not run")
+            }
 
         override suspend fun itemCount(query: CatalogItemCountQuery) = countResult(query)
 

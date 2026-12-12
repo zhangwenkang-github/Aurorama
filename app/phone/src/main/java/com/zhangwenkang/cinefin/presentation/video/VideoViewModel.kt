@@ -127,6 +127,7 @@ private constructor(
     val retainedItems = retainedContent.items
     private var retainedScope: MediaCatalogScope? = null
     private var loadSerial = 0L
+    private var loadingRequestedFamilyPage = false
     private var loadedMarker: VideoLoadedMarker? = null
     private var aggregateSource:
         InvalidatingPagingSourceFactory<VideoAggregateCursor, FindroidItem>? =
@@ -184,6 +185,15 @@ private constructor(
         force: Boolean = false,
         familyPageNumber: Int? = null,
     ) {
+        // 同一个库恢复到前台时，保留用户已经发出的翻页请求。
+        if (
+            !force &&
+                familyPageNumber == null &&
+                loadingRequestedFamilyPage &&
+                temporaryLibraryId == activeTemporaryLibraryId
+        )
+            return
+        loadingRequestedFamilyPage = familyPageNumber != null
         if (activeTemporaryLibraryId != temporaryLibraryId && loadedMarker != null) {
             retainedContent.clear()
         }
@@ -226,7 +236,7 @@ private constructor(
                     loadedAtMs = if (scopeChanged) 0L else current.loadedAtMs,
                 )
             try {
-                val hydrate = scopeChanged || !sameTemporaryLibrary || !current.loaded
+                val hydrate = scopeChanged || !sameTemporaryLibrary
                 val requestedPage = familyPageNumber ?: _state.value.familyPage?.number ?: 1
                 val query = CatalogLibrariesQuery(frozenScope = scope, forceRefresh = force)
                 if (hydrate) {
@@ -254,7 +264,7 @@ private constructor(
                                 }
                         val rows =
                             if (temporary?.type == CollectionType.HomeVideos) {
-                                family?.items.orEmpty()
+                                family?.items
                             } else if (
                                 temporary != null ||
                                     readDisplayMode() == VideoDisplayMode.Aggregated
@@ -274,21 +284,25 @@ private constructor(
                                         )
                                     )
                                 }
-                                (page as? PagingSource.LoadResult.Page)?.data.orEmpty()
+                                (page as? PagingSource.LoadResult.Page)?.data
                             } else emptyList()
                         if (
                             !isCurrentVideoLoad(request, loadSerial, catalogReadPort.currentScope())
                         )
                             return@launch
-                        rememberVisibleItems(rows)
+                        // 目录和海报分别缓存。海报缺页时继续等待首次在线结果。
+                        aggregateSource = null
+                        rows?.let(::rememberVisibleItems)
                         _state.value =
                             _state.value.copy(
                                 allLibraries = all,
                                 libraries = visible,
                                 temporaryLibrary = temporary,
                                 familyPage = family?.page,
-                                loaded = true,
-                                aggregateItems = flowOf(PagingData.from(rows)),
+                                isLoading = rows == null,
+                                loaded = rows != null,
+                                aggregateItems =
+                                    flowOf(rows?.let { PagingData.from(it) } ?: PagingData.empty()),
                             )
                         loadedMarker = VideoLoadedMarker(scope, cached.snapshot.contentGeneration)
                     } else {
@@ -369,19 +383,21 @@ private constructor(
                         val librariesChanged =
                             previous.libraries.map { it.id } != visibleLibraries.map { it.id }
                         if (librariesChanged) retainedContent.clear()
+                        val liveAggregate = aggregateSource
                         val aggregateItems =
                             if (family != null) {
                                 aggregateSource = null
                                 rememberVisibleItems(family.items)
                                 flowOf(PagingData.from(family.items))
                             } else if (
-                                !hydrate &&
+                                liveAggregate != null &&
+                                    !hydrate &&
                                     previous.loaded &&
                                     sameTemporaryLibrary &&
                                     previous.libraries.map { it.id } ==
                                         visibleLibraries.map { it.id }
                             ) {
-                                aggregateSource?.invalidate()
+                                liveAggregate.invalidate()
                                 previous.aggregateItems
                             } else {
                                 aggregateFlow(scope, visibleLibraries)
@@ -438,6 +454,7 @@ private constructor(
         }
         loadJob.invokeOnCompletion {
             if (requestSerial == loadSerial) {
+                loadingRequestedFamilyPage = false
                 _state.value = _state.value.copy(isRefreshing = false)
             }
         }
@@ -469,6 +486,7 @@ private constructor(
     }
 
     private fun clearCatalog() {
+        loadingRequestedFamilyPage = false
         retainedContent.clear()
         loadedMarker = null
         aggregateSource = null
