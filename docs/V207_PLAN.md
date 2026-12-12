@@ -2,15 +2,20 @@
 
 ## 当前状态
 
-**2026-12-12 质量审查进行中，工作树未收口。** 以下签名候选仍是上一次已验包。以 `d21bdc8b` 为代码基线，9 个未提交文件均属本轮，[清单与 SHA-256](F:/Develop/code_data/qa/aurorama-v207/review-20261212/checkpoint/wip.json)及同目录 wip 副本已保存。新实现未构建签名包，本轮未操作设备。只用 K60，Pad 归其他会话。下步见 [Android 开发](#android-开发)。
+**2026-12-12 · Android 2.0.7（14）本地签名候选 `7a6b0735`。** 已按[原位清单](F:/Develop/code_data/qa/aurorama-v207/review-20261212/checkpoint/wip.json)核对 9 份在途文件并分批收口。[逐项首差与修后结果](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/ACCEPTANCE.md) · [签名 APK](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/7a6b0735/Aurorama-2.0.7-7a6b0735-arm64-v8a.apk) · [签名和哈希](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/7a6b0735/signed-apk.json) · [接续提示词](#android-开发)。未获发布授权，未合并、推送、打标签或建 Release。
 
-| 顺序 | 本轮证据和接续动作 |
+| 范围 | 本轮结论 |
 |---|---|
-| P0 视频 | [方案与用例](F:/Develop/code_data/qa/aurorama-v207/review-20261212/video/REVIEW.md)。[修前](F:/Develop/code_data/qa/aurorama-v207/review-20261212/video/video-red.xml) 11 项 5 红。普通 Exo 直放延后第二次重开的首版已写入，增强测试 10/11，[新定位被旧错误传入 failOwnedNetworkSeek](F:/Develop/code_data/qa/aurorama-v207/review-20261212/checkpoint/video-stage1-TEST-com.zhangwenkang.cinefin.player.local.presentation.PlayerNetworkRecoveryTest.xml)。先修旧回调归属、保留新目标和清理引用，再验暂停、退出、换源及 K60 延迟放行和持续断供。 |
-| P0 下载 | [探针和代次问题](F:/Develop/code_data/qa/aurorama-v207/review-20261212/downloads/SUMMARY.md)。仅修测试竞态，原超时定向 2/2，旧云端根因未定。本地 core 539/540，DownloadIntentWorkerFeedbackTest:127 重试未看到 FAILED。先用门闩证明或排除旧轮清理误删新代，再查旧解析借用新代。 |
-| P1 音乐 | [来源审查](F:/Develop/code_data/qa/aurorama-v207/review-20261212/music/REVIEW.md)。10 项中新增 2 红，旧混合队列丢失和跨账号同 ID 文件重绑。修复须覆盖恢复及点播放两次解析，未知归属不可认领。尚未改生产。 |
-| P1 书封与书架 | [缓存审查](F:/Develop/code_data/qa/aurorama-v207/review-20261212/cache/REVIEW.md)。[书封 3 红](F:/Develop/code_data/qa/aurorama-v207/review-20261212/checkpoint/red-TEST-com.zhangwenkang.cinefin.image.BookCoverOriginTest.xml)，用真实 CBZ 复现。校验本地书来源，旧错误封面键失效，保护 PDF 回退。另 2 项书架测试均因 [Offline mode not defined](F:/Develop/code_data/qa/aurorama-v207/review-20261212/checkpoint/red-TEST-com.zhangwenkang.cinefin.presentation.film.BookshelfPagingRefreshJvmTest.xml) 未执行到断言，先在测试宿主提供 LocalOfflineMode，再查新鲜空页与失败保留；不能据此认定产品缺陷。 |
-| 后续 | 补播放器资源、后台任务与 v2.0.6 到当前的跨模块差异审查。未通过本轮整体门禁。[本轮图更新](F:/Develop/code_data/qa/aurorama-v207/review-20261212/graphify-update.log)已完成，5 个文件解析警告，改源码后重跑。 |
+| P0 直放恢复 `b829c5ce` | 普通 Exo 直放起播后，应用为两次自动重开设置 3 秒最小调度间隔，沿用两次预算。同源同位重开，旧错误不能把新定位判失败。暂停、退出、换源、换核回滚和新定位均有[虚拟时钟回归](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/review-targeted/TEST-com.zhangwenkang.cinefin.player.local.presentation.PlayerNetworkRecoveryTest.xml)。 |
+| P0 下载 `4ef02d20` | 旧轮不能误删重试新代和第 65 项，旧解析不能借用新一代提交媒体源。保留原有超时、失败和恢复语义。历史 2.0.6 云端失败缺断言明细，未归为同一原因。 |
+| P1 来源隔离 | `dbab4e1a` 恢复及起播前核对音乐主队列与待播项，来源可证的旧混合队列保留 12 秒位置。`2d4e5786` 书封核对本地下载来源并更换缓存键。`7a6b0735` 隔离跨账号同书下载及残片，阻止[成品归属被重写](F:/Develop/code_data/qa/aurorama-v207/review-20261212/audit/book-upstream.md)。历史已误标成品不自动迁移，来源不明的本地音乐队列不自动恢复。 |
+| P1/P2 刷新与资源 | `0e8d6ba6` 书架成功空页清理旧卡，挂起、返回和失败保留。`11a30b22` 视频同库刷新重建实时分页，回前台保留在途的家庭录像翻页。[v2.0.6 差异与后台任务审查](F:/Develop/code_data/qa/aurorama-v207/review-20261212/audit/REVIEW.md)未定位其他本版播放器释放回归，未测长时间堆占用和功耗。 |
+| K60 直放 | [机内哈希](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/k60/candidate.json)与签名包一致。[两轮 S1:E1](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/k60/recovery-metrics.json)均同集同位。首次 416 后再断供 1.505 秒，自动从 18.491 播到 21.496、24.492 秒。持续断供出现原失败卡，恢复供流后单点重试从 18.458 播到 21.469、24.467 秒。三次宿主 HTTP 请求间距为 2998.159–3002.339 ms，含请求传输时间差，应用调度边界由虚拟时钟验证。 |
+| 候选门禁 | [Debug 与签名 Release](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/build-7a6b0735.log)、[全仓 ktfmtCheck 和五模块合跑](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/gates-7a6b0735.log)通过。[3,311 项，零跳过](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/7a6b0735/junit-summary.json)，数据 565、音乐 584、核心 542、播放器 821、手机 799。[知识图更新](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/graphify-7a6b0735.log)完成，沿用原 5 个解析警告。 |
+
+K60 已停播并返回原账号首页，保留新包。原服务器列表和首页脱敏 UI 与入场一致，[进程、监听及 ADB 映射已清理](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/k60/cleanup-runtime.json)。A6 等日用反馈，Pad 慢流归因继续延期。上次验收保留在下方。本轮未操作 Pad。
+
+### 上一轮本地签名验证
 
 **Android 2.0.7（14）· 分支 `codex/v2.0.7` · 签名源码 `87643b49` · 测试修订 `97a97253`。** 本轮只用 K60，机内 ARM64 SHA-256 与[签名清单](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/87643b49/signed-apk.json)一致。[本地签名 APK](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/87643b49/Aurorama-2.0.7-87643b49-arm64-v8a.apk) 已覆盖安装。K60 已停播并回原账号首页，[临时服务器、监听与 ADB 映射均已清理](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/k60/87643b49-round1/cleanup.json)。Pad 交其他会话使用，未操作，双机音乐验收沿用 `86f59240`。尚无本版发布授权，不合并、不推送、不打标签、不建 Release。
 
@@ -62,13 +67,13 @@ A1/A2 签名候选 b0bff97d 的 SHA-256 为 `738353da82669964aea7a348625cc52d003
 ### Android 开发
 
 ```text
-1. 角色与工作区：接手 Aurorama 2.0.7 Android，所有仓库操作在 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama（codex/v2.0.7），先核对 git status 和 HEAD。
+1. 角色与工作区：接手 Aurorama 2.0.7 Android，仅在 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama（codex/v2.0.7）工作。先核对 git status 和 git log。
 2. 开工读序：该树 AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V207_PLAN.md 当前状态 → 共享 Engramory 索引。
-3. 现状：上个干净提交 d21bdc8b，后续文档提交保留 9 个未提交源码/测试文件（7 改 2 新），必须原地接续，勿清理或整包提交。证据 F:\Develop\code_data\qa\aurorama-v207\review-20261212，核对 checkpoint/wip.json。此前子代理与构建都已停止。
-4. 首步：用户授权继续审查和修复。先修视频旧错误误伤新 seek（video/REVIEW.md，现有增强测试已红），再查下载重试代次（downloads/SUMMARY.md），接着处理音乐和书封跨账号、书架新鲜空页，再收尾资源性能及 v2.0.6 差异审查。分批做并验收。
-5. 设计：沿用现有 UI 与定稿。普通 Exo 直放两次重开至少相隔 3 秒，有限预算，保持同源同位及用户新意图。不动 A6 日用记录，不追 Pad 慢流。
-6. 门禁：按该树 AGENTS.md。只用 K60 8e875894，Pad 已交其他会话，禁止操作。不得用模拟器，禁止清数据、卸载、降级。生产只读。未获发布授权前不合并、不推送、不打标签、不建 Release。
-7. 交接：复用本轮失败证据。按 AGENTS.md 先查对应代理开关，Gradle 串行。本轮先交付 P0，余项按台账接续，不以此前候选绿测代替本轮验收。
+3. 现状：本地签名源码 7a6b0735，按活动台账核对本轮证据 F:\Develop\code_data\qa\aurorama-v207\review-20261212\resume。历史候选仅供对照。
+4. 首步：本轮 P0/P1 和视频翻页回归已收口，K60 已停播、保留候选并回原账号首页。按用户下一条反馈确定范围。若收到 A6 日用复现，先按时间窗口取现有诊断记录。无新反馈不扩测。
+5. 设计与行为：沿既有 UI 定稿。普通已起播 Exo 直放保留两次预算和 3 秒间隔，保留同源同位和用户新意图。跨来源不认领下载，已有错误来源不猜测迁移。
+6. 门禁：见 AGENTS.md。只用 K60 8e875894，Pad 归其他会话，不用模拟器，不清数据、卸载、降级或改设置。生产只读。无当次授权不合并、不推送、不打标签、不建 Release。
+7. 交接：按 AGENTS.md 和代理开关分派，独立高耗时任务并行，Gradle 串行。复用已通过的同候选证据，更新焦点与接续提示词。
 ```
 
 ### Windows 产品图

@@ -44,9 +44,7 @@ Cinefin = 基于 **Findroid**（GPL-3.0）改造的**自用 Jellyfin 客户端**
 
 ## 当前焦点
 
-**Android 2.0.7（14）质量审查进行中。** 基线 `d21bdc8b`，工作树保留 9 个未提交文件。先修视频重试误伤新定位、下载重试代次问题，再处理音乐、书封、书架和资源审查。只用 K60，Pad 归其他会话。[本轮台账](V207_PLAN.md#当前状态) · [接续提示词](V207_PLAN.md#android-开发)
-
-**Android 2.0.7（14）上次已验本地签名候选 `87643b49`，本轮未发布。** K60 同集断流两次重开保持 18.441 秒，持续断供后单次重试保持 17.521 秒，均实播推进。播放器 812/812。测试修订 `97a97253` 消除六项网格合跑超时，手机 790/790，全仓格式通过。Pad 交其他会话使用，本轮未操作。A1–A5 及双机音乐沿用既有验收，A6 等日用反馈，历史 Pad 慢流归因延期。[断流对照](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/compare.json) · [Android 活动台账](V207_PLAN.md#当前状态) · [Android 接续提示词](V207_PLAN.md#android-开发) · [Windows 产品图提示词](V207_PLAN.md#windows-产品图)
+**Android 2.0.7（14）本地签名候选 `7a6b0735` 已验，未发布。** 本轮已修视频重开与定位、下载代次、音乐与书籍跨账号来源、书架空页、视频刷新与翻页。Debug、签名 Release、全仓格式和五模块 3,311 项测试通过。K60 延迟放行自动续播和持续断供后单点重试均同集同位，已回原账号首页。未操作 Pad，A6 等日用反馈，Pad 慢流按原决定延期。[审查和签名包](V207_PLAN.md#当前状态) · [验收记录](F:/Develop/code_data/qa/aurorama-v207/review-20261212/resume/ACCEPTANCE.md) · [Android 接续提示词](V207_PLAN.md#android-开发) · [Windows 产品图提示词](V207_PLAN.md#windows-产品图)
 
 **2.0.6（13）已发布。** 远端 `master` 和 `v2.0.6` 对齐 `979fac0f`，签名源码 `68886d8e`。双包重新下载复核，K60 识别为最新。GitHub Unit Tests 有 7 项失败，单列待查。Pad 偶发慢播归因按用户裁决延期。[GitHub Release](https://github.com/zhangwenkang-github/Aurorama/releases/tag/v2.0.6) · [发布后验收](F:/Develop/code_data/qa/aurorama-v206/release-20261211/SUMMARY.md) · [执行台账](V206_TASKS.md#当前状态)。
 
