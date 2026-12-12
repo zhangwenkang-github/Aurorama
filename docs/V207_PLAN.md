@@ -2,6 +2,16 @@
 
 ## 当前状态
 
+**2026-12-12 质量审查进行中，工作树未收口。** 以下签名候选仍是上一次已验包。以 `d21bdc8b` 为代码基线，9 个未提交文件均属本轮，[清单与 SHA-256](F:/Develop/code_data/qa/aurorama-v207/review-20261212/checkpoint/wip.json)及同目录 wip 副本已保存。新实现未构建签名包，本轮未操作设备。只用 K60，Pad 归其他会话。下步见 [Android 开发](#android-开发)。
+
+| 顺序 | 本轮证据和接续动作 |
+|---|---|
+| P0 视频 | [方案与用例](F:/Develop/code_data/qa/aurorama-v207/review-20261212/video/REVIEW.md)。[修前](F:/Develop/code_data/qa/aurorama-v207/review-20261212/video/video-red.xml) 11 项 5 红。普通 Exo 直放延后第二次重开的首版已写入，增强测试 10/11，[新定位被旧错误传入 failOwnedNetworkSeek](F:/Develop/code_data/qa/aurorama-v207/review-20261212/checkpoint/video-stage1-TEST-com.zhangwenkang.cinefin.player.local.presentation.PlayerNetworkRecoveryTest.xml)。先修旧回调归属、保留新目标和清理引用，再验暂停、退出、换源及 K60 延迟放行和持续断供。 |
+| P0 下载 | [探针和代次问题](F:/Develop/code_data/qa/aurorama-v207/review-20261212/downloads/SUMMARY.md)。仅修测试竞态，原超时定向 2/2，旧云端根因未定。本地 core 539/540，DownloadIntentWorkerFeedbackTest:127 重试未看到 FAILED。先用门闩证明或排除旧轮清理误删新代，再查旧解析借用新代。 |
+| P1 音乐 | [来源审查](F:/Develop/code_data/qa/aurorama-v207/review-20261212/music/REVIEW.md)。10 项中新增 2 红，旧混合队列丢失和跨账号同 ID 文件重绑。修复须覆盖恢复及点播放两次解析，未知归属不可认领。尚未改生产。 |
+| P1 书封与书架 | [缓存审查](F:/Develop/code_data/qa/aurorama-v207/review-20261212/cache/REVIEW.md)。[书封 3 红](F:/Develop/code_data/qa/aurorama-v207/review-20261212/checkpoint/red-TEST-com.zhangwenkang.cinefin.image.BookCoverOriginTest.xml)，用真实 CBZ 复现。校验本地书来源，旧错误封面键失效，保护 PDF 回退。另 2 项书架测试均因 [Offline mode not defined](F:/Develop/code_data/qa/aurorama-v207/review-20261212/checkpoint/red-TEST-com.zhangwenkang.cinefin.presentation.film.BookshelfPagingRefreshJvmTest.xml) 未执行到断言，先在测试宿主提供 LocalOfflineMode，再查新鲜空页与失败保留；不能据此认定产品缺陷。 |
+| 后续 | 补播放器资源、后台任务与 v2.0.6 到当前的跨模块差异审查。未通过本轮整体门禁。[本轮图更新](F:/Develop/code_data/qa/aurorama-v207/review-20261212/graphify-update.log)已完成，5 个文件解析警告，改源码后重跑。 |
+
 **Android 2.0.7（14）· 分支 `codex/v2.0.7` · 签名源码 `87643b49` · 测试修订 `97a97253`。** 本轮只用 K60，机内 ARM64 SHA-256 与[签名清单](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/87643b49/signed-apk.json)一致。[本地签名 APK](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/87643b49/Aurorama-2.0.7-87643b49-arm64-v8a.apk) 已覆盖安装。K60 已停播并回原账号首页，[临时服务器、监听与 ADB 映射均已清理](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/k60/87643b49-round1/cleanup.json)。Pad 交其他会话使用，未操作，双机音乐验收沿用 `86f59240`。尚无本版发布授权，不合并、不推送、不打标签、不建 Release。
 
 ### 断流续播与网格测试 · 2026-12-12
@@ -54,11 +64,11 @@ A1/A2 签名候选 b0bff97d 的 SHA-256 为 `738353da82669964aea7a348625cc52d003
 ```text
 1. 角色与工作区：接手 Aurorama 2.0.7 Android，所有仓库操作在 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama（codex/v2.0.7），先核对 git status 和 HEAD。
 2. 开工读序：该树 AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V207_PLAN.md 当前状态 → 共享 Engramory 索引。
-3. 现状：签名源码 87643b49 仅覆盖 K60，机内哈希匹配。两次重开保持 18.441 秒，持续断供后一次重试保持 17.521 秒并推进。播放器 812/812、Debug、签名 Release 通过。97a97253 仅改测试，手机全量 790/790、全仓格式通过。双机歌词验收沿用 86f59240。
-4. 首步：按用户新指令继续。证据在 F:\Develop\code_data\qa\aurorama-v207\recovery-20261212。A6 等用户提供设备与发生时间再取滚动日志，旧 Pad N01 慢流归因延期。发布需用户单独授权。
-5. 定稿：见当前状态。横竖屏独立歌词页隐藏整行进度和时间，歌词填满空位，保留播放按钮。歌曲页及横屏右栏不变。
+3. 现状：上个干净提交 d21bdc8b，后续文档提交保留 9 个未提交源码/测试文件（7 改 2 新），必须原地接续，勿清理或整包提交。证据 F:\Develop\code_data\qa\aurorama-v207\review-20261212，核对 checkpoint/wip.json。此前子代理与构建都已停止。
+4. 首步：用户授权继续审查和修复。先修视频旧错误误伤新 seek（video/REVIEW.md，现有增强测试已红），再查下载重试代次（downloads/SUMMARY.md），接着处理音乐和书封跨账号、书架新鲜空页，再收尾资源性能及 v2.0.6 差异审查。分批做并验收。
+5. 设计：沿用现有 UI 与定稿。普通 Exo 直放两次重开至少相隔 3 秒，有限预算，保持同源同位及用户新意图。不动 A6 日用记录，不追 Pad 慢流。
 6. 门禁：按该树 AGENTS.md。只用 K60 8e875894，Pad 已交其他会话，禁止操作。不得用模拟器，禁止清数据、卸载、降级。生产只读。未获发布授权前不合并、不推送、不打标签、不建 Release。
-7. 交接：复用既有证据，按实际任务更新台账与下会话提示词。
+7. 交接：复用本轮失败证据。按 AGENTS.md 先查对应代理开关，Gradle 串行。本轮先交付 P0，余项按台账接续，不以此前候选绿测代替本轮验收。
 ```
 
 ### Windows 产品图
