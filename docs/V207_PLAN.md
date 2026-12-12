@@ -4,7 +4,17 @@
 
 **Android 2.0.7（14）· 本地签名候选 `93e5a21e` · 分支 `codex/v2.0.7`。** 发布由用户另行授权。本节兼作 Android 活动台账。
 
-**2026-12-12 晨验收候选已就绪。** A3–A5 按七张获批实拍定稿实施，K60 与 Pad 均已安装候选并返回原账号。A3 每页 12 条，A4 三类具体库搜索只读当前库，A5 已移除已确认的顶栏控件。A6 诊断随包交付，等日用反馈后取日志。下表沿用 A1/A2 原候选证据。[本次验收与签名 APK](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/93e5a21e/ACCEPTANCE.md) · [定稿原图和 SHA-256](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/approved/manifest.json) · [2.0.7 版本续](#207-版本续)
+**2026-12-12 用户晨验收未通过，音乐返修已实现，待真机复验。** 用户反馈歌曲页和独立歌词页的手滑暂停与滑回恢复跟随异常，独立歌词页旋转会退出全屏播放器，要求竖屏封面居中，并将「歌词显示设置」移入播放器菜单、桌面歌词入口移入其设置面板。修订效果图获用户确认，按图实施。
+
+**已确认的返修口径。** 手滑立即暂停跟随，把当前句滑回歌词区中部并停稳约 300 ms 后自动恢复。仅边缘露出、播放自行推进到所浏览的位置、手动关闭跟随时均保持暂停。旋转保留独立歌词页、同曲、队列与播放状态，跟随时对齐当前句，手动浏览时保留歌词位置附近。双机竖屏封面及其上方的曲名、歌手和专辑信息水平居中，沿用封面尺寸及各区上下位置。两页统一用「⋮ → 歌词显示设置 → 桌面显示」，沿用桌面歌词权限流程。竖屏歌曲页保留轻点歌词预览进入独立页。手滑规则适用于横屏歌曲页右栏和横竖屏歌词页。用户补充居中要求是歌曲页原文、译文文字逐行居中。K60 与 Pad 机内 APK SHA-256 均复核匹配签名候选。
+
+**审阅图。** 从双机签名候选实拍制作局部对照稿。工作台旧授权仅限上一批任务，初稿预览未提交。已改为可复用的项目生图授权，修订版 K60 任务 83a0f290ba904716989b89729ec887fd、Pad 任务 b91f8d5470e24540a2cf6346654373b6 均已提交；上游未返回可取件结果，两笔待核账。用户明确确认以修订后的实拍对照稿为准。竖屏实拍、效果图与校验清单在 QA 目录。横竖屏状态保持与歌词跟随待实现后实播验收。[K60 竖屏](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/review/k60-review-centered-title.png) · [Pad 竖屏](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/review/pad-review-centered-title.png) · [双机歌词页菜单](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/review/lyrics-menu.png) · [图片校验清单](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/review/manifest.json)
+
+**音乐返修交接。** 源码 `9398b193`。竖屏曲目信息、封面居中，歌词文字受对齐设置控制；桌面显示开关收入共用设置。歌词跟随按各页的真实手势结束后判定，保存手动浏览和页签；全屏页重建时等待队列流首次恢复。Libre Debug、签名 Libre Release 和全仓 ktfmtCheck 通过。签名证书与既有候选一致。[双机 ARM64 候选](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/implementation/Aurorama-2.0.7-9398b193-arm64-v8a.apk) · [APK 与 SHA-256](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/implementation/signed-apk.json) · [构建及格式日志](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/implementation/build-and-format.log)
+
+**已有证据。** 修前 Compose 11 项中 5 项按预期失败；修后播放器定向 13/13、音乐模块 578/578 通过，知识图更新成功。全量手机端 786 项中 `VideoGridReturnJvmTest` 有 6 项超时，尚未单跑复核。K60 与 Pad 当前仍装 `93e5a21e`，哈希均为 `aa3ec3828fd95c2dd864aa6a9911c338dd6ced8bf9c17a5464c8cd1e315c0546`。本轮未更动真机系统设置；临时只读模拟器与本机夹具已结束，未做新包真机复验。[修前 XML](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/implementation/before-93e5a21e) · [播放器定向 XML](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/implementation/targeted) · [全量失败用例](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/implementation/full-app-tests/phone.json)
+
+**候选交付记录。** A3–A5 按七张获批实拍定稿实施，K60 与 Pad 均已安装候选并返回原账号。A3 每页 12 条，A4 三类具体库搜索只读当前库，A5 已移除已确认的顶栏控件。A6 诊断随包交付，等日用反馈后取日志。下表沿用 A1/A2 原候选证据。[晨验收候选的签名 APK 和内部证据](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/93e5a21e/ACCEPTANCE.md) · [定稿原图和 SHA-256](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/approved/manifest.json) · [2.0.7 版本续](#207-版本续)
 
 | 项目 | 已验证行为 | 修前与修后证据 |
 |---|---|---|
@@ -25,13 +35,13 @@ A1/A2 签名候选 b0bff97d 的 SHA-256 为 `738353da82669964aea7a348625cc52d003
 ### Android 开发
 
 ```text
-1. 角色与工作区：你是 Aurorama 2.0.7 Android 负责人。使用 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama，分支 codex/v2.0.7。先核对 git status 和 HEAD。
-2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V207_PLAN.md 当前状态和 Android 任务 → 共享 Engramory 索引。
-3. 现状：签名候选 93e5a21e 已完成 A3–A5 双机验收，K60 和 Pad 均装此包，已回原账号，夹具和 ADB 映射均关闭。A1/A2 沿用 b0bff97d 原验收。
-4. 首步：根据用户晨验收反馈核对候选状态和证据。验收入口 F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/93e5a21e/ACCEPTANCE.md。A6 已检查候选包含本地诊断，日用发生后按用户反馈取件。
-5. 设计：七张已经批准，手机和 Pad 原尺寸图及哈希见 F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/approved/manifest.json。仅按用户另行确认的范围返修。
-6. 门禁：沿用已验结果，新增改动按 AGENTS.md 复核。派 DeepSeek 前实时查共享开关。发布待用户另行授权。
-7. 交接：新发现按实际候选、设备、入口和结果回写本节。
+1. 角色与工作区：你是 Aurorama 2.0.7 Android 负责人。工作树 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama，分支 codex/v2.0.7，修复源码 9398b193。先核对 git status 和 HEAD。
+2. 开工读序：AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V207_PLAN.md 当前状态 → 共享 Engramory 索引。
+3. 现状：用户确认以 K60 和 Pad 竖屏修订对照图为定稿，音乐返修已提交，签名包与全仓格式验证通过。音乐模块 578/578、播放器定向 13/13；手机全量 786 项中 6 个 VideoGridReturnJvmTest 超时，尚待针对性复核。两台真机仍是签名候选 93e5a21e（14）。本次模拟器和夹具已关闭。
+4. 首步：按 F:\Develop\code_data\qa\aurorama-v207\music-review-20261212\implementation\signed-apk.json 核对并覆盖安装 9398b193 ARM64 签名包；复核机内 APK SHA-256。先做 K60、Pad 竖屏对图，再验歌曲页横屏右栏和独立歌词页的实播跟随及双向旋转。保留同曲、队列、播放／暂停、歌词页、手滑浏览位置证据。已通过的音乐测试不重复。对六个超时用例做单独复查，保留与本卡的归因证据。
+5. 定稿与验收：当前状态「审阅图」给出获批位图。竖屏曲名、歌手、专辑和封面居中，歌词选居中时原文、译文逐行居中；预览轻点进歌词。共享菜单「⋮ → 歌词显示设置 → 桌面显示」。手滑立即暂停，滑回当前句中部停稳约 300 ms 恢复，播放自行推进和手动关闭不会恢复。
+6. 设备与边界：生产只读，禁止改真机设置、清数据、卸载或降级；自然旋转需要物理转动。可在只读 CinefinTablet 模拟器用 adb emu rotate 和 implementation/rotation-fixture/ 作辅助，实际设备验证独立记录。DeepSeek 派单前查开关。发布待用户授权。
+7. 收口：按候选 SHA、设备和方向更新台账及真实证据，代码之外按原项目规则维护。双机验收后等待用户发布授权。
 ```
 
 ### Windows 产品图
