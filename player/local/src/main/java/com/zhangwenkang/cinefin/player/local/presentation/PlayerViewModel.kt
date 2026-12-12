@@ -562,6 +562,7 @@ constructor(
 
     /* ---------- W73（#8）：网络类播放错误的原地重试状态 ---------- */
 
+    private var lastExoNetworkError: PlaybackException? = null
     private var lastNetworkErrorMediaId: String? = null
     private var lastNetworkErrorPositionMs: Long? = null
     private var lastNetworkErrorAtMs = 0L
@@ -1016,6 +1017,7 @@ constructor(
     ) {
         if (explicitExitController.isExited) return
         activityBackgroundPausePlayer = null
+        lastExoNetworkError = null
         lastNetworkErrorMediaId = null
         automaticSourceReopenBudget.reset()
         automaticDecodeFallbackGate.resetForNewPlayback()
@@ -2205,6 +2207,11 @@ constructor(
         if (!isNetworkOrSourceError(error)) return false
         if (!playerAccess.isOpen()) return false
         val activePlayer = playerAccess.existingPlayer() ?: return false
+        if (activePlayer is ExoPlayer) {
+            // A new failed prepare can abort immediately. Only consume the current Exo error once.
+            if (activePlayer.playerError !== error || lastExoNetworkError === error) return true
+            lastExoNetworkError = error
+        }
         val currentMediaItem = activePlayer.currentMediaItem ?: return false
         val mediaId = currentMediaItem.mediaId.takeIf(String::isNotBlank) ?: return false
         val sourceKey = automaticSourceReopenKey(activePlayer, currentMediaItem)
@@ -2236,9 +2243,10 @@ constructor(
                 lastNetworkErrorMediaId = mediaId
                 networkRetryAttempts = 0
             }
-            // 同一次故障可能连发多条错误（mpv 尤其明显）：重试间隔内的重复上报直接吞掉，不叠加重试次数
+            // mpv 的原生重复通知没有对应的 playerError，沿用时间窗口合并。
             if (
-                networkRetryAttempts > 0 &&
+                activePlayer !is ExoPlayer &&
+                    networkRetryAttempts > 0 &&
                     nowMs - lastNetworkErrorAtMs < NETWORK_RETRY_MIN_INTERVAL_MS
             ) {
                 return true
