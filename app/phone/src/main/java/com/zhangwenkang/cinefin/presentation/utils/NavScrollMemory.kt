@@ -168,8 +168,8 @@ internal fun rememberLazyGridScrollMemoryState(
     endOfPaginationReached: (() -> Boolean)? = null,
     onRestoreRequest: ((index: Int, offset: Int) -> Unit)? = null,
     positionKey: String? = null,
+    state: LazyGridState = rememberLazyGridState(),
 ): LazyGridState {
-    val state = rememberLazyGridState()
     val navKey = rememberNavScrollKey(fallbackKey)
     RememberLazyScrollPosition(
         key = if (positionKey == null) navKey else "$navKey:$positionKey",

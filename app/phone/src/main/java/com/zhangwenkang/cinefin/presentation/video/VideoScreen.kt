@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,6 +27,7 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -42,8 +46,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
+import androidx.paging.LoadType
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.window.core.layout.WindowSizeClass
@@ -99,10 +105,13 @@ import com.zhangwenkang.cinefin.presentation.selection.mediaBatchEventMessage
 import com.zhangwenkang.cinefin.presentation.selection.mediaBatchNeedsEpisodeSelection
 import com.zhangwenkang.cinefin.presentation.selection.resolveMediaBatchSelection
 import com.zhangwenkang.cinefin.presentation.selection.startVideoQueuePlayback
+import com.zhangwenkang.cinefin.presentation.utils.BrowseReturnFrame
 import com.zhangwenkang.cinefin.presentation.utils.GridCellsAdaptiveWithMinColumns
 import com.zhangwenkang.cinefin.presentation.utils.LocalOfflineMode
 import com.zhangwenkang.cinefin.presentation.utils.ObserveVideoGridScroll
 import com.zhangwenkang.cinefin.presentation.utils.browseReturnGridItems
+import com.zhangwenkang.cinefin.presentation.utils.navScrollKey
+import com.zhangwenkang.cinefin.presentation.utils.navScrollMemory
 import com.zhangwenkang.cinefin.presentation.utils.recordPosition
 import com.zhangwenkang.cinefin.presentation.utils.rememberGridGutter
 import com.zhangwenkang.cinefin.presentation.utils.rememberLazyGridScrollMemoryState
@@ -113,6 +122,7 @@ import com.zhangwenkang.cinefin.presentation.utils.resolveBrowseReturnFrame
 import com.zhangwenkang.cinefin.repository.UserDataEvents
 import com.zhangwenkang.cinefin.settings.domain.models.VideoDisplayMode
 import java.util.UUID
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -253,17 +263,17 @@ private fun VideoScreenLayout(
         temporaryLibrary != null ||
             (state.displayMode == VideoDisplayMode.Aggregated && state.libraries.isNotEmpty())
     val selectionMode = aggregateVisible && batchSelection.selectionMode
-    val pagedSnapshotItems = pagingItems.itemSnapshotList.items.filterNotNull()
+    val gridState = key(state.familyPage?.number) { rememberLazyGridState() }
     val browseFrame =
-        resolveBrowseReturnFrame(
-            pagedItems = pagedSnapshotItems,
-            retainedItems = retainedItems,
-            loading = pagingItems.loadState.refresh is LoadState.Loading,
+        rememberVideoGridBrowseFrame(
+            pagingItems,
+            retainedItems,
+            gridState,
+            temporaryLibrary?.id.takeUnless { state.familyPage != null },
+            isWaitingForCatalog = state.isLoading,
+            hasCatalogError = state.error != null,
         )
     val loadedItems = browseFrame.items
-    LaunchedEffect(pagedSnapshotItems) {
-        if (pagedSnapshotItems.isNotEmpty()) onRememberVisibleItems(pagedSnapshotItems)
-    }
     val loadedIds = loadedItems.map { it.id.toString() }
     val selectionResolution =
         resolveMediaBatchSelection(
@@ -404,8 +414,12 @@ private fun VideoScreenLayout(
                             pagingItems = pagingItems,
                             traceLibraryId = temporaryLibrary?.id,
                             familyPageNumber = state.familyPage?.number,
-                            retainedItems = retainedItems,
+                            onRememberVisibleItems = onRememberVisibleItems,
                             onClearRetainedItems = onClearRetainedItems,
+                            isWaitingForCatalog = state.isLoading,
+                            hasCatalogError = state.error != null,
+                            gridState = gridState,
+                            browseFrame = browseFrame,
                             onItemClick = onItemClick,
                             downloadBadges = downloadBadges,
                             showResumeProgress =
@@ -690,6 +704,81 @@ private fun VideoLibraryGrid(
     }
 }
 
+@Composable
+private fun rememberVideoGridBrowseFrame(
+    pagingItems: LazyPagingItems<FindroidItem>,
+    retainedItems: List<FindroidItem>,
+    gridState: LazyGridState,
+    libraryId: UUID?,
+    isWaitingForCatalog: Boolean,
+    hasCatalogError: Boolean,
+): BrowseReturnFrame<FindroidItem> {
+    val liveRows = pagingItems.itemSnapshotList.items
+    val owner = LocalLifecycleOwner.current
+    val saved =
+        remember(owner, libraryId) {
+            libraryId?.let { navScrollMemory.lazyPosition(navScrollKey(owner, "video-grid")) }
+        }
+    var userMoved by remember(gridState, saved) { mutableStateOf(false) }
+    LaunchedEffect(gridState, saved) {
+        if (saved == null) return@LaunchedEffect
+        snapshotFlow { gridState.isScrollInProgress }.first { it }
+        userMoved = true
+    }
+
+    val currentKeys by
+        remember(gridState) {
+            derivedStateOf {
+                val visible = gridState.layoutInfo.visibleItemsInfo
+                val first = visible.firstOrNull { it.index == gridState.firstVisibleItemIndex }
+                first?.key to visible.lastOrNull()?.key
+            }
+        }
+    val (startKey, endKey) = if (userMoved) currentKeys else saved?.itemKey to saved?.viewportEndKey
+    val prependComplete = pagingItems.loadState.prepend.endOfPaginationReached
+    val appendComplete = pagingItems.loadState.append.endOfPaginationReached
+    val missingPage =
+        remember(liveRows, retainedItems, startKey, endKey, prependComplete, appendComplete) {
+            if (liveRows.isEmpty() || startKey == null || endKey == null) return@remember null
+            val retainedStart = retainedItems.indexOfFirst { it.id == startKey }
+            val retainedEnd = retainedItems.indexOfFirst { it.id == endKey }
+            if (retainedStart < 0 || retainedEnd < 0) return@remember null
+            val liveStart = retainedItems.indexOfFirst { it.id == liveRows.first().id }
+            val liveEnd = retainedItems.indexOfFirst { it.id == liveRows.last().id }
+            when {
+                !prependComplete &&
+                    liveStart > retainedStart &&
+                    liveRows.none { it.id == startKey } -> LoadType.PREPEND
+                !appendComplete &&
+                    liveEnd in 0 until retainedEnd &&
+                    liveRows.none { it.id == endKey } -> LoadType.APPEND
+                else -> null
+            }
+        }
+    // 缺页期间保留可见海报，同时向 Paging 发出实时网格到达边缘时会发送的加载提示。
+    // 直接显示短页会压缩可滚动范围，导致原视口移位。
+    LaunchedEffect(
+        pagingItems,
+        missingPage,
+        liveRows.firstOrNull()?.id,
+        liveRows.lastOrNull()?.id,
+    ) {
+        if (pagingItems.itemCount == 0) return@LaunchedEffect
+        when (missingPage) {
+            LoadType.PREPEND -> pagingItems[0]
+            LoadType.APPEND -> pagingItems[pagingItems.itemCount - 1]
+            else -> Unit
+        }
+    }
+    return resolveBrowseReturnFrame(
+        pagedItems = if (missingPage == null) liveRows else emptyList(),
+        retainedItems = retainedItems,
+        loading =
+            !hasCatalogError &&
+                (isWaitingForCatalog || pagingItems.loadState.refresh is LoadState.Loading),
+    )
+}
+
 /** 聚合列表：全部视频库的条目（电影 + 剧集）合并成一个懒加载网格。 */
 @Composable
 internal fun AggregatedVideoGrid(
@@ -697,6 +786,7 @@ internal fun AggregatedVideoGrid(
     traceLibraryId: UUID? = null,
     familyPageNumber: Int? = null,
     retainedItems: List<FindroidItem> = emptyList(),
+    onRememberVisibleItems: (List<FindroidItem>) -> Unit = {},
     onClearRetainedItems: () -> Unit = {},
     onItemClick: (FindroidItem) -> Unit,
     downloadBadges: Map<UUID, DownloadBadgeInfo> = emptyMap(),
@@ -710,31 +800,34 @@ internal fun AggregatedVideoGrid(
     selectedIds: Set<String> = emptySet(),
     onToggleSelection: (FindroidItem) -> Unit = {},
     onLongPressSelection: (FindroidItem) -> Unit = {},
+    isWaitingForCatalog: Boolean = false,
+    hasCatalogError: Boolean = false,
+    gridState: LazyGridState = rememberLazyGridState(),
+    browseFrame: BrowseReturnFrame<FindroidItem> =
+        rememberVideoGridBrowseFrame(
+            pagingItems,
+            retainedItems,
+            gridState,
+            traceLibraryId.takeUnless { familyPageNumber != null },
+            isWaitingForCatalog,
+            hasCatalogError,
+        ),
 ) {
-    val pagedSnapshotItems = pagingItems.itemSnapshotList.items.filterNotNull()
-    val browseFrame =
-        resolveBrowseReturnFrame(
-            pagedItems = pagedSnapshotItems,
-            retainedItems = retainedItems,
-            loading = pagingItems.loadState.refresh is LoadState.Loading,
-        )
-    var sawLoadingForEmptyResult by remember { mutableStateOf(false) }
-    LaunchedEffect(pagingItems.loadState.refresh, pagingItems.itemCount) {
-        when (pagingItems.loadState.refresh) {
-            is LoadState.Loading -> sawLoadingForEmptyResult = true
-            is LoadState.NotLoading -> {
-                if (
-                    sawLoadingForEmptyResult &&
-                        pagingItems.itemCount == 0 &&
-                        pagingItems.loadState.append.endOfPaginationReached
-                ) {
-                    onClearRetainedItems()
-                }
-                sawLoadingForEmptyResult = false
-            }
-            is LoadState.Error -> sawLoadingForEmptyResult = false
+    LaunchedEffect(browseFrame.items, browseFrame.usesRetainedItems) {
+        if (!browseFrame.usesRetainedItems && browseFrame.items.isNotEmpty()) {
+            onRememberVisibleItems(browseFrame.items)
         }
     }
+    val sourceLoadStates = pagingItems.loadState.source
+    // 只有当前来源的分页完成且目录刷新成功才以真实空页取代旧海报。
+    val confirmedEmpty =
+        !isWaitingForCatalog &&
+            !hasCatalogError &&
+            pagingItems.itemCount == 0 &&
+            sourceLoadStates.refresh is LoadState.NotLoading &&
+            sourceLoadStates.prepend.endOfPaginationReached &&
+            sourceLoadStates.append.endOfPaginationReached
+    LaunchedEffect(pagingItems, confirmedEmpty) { if (confirmedEmpty) onClearRetainedItems() }
     // 骨架屏列数与库内容页保持同一量级（骨架只是"格子的节奏"，不追求逐像素一致）。
     val skeletonColumns =
         when (val widthDp = LocalConfiguration.current.screenWidthDp) {
@@ -746,24 +839,24 @@ internal fun AggregatedVideoGrid(
     var showPagingErrorDialog by rememberSaveable { mutableStateOf(false) }
     val trace = rememberVideoGridScrollTrace(traceLibraryId)
     // W75 #5：聚合网格的滚动位置按导航条目记忆——打开条目详情再返回时保持原位置（不置顶）。
-    val gridState =
-        rememberLazyGridScrollMemoryState(
-            "video-grid",
-            positionKey = familyPageNumber?.let { "family-video-page-$it" },
-            indexForItem = { key ->
-                val itemsForPosition =
-                    if (browseFrame.usesRetainedItems) browseFrame.items
-                    else pagingItems.itemSnapshotList.items
-                itemsForPosition.indexOfFirst { it.id == key }.takeIf { it >= 0 }
-            },
-            endOfPaginationReached = {
-                pagingItems.loadState.prepend.endOfPaginationReached &&
-                    pagingItems.loadState.append.endOfPaginationReached
-            },
-            onRestoreRequest = { index, offset ->
-                trace?.event("restore_request", "targetIndex=$index targetOffsetPx=$offset")
-            },
-        )
+    rememberLazyGridScrollMemoryState(
+        "video-grid",
+        state = gridState,
+        positionKey = familyPageNumber?.let { "family-video-page-$it" },
+        indexForItem = { key ->
+            val itemsForPosition =
+                if (browseFrame.usesRetainedItems) browseFrame.items
+                else pagingItems.itemSnapshotList.items
+            itemsForPosition.indexOfFirst { it.id == key }.takeIf { it >= 0 }
+        },
+        endOfPaginationReached = {
+            pagingItems.loadState.prepend.endOfPaginationReached &&
+                pagingItems.loadState.append.endOfPaginationReached
+        },
+        onRestoreRequest = { index, offset ->
+            trace?.event("restore_request", "targetIndex=$index targetOffsetPx=$offset")
+        },
+    )
     if (trace != null) {
         ObserveVideoGridScroll(trace, gridState, browseFrame.usesRetainedItems) {
             pagingItems.loadState.refresh
@@ -820,7 +913,11 @@ internal fun AggregatedVideoGrid(
         }
 
         // 视频库都为空（库卡模式仍会显示 0 项目的库卡，聚合模式则给空态）。
-        if (browseFrame.showEmpty && pagingItems.loadState.refresh !is LoadState.Error) {
+        if (
+            browseFrame.showEmpty &&
+                !hasCatalogError &&
+                pagingItems.loadState.refresh !is LoadState.Error
+        ) {
             CinefinEmptyState(
                 title = stringResource(FilmR.string.video_empty_title),
                 message = stringResource(FilmR.string.video_empty_message),

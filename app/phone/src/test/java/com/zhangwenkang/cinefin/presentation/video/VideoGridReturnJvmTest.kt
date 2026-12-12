@@ -5,7 +5,11 @@ import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -21,13 +25,17 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.paging.LoadState
+import androidx.paging.LoadStates
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
+import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.zhangwenkang.cinefin.core.presentation.dummy.dummyMovie
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinTheme
+import com.zhangwenkang.cinefin.film.R as FilmR
 import com.zhangwenkang.cinefin.models.FindroidImages
 import com.zhangwenkang.cinefin.models.FindroidItem
 import com.zhangwenkang.cinefin.presentation.utils.navScrollMemory
@@ -40,6 +48,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -55,7 +64,71 @@ import org.junit.Test
 class VideoGridReturnJvmTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test
+    fun emptyGridOnlyAppearsAfterTheCatalogSucceeds() {
+        val waiting = mutableStateOf(false)
+        val failed = mutableStateOf(false)
+        val completed = LoadState.NotLoading(endOfPaginationReached = true)
+        val completedLoadStates = LoadStates(LoadState.NotLoading(false), completed, completed)
+        val emptyPaging = PagingData.empty<FindroidItem>(sourceLoadStates = completedLoadStates)
+        val catalogPages = MutableStateFlow(emptyPaging)
+        val oldMovie = dummyMovie.copy(name = "旧海报", images = FindroidImages())
+        var retained by mutableStateOf(emptyList<FindroidItem>())
+        lateinit var emptyTitle: String
+
+        compose.setContent {
+            CinefinTheme {
+                emptyTitle = LocalContext.current.getString(FilmR.string.video_empty_title)
+                AggregatedVideoGrid(
+                    pagingItems = catalogPages.collectAsLazyPagingItems(),
+                    retainedItems = retained,
+                    onRememberVisibleItems = { retained = it },
+                    onClearRetainedItems = { retained = emptyList() },
+                    onItemClick = {},
+                    contentPadding = PaddingValues(16.dp),
+                    gridGutter = 16.dp,
+                    paddingStart = 16.dp,
+                    paddingEnd = 16.dp,
+                    isWaitingForCatalog = waiting.value,
+                    hasCatalogError = failed.value,
+                )
+            }
+        }
+
+        compose.onNodeWithText(emptyTitle).assertExists()
+        compose.runOnIdle { waiting.value = true }
+        compose.onNodeWithText(emptyTitle).assertDoesNotExist()
+        compose.runOnIdle {
+            waiting.value = false
+            failed.value = true
+        }
+        compose.onNodeWithText(emptyTitle).assertDoesNotExist()
+        compose.runOnIdle { failed.value = false }
+        compose.onNodeWithText(emptyTitle).assertExists()
+
+        compose.runOnIdle {
+            catalogPages.value = PagingData.from(listOf(oldMovie), completedLoadStates)
+        }
+        compose.onNodeWithText(oldMovie.name).assertExists()
+        compose.runOnIdle {
+            waiting.value = true
+            catalogPages.value = PagingData.empty(sourceLoadStates = completedLoadStates)
+        }
+        compose.onNodeWithText(oldMovie.name).assertExists()
+        compose.runOnIdle {
+            waiting.value = false
+            failed.value = true
+        }
+        compose.onNodeWithText(oldMovie.name).assertExists()
+        compose.runOnIdle { failed.value = false }
+        compose.onNodeWithText(oldMovie.name).assertDoesNotExist()
+        compose.onNodeWithText(emptyTitle).assertExists()
+    }
+
     @Test fun lastRowSurvivesNavigationAndDelayedAppend() = verifyReturn(DuringAppend.Wait)
+
+    @Test
+    fun delayedAppendKeepsTheReturnedViewportOnScreen() = verifyReturn(DuringAppend.StableViewport)
 
     @Test fun partialLayoutIsNotSavedOnSecondNavigation() = verifyReturn(DuringAppend.NavigateAgain)
 
@@ -73,6 +146,7 @@ class VideoGridReturnJvmTest {
     private enum class DuringAppend {
         AdaptiveExit,
         Wait,
+        StableViewport,
         NavigateAgain,
         Drag,
         RemoveTail,
@@ -124,6 +198,7 @@ class VideoGridReturnJvmTest {
             compose.setContent {
                 CinefinTheme {
                     val nav = rememberNavController()
+                    var retained by remember { mutableStateOf(emptyList<FindroidItem>()) }
                     val destination by nav.currentBackStackEntryAsState()
                     val adaptive = action == DuringAppend.AdaptiveExit
                     val width =
@@ -139,6 +214,10 @@ class VideoGridReturnJvmTest {
                             paging = pager.collectAsLazyPagingItems()
                             AggregatedVideoGrid(
                                 pagingItems = paging,
+                                traceLibraryId =
+                                    UUID(0, 1).takeUnless { action == DuringAppend.Wait },
+                                retainedItems = retained,
+                                onRememberVisibleItems = { retained = it },
                                 onItemClick = { nav.navigate("detail") },
                                 contentPadding = PaddingValues(16.dp),
                                 gridGutter = 16.dp,
@@ -183,9 +262,13 @@ class VideoGridReturnJvmTest {
                 }
             }
             val partial = sample("returned-first-page")
-            if (!prepend) assertNull(targetTop())
+            if (action == DuringAppend.Wait) {
+                assertNull(targetTop())
+            } else {
+                assertEquals("$before | $partial | queries=${catalog.requests}", top, targetTop())
+            }
             if (action == DuringAppend.NavigateAgain) {
-                compose.onNodeWithText("节目 89").performClick()
+                compose.onNodeWithText(target).performClick()
                 compose.waitForIdle()
                 compose.onNodeWithText("返回").performClick()
                 compose.waitForIdle()
@@ -213,6 +296,7 @@ class VideoGridReturnJvmTest {
                 DuringAppend.AdaptiveExit,
                 DuringAppend.Prepend,
                 DuringAppend.Wait,
+                DuringAppend.StableViewport,
                 DuringAppend.NavigateAgain -> {
                     assertEquals(trace, original, position())
                     assertEquals(trace, top, targetTop())

@@ -4,6 +4,8 @@ import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.InvalidatingPagingSourceFactory
+import androidx.paging.LoadState
+import androidx.paging.LoadStates
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
@@ -127,7 +129,7 @@ private constructor(
     val retainedItems = retainedContent.items
     private var retainedScope: MediaCatalogScope? = null
     private var loadSerial = 0L
-    private var loadingRequestedFamilyPage = false
+    private var loadingExplicitRequest = false
     private var loadedMarker: VideoLoadedMarker? = null
     private var aggregateSource:
         InvalidatingPagingSourceFactory<VideoAggregateCursor, FindroidItem>? =
@@ -185,15 +187,15 @@ private constructor(
         force: Boolean = false,
         familyPageNumber: Int? = null,
     ) {
-        // 同一个库恢复到前台时，保留用户已经发出的翻页请求。
+        val explicitRequest = force || familyPageNumber != null
+        // 同一个库恢复到前台时，保留已经发出的下拉刷新或翻页请求。
         if (
-            !force &&
-                familyPageNumber == null &&
-                loadingRequestedFamilyPage &&
+            !explicitRequest &&
+                loadingExplicitRequest &&
                 temporaryLibraryId == activeTemporaryLibraryId
         )
             return
-        loadingRequestedFamilyPage = familyPageNumber != null
+        loadingExplicitRequest = explicitRequest
         if (activeTemporaryLibraryId != temporaryLibraryId && loadedMarker != null) {
             retainedContent.clear()
         }
@@ -214,6 +216,7 @@ private constructor(
                 current.temporaryLibrary?.id?.toString() == temporaryLibraryId
             val request = VideoLoadRequest(serial = requestSerial, scope = scope)
             val scopeChanged = loadedMarker?.scope != scope
+            val hydrate = scopeChanged || !sameTemporaryLibrary
             if (scopeChanged) {
                 loadedMarker = null
                 aggregateSource = null
@@ -227,7 +230,7 @@ private constructor(
                     temporaryLibrary = if (scopeChanged) null else current.temporaryLibrary,
                     familyPage =
                         current.familyPage.takeUnless { scopeChanged || !sameTemporaryLibrary },
-                    isLoading = false,
+                    isLoading = !hydrate && !current.loaded,
                     loaded = if (scopeChanged) false else current.loaded,
                     error = null,
                     displayMode = readDisplayMode(),
@@ -236,7 +239,6 @@ private constructor(
                     loadedAtMs = if (scopeChanged) 0L else current.loadedAtMs,
                 )
             try {
-                val hydrate = scopeChanged || !sameTemporaryLibrary
                 val requestedPage = familyPageNumber ?: _state.value.familyPage?.number ?: 1
                 val query = CatalogLibrariesQuery(frozenScope = scope, forceRefresh = force)
                 if (hydrate) {
@@ -302,7 +304,7 @@ private constructor(
                                 isLoading = rows == null,
                                 loaded = rows != null,
                                 aggregateItems =
-                                    flowOf(rows?.let { PagingData.from(it) } ?: PagingData.empty()),
+                                    flowOf(rows?.let(::completedVideoPage) ?: PagingData.empty()),
                             )
                         loadedMarker = VideoLoadedMarker(scope, cached.snapshot.contentGeneration)
                     } else {
@@ -387,8 +389,9 @@ private constructor(
                         val aggregateItems =
                             if (family != null) {
                                 aggregateSource = null
-                                rememberVisibleItems(family.items)
-                                flowOf(PagingData.from(family.items))
+                                if (family.items.isEmpty()) clearRetainedItems()
+                                else rememberVisibleItems(family.items)
+                                flowOf(completedVideoPage(family.items))
                             } else if (
                                 liveAggregate != null &&
                                     !hydrate &&
@@ -454,7 +457,7 @@ private constructor(
         }
         loadJob.invokeOnCompletion {
             if (requestSerial == loadSerial) {
-                loadingRequestedFamilyPage = false
+                loadingExplicitRequest = false
                 _state.value = _state.value.copy(isRefreshing = false)
             }
         }
@@ -486,7 +489,7 @@ private constructor(
     }
 
     private fun clearCatalog() {
-        loadingRequestedFamilyPage = false
+        loadingExplicitRequest = false
         retainedContent.clear()
         loadedMarker = null
         aggregateSource = null
@@ -523,8 +526,18 @@ private constructor(
         return emptyList()
     }
 
+    private fun completedVideoPage(items: List<FindroidItem>): PagingData<FindroidItem> =
+        PagingData.from(items, sourceLoadStates = completedPageLoadStates)
+
     private companion object {
         const val AGGREGATE_PAGE_SIZE = 30
+
+        val completedPageLoadStates =
+            LoadStates(
+                refresh = LoadState.NotLoading(endOfPaginationReached = false),
+                prepend = LoadState.NotLoading(endOfPaginationReached = true),
+                append = LoadState.NotLoading(endOfPaginationReached = true),
+            )
     }
 }
 
