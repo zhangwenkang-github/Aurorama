@@ -15,6 +15,7 @@ import com.zhangwenkang.cinefin.local.LocalThumbnailRules
 import com.zhangwenkang.cinefin.network.JellyfinAuth
 import com.zhangwenkang.cinefin.network.buildCertificateAwareOkHttpClient
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MetadataNamespace
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -41,7 +42,7 @@ import timber.log.Timber
  *
  * - **服务器图优先**由调用方判断（[cached] 只在没有服务器图时使用）；
  * - 没有服务器图时懒生成：PDF 首页 / CBZ 第一图 / EPUB 封面；
- * - 已下载书籍直接读 `files/books/<itemId>.book`；未下载书籍走 `Items/<id>/Download` 的 **HTTP Range**
+ * - 下载来源与当前服务器、账号一致时读 `files/books/<itemId>.book`；其余书籍走 `Items/<id>/Download` 的 **HTTP Range**
  *   只读片段（[HttpByteSource]）；
  * - 缓存 `files/book_covers/<账号与条目组合键>.jpg`，失败写 `.fail` 标记（不再重试，UI 回退类型占位图）。
  */
@@ -55,6 +56,7 @@ constructor(
     private val imageCacheStore: ImageCacheStore,
 ) {
 
+    private val downloadSidecar = DownloadMediaSidecar(context)
     private val semaphore = Semaphore(BookCoverRules.MAX_CONCURRENT)
     private val failed = ConcurrentHashMap.newKeySet<UUID>()
     /** W77-5：内容层嗅探判定为「远端 PDF」的条目。只在本次进程内记忆（**不落盘**，不写 `.fail`）， 避免同一进程内反复滚动书架时重复嗅探。 */
@@ -106,12 +108,12 @@ constructor(
         /**
          * W77-5：服务器元数据判定该条目是 PDF（`BookCoverRules.isPdfPath`）。
          *
-         * **未下载**（本地无 `files/books/<id>.book`）时直接回退类型占位——PdfBox 解析远端 PDF 会按 256 KB
-         * 分块**读遍整本**（W77-4E 实测 ≈0.35 MB/s、离开书架仍存续）；**已下载** PDF 仍走本地渲染。
+         * 没有来源可验证的本地副本时直接回退类型占位。PdfBox 解析远端 PDF 会按 256 KB 分块读遍整本。 属于当前账号的已下载 PDF 仍走本地渲染。
          */
         bookIsPdf: Boolean = false,
     ): String? {
-        val key = scopedKey(itemId) ?: return null
+        val namespace = imageCacheStore.currentNamespaceOrNull() ?: return null
+        val key = BookCoverRules.scopedKey(namespace, itemId)
         val cachedPath = cachedFile(key)
         return when (
             BookCoverRules.planCover(
@@ -119,18 +121,22 @@ constructor(
                 generatedPath = cachedPath,
                 generationFailed = cachedPath == null && hasFailureMarker(key),
                 serverImageUnavailable = serverImageUnavailable,
-                remotePdf = bookIsPdf && !hasLocalCopy(itemId),
             )
         ) {
             // 服务器图优先：有服务器图时不需要生成。
             BookCoverRules.CoverSource.SERVER_IMAGE -> null
             BookCoverRules.CoverSource.GENERATED_CACHE -> cachedPath
             BookCoverRules.CoverSource.PLACEHOLDER -> null
-            BookCoverRules.CoverSource.GENERATE -> generateOnce(itemId, key)
+            BookCoverRules.CoverSource.GENERATE -> generateOnce(itemId, key, namespace, bookIsPdf)
         }
     }
 
-    private suspend fun generateOnce(itemId: UUID, key: UUID): String? {
+    private suspend fun generateOnce(
+        itemId: UUID,
+        key: UUID,
+        namespace: MetadataNamespace,
+        bookIsPdf: Boolean,
+    ): String? {
         val (deferred, owner) =
             mutex.withLock {
                 inFlight[key]?.let { it to false }
@@ -139,7 +145,9 @@ constructor(
         if (!owner) return deferred.await()
         return try {
             val result =
-                withContext(Dispatchers.IO) { semaphore.withPermit { generate(itemId, key) } }
+                withContext(Dispatchers.IO) {
+                    semaphore.withPermit { generate(itemId, key, namespace, bookIsPdf) }
+                }
             deferred.complete(result)
             result
         } catch (cancellation: CancellationException) {
@@ -155,18 +163,26 @@ constructor(
 
     // ------------------------------------------------------------ 生成
 
-    private fun generate(itemId: UUID, key: UUID): String? {
-        // W77-5：本次进程已判定为远端 PDF → 直接占位（零请求、零失败标记）。
-        if (key in remotePdfSkipped || key != scopedKey(itemId)) return null
+    private fun generate(
+        itemId: UUID,
+        key: UUID,
+        namespace: MetadataNamespace,
+        bookIsPdf: Boolean,
+    ): String? {
+        if (imageCacheStore.currentNamespaceOrNull() != namespace) return null
         val outcome =
             try {
-                extract(itemId)
+                extract(itemId, key, namespace, bookIsPdf)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
                 Timber.w(error, "W59 书籍封面生成失败：$itemId")
                 ExtractOutcome.Failed
             }
+        if (imageCacheStore.currentNamespaceOrNull() != namespace) {
+            (outcome as? ExtractOutcome.Cover)?.bitmap?.recycle()
+            return null
+        }
         val bitmap =
             when (outcome) {
                 is ExtractOutcome.Cover -> outcome.bitmap
@@ -177,10 +193,6 @@ constructor(
                 }
                 ExtractOutcome.Failed -> null
             }
-        if (scopedKey(itemId) != key) {
-            bitmap?.recycle()
-            return null
-        }
         if (bitmap == null) {
             markFailed(key)
             return null
@@ -191,10 +203,19 @@ constructor(
         return written
     }
 
-    private fun extract(itemId: UUID): ExtractOutcome {
-        val local = localBookFile(itemId)
-        val isRemote = !(local.isFile && local.length() > 0L)
-        val source: ByteSource = if (isRemote) openRemoteSource(itemId) else FileByteSource(local)
+    private fun extract(
+        itemId: UUID,
+        key: UUID,
+        namespace: MetadataNamespace,
+        bookIsPdf: Boolean,
+    ): ExtractOutcome {
+        val local = verifiedLocalBook(itemId, namespace)
+        val isRemote = local == null
+        if (isRemote && (bookIsPdf || key in remotePdfSkipped)) return ExtractOutcome.Skipped
+        val source =
+            local?.let(::FileByteSource)
+                ?: openRemoteSource(itemId, namespace)
+                ?: return ExtractOutcome.Skipped
         source.use { bytes ->
             val kind = BookCoverRules.detectKind(bytes.readAt(0, PREFIX_BYTES))
             // W77-5 兜底（扩展名判据没拦住：改名 / 命名不符的文件）：远端 PDF 不做封面渲染。
@@ -209,11 +230,22 @@ constructor(
         }
     }
 
-    /** 本地是否已有整本（`files/books/<itemId>.book`）：已下载的 PDF 仍走本地渲染。 */
-    private fun hasLocalCopy(itemId: UUID): Boolean =
-        localBookFile(itemId).let { it.isFile && it.length() > 0L }
-
-    private fun localBookFile(itemId: UUID): File = File(context.filesDir, "books/$itemId.book")
+    private fun verifiedLocalBook(itemId: UUID, namespace: MetadataNamespace): File? {
+        val file = File(context.filesDir, "books/$itemId.book")
+        if (!file.isFile || file.length() <= 0L) return null
+        val records =
+            (downloadSidecar.allRecords() as? DownloadMediaReadResult.Complete)?.records
+                ?: return null
+        val origin =
+            records
+                .singleOrNull {
+                    it.kind == DownloadMediaKind.BOOK && it.itemId.toUuidOrNull() == itemId
+                }
+                ?.provenance() ?: return null
+        return file.takeIf {
+            origin.serverId == namespace.serverId && origin.userId.toString() == namespace.userId
+        }
+    }
 
     /** 生成结果：成功出图 / **有意跳过**（远端 PDF，不写 `.fail`）/ 真失败（写 `.fail`）。 */
     private sealed interface ExtractOutcome {
@@ -224,9 +256,11 @@ constructor(
         data object Failed : ExtractOutcome
     }
 
-    private fun openRemoteSource(itemId: UUID): ByteSource {
+    private fun openRemoteSource(itemId: UUID, namespace: MetadataNamespace): ByteSource? {
+        if (imageCacheStore.currentNamespaceOrNull() != namespace) return null
         val baseUrl = repository.getBaseUrl().trimEnd('/')
         val token = repository.getAccessToken()
+        if (imageCacheStore.currentNamespaceOrNull() != namespace) return null
         val headers = JellyfinAuth.headers(token)
         return HttpByteSource(
             client = httpClient,

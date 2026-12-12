@@ -16,9 +16,11 @@ import java.util.UUID
  */
 object BookCoverRules {
 
+    /** V2 忽略可能由未经验证的下载文件生成的旧封面和失败标记。 */
     fun scopedKey(namespace: MetadataNamespace, itemId: UUID): UUID =
         UUID.nameUUIDFromBytes(
-            "${namespace.serverId}|${namespace.userId}|$itemId".toByteArray(Charsets.UTF_8)
+            "book-cover-v2|${namespace.serverId}|${namespace.userId}|$itemId"
+                .toByteArray(Charsets.UTF_8)
         )
 
     /** 封面缓存目录（`context.filesDir` 下）。 */
