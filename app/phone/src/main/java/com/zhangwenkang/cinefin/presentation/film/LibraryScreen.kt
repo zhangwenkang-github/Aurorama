@@ -355,20 +355,33 @@ private fun LibraryScreenLayout(
     val items = pagedItems.collectAsLazyPagingItems()
     val refreshItems = { if (familyPage == null) items.refresh() else onRefreshFamilyPage() }
     val pagedSnapshotItems = items.itemSnapshotList.items.filterNotNull()
+    val sourceLoadStates = items.loadState.source
+    // Paging 的初始状态也可能为空。只有当前分页源刷新成功且两端都已结束，才确认书架为空。
+    val bookshelfEmptyAfterRefresh =
+        bookshelfPresentation &&
+            state.tab == LibraryTab.Library &&
+            state.startupCacheChecked &&
+            !state.isLoading &&
+            state.error == null &&
+            pagedSnapshotItems.isEmpty() &&
+            sourceLoadStates.refresh is LoadState.NotLoading &&
+            sourceLoadStates.prepend.endOfPaginationReached &&
+            sourceLoadStates.append.endOfPaginationReached
     val browseFrame =
         resolveBrowseReturnFrame(
             pagedItems = pagedSnapshotItems,
-            retainedItems = retainedItems,
+            retainedItems = if (bookshelfEmptyAfterRefresh) emptyList() else retainedItems,
             loading = items.loadState.refresh is LoadState.Loading,
         )
     val displayItems = browseFrame.items
     LaunchedEffect(pagedSnapshotItems) {
         if (pagedSnapshotItems.isNotEmpty()) onRememberVisibleItems(pagedSnapshotItems)
     }
-    LaunchedEffect(state.totalCount, state.tab, state.isLoading) {
-        if (state.tab == LibraryTab.Library && state.totalCount == 0 && !state.isLoading) {
-            onClearRetainedItems()
-        }
+    val clearRetainedItems =
+        if (bookshelfPresentation) bookshelfEmptyAfterRefresh
+        else state.tab == LibraryTab.Library && state.totalCount == 0 && !state.isLoading
+    LaunchedEffect(items, clearRetainedItems) {
+        if (clearRetainedItems) onClearRetainedItems()
     }
     // W69：TTL 外重进页面时 ViewModel 只发静默重取信号——刷新保留已上屏的条目与海报，不闪空。
     LaunchedEffect(state.refreshSignal) { if (state.refreshSignal > 0) items.refresh() }
@@ -594,10 +607,11 @@ private fun LibraryScreenLayout(
     }
 
     val countText =
-        if (state.tab == LibraryTab.Library) {
-            libraryCountText(loadedCount = displayItems.size, totalCount = state.totalCount)
-        } else {
-            libraryCountText(loadedCount = tabItems.size, totalCount = tabItems.size)
+        when {
+            bookshelfEmptyAfterRefresh -> ""
+            state.tab == LibraryTab.Library ->
+                libraryCountText(loadedCount = displayItems.size, totalCount = state.totalCount)
+            else -> libraryCountText(loadedCount = tabItems.size, totalCount = tabItems.size)
         }
 
     // 生效中的筛选：funnel 选中的常用筛选 + 从分类 tab 点进来的库内过滤（点一下即清除）
