@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinType
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalCinefinColors
+import com.zhangwenkang.cinefin.music.data.lyrics.LyricsAlignment
 
 /** 预览使用歌曲页分给它的空间，只显示完整歌词组。 */
 @Composable
@@ -34,6 +35,9 @@ internal fun LyricsPreview(
     val density = LocalDensity.current
     val baseStyle = LocalTextStyle.current
     val textMeasurer = rememberTextMeasurer()
+    val textAlign =
+        if (state.text.resolveAlignment() == LyricsAlignment.CENTER) TextAlign.Center
+        else TextAlign.Start
     val groupGap = state.text.gapDp(8f).dp
     val focus = state.activeIndex.coerceAtLeast(0)
     BoxWithConstraints(
@@ -89,7 +93,7 @@ internal fun LyricsPreview(
                                 .lyricsScaled(state.text),
                         color = if (active) colors.aurora1 else colors.onSurfaceVariant,
                         fontWeight = if (active) FontWeight.SemiBold else null,
-                        textAlign = TextAlign.Start,
+                        textAlign = textAlign,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     row.subText?.let { translation ->
@@ -101,7 +105,7 @@ internal fun LyricsPreview(
                                     )
                                     .lyricsScaled(state.text),
                             color = if (active) colors.aurora1 else colors.onSurfaceVariant,
-                            textAlign = TextAlign.Start,
+                            textAlign = textAlign,
                             modifier =
                                 Modifier.fillMaxWidth()
                                     .padding(top = state.text.gapDp(LYRICS_SUB_GAP_BASE_DP).dp),

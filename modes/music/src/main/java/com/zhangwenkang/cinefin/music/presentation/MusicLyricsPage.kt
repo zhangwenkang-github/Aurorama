@@ -3,6 +3,7 @@ package com.zhangwenkang.cinefin.music.presentation
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,15 +37,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -54,10 +54,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zhangwenkang.cinefin.core.presentation.components.CinefinFilterChip
+import com.zhangwenkang.cinefin.core.presentation.components.CinefinSwitch
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinShapes
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinType
@@ -71,6 +71,7 @@ import com.zhangwenkang.cinefin.music.data.lyrics.LyricsRow
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsTextSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 
 /** 点击歌词后的跟随状态变更：清除手动暂停，并在需要时跳过旧当前行的一次居中。 */
 internal data class LyricsLineClickFollowOutcome(
@@ -133,6 +134,8 @@ internal fun MusicLyricsPage(
 internal fun LyricsDisplaySettingsSheet(
     state: MusicModeViewModel.LyricsUiState,
     followPausedByUser: Boolean,
+    lyricsOverlayEnabled: Boolean,
+    onToggleLyricsOverlay: () -> Unit,
     onDismiss: () -> Unit,
     onSelectLanguage: (LyricsDisplayLanguage) -> Unit,
     onToggleBilingual: () -> Unit,
@@ -224,6 +227,28 @@ internal fun LyricsDisplaySettingsSheet(
                 onSelectLineSpacing = onSelectLineSpacing,
                 onSelectAlignment = onSelectAlignment,
             )
+            Row(
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .toggleable(
+                            value = lyricsOverlayEnabled,
+                            role = Role.Switch,
+                            onValueChange = { onToggleLyricsOverlay() },
+                        )
+                        .padding(
+                            horizontal = CinefinSpacing.Space5,
+                            vertical = CinefinSpacing.Space2,
+                        ),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "桌面显示",
+                    style = CinefinType.BodyMedium,
+                    color = colors.onSurface,
+                )
+                CinefinSwitch(checked = lyricsOverlayEnabled, onCheckedChange = null)
+            }
         }
     }
 }
@@ -260,29 +285,47 @@ internal fun LyricsLines(
     val followStateSnapshot = rememberUpdatedState(followState)
     val followStateCallback = rememberUpdatedState(onFollowStateChange)
     val activeIndexState = rememberUpdatedState(state.activeIndex)
-    val displayFollowState = rememberUpdatedState(state.display.follow)
     var suppressCenteringForIndex by remember { mutableStateOf<Int?>(null) }
-    val nestedScrollConnection = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                // 用户输入本身就足以区分程序化跟随；动画中拖动也必须立刻暂停。
-                val origin =
-                    if (source == NestedScrollSource.UserInput) {
-                        LyricsScrollOrigin.USER
-                    } else {
-                        LyricsScrollOrigin.PROGRAMMATIC
-                    }
-                val current = followStateSnapshot.value
-                val next = current.onScrollStarted(origin)
-                if (next != current) followStateCallback.value(next)
-                return Offset.Zero
-            }
+    fun currentLineInFollowBand(): Boolean {
+        val layout = listState.layoutInfo
+        val line =
+            layout.visibleItemsInfo.firstOrNull { it.index == activeIndexState.value }
+                ?: return false
+        return lyricsLineCanResumeFollow(
+            viewportStart = layout.viewportStartOffset,
+            viewportEnd = layout.viewportEndOffset,
+            itemOffset = line.offset,
+            itemSize = line.size,
+        )
+    }
 
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                val current = followStateSnapshot.value
-                val next = current.onScrollStarted(LyricsScrollOrigin.USER)
-                if (next != current) followStateCallback.value(next)
-                return Velocity.Zero
+    LaunchedEffect(listState, state.display.follow) {
+        if (!state.display.follow) return@LaunchedEffect
+        listState.interactionSource.interactions.collectLatest { interaction ->
+            when (interaction) {
+                is DragInteraction.Start ->
+                    followStateCallback.value(
+                        followStateSnapshot.value.onScrollStarted(LyricsScrollOrigin.USER)
+                    )
+                is DragInteraction.Stop -> {
+                    // 拖动结束后让列表先接手惯性滚动，再检查用户实际停下的位置。
+                    withFrameNanos {}
+                    snapshotFlow { listState.isScrollInProgress }.first { !it }
+                    if (!currentLineInFollowBand()) return@collectLatest
+                    delay(LYRICS_FOLLOW_RESUME_DELAY_MS)
+                    if (listState.isScrollInProgress || !currentLineInFollowBand()) {
+                        return@collectLatest
+                    }
+                    val current = followStateSnapshot.value
+                    val settled =
+                        current.onUserScrollSettled(
+                            displayFollow = true,
+                            activeLineCanResume = true,
+                            elapsedSinceStopMs = LYRICS_FOLLOW_RESUME_DELAY_MS,
+                        )
+                    if (settled != current) followStateCallback.value(settled)
+                }
+                else -> Unit
             }
         }
     }
@@ -322,47 +365,6 @@ internal fun LyricsLines(
             rowHeights[index] = height
             return height
         }
-        // 用户主动拖动 / 惯性后暂停跟随；只有再次开启「跟随滚动」才恢复。
-        LaunchedEffect(state.display.follow) {
-            if (state.display.follow && followStateSnapshot.value.manualPause) {
-                followStateCallback.value(followStateSnapshot.value.copy(manualPause = false))
-            }
-        }
-        LaunchedEffect(
-            listState,
-            state.display.follow,
-            followState.manualPause,
-        ) {
-            if (!state.display.follow || !followState.manualPause) return@LaunchedEffect
-            snapshotFlow { listState.isScrollInProgress }
-                .collectLatest { scrolling ->
-                    if (scrolling) return@collectLatest
-                    delay(LYRICS_FOLLOW_RESUME_DELAY_MS)
-                    if (listState.isScrollInProgress) return@collectLatest
-                    val current = followStateSnapshot.value
-                    if (!current.manualPause) return@collectLatest
-                    val layout = listState.layoutInfo
-                    val activeItem =
-                        layout.visibleItemsInfo.firstOrNull { item ->
-                            item.index == activeIndexState.value
-                        }
-                    val activeLineCanResume =
-                        activeItem != null &&
-                            lyricsLineCanResumeFollow(
-                                viewportStart = layout.viewportStartOffset,
-                                viewportEnd = layout.viewportEndOffset,
-                                itemOffset = activeItem.offset,
-                                itemSize = activeItem.size,
-                            )
-                    val settled =
-                        current.onUserScrollSettled(
-                            displayFollow = displayFollowState.value,
-                            activeLineCanResume = activeLineCanResume,
-                            elapsedSinceStopMs = LYRICS_FOLLOW_RESUME_DELAY_MS,
-                        )
-                    if (settled != current) followStateCallback.value(settled)
-                }
-        }
         LaunchedEffect(
             state.activeIndex,
             state.display,
@@ -386,7 +388,7 @@ internal fun LyricsLines(
         }
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection),
+            modifier = Modifier.fillMaxSize(),
             contentPadding =
                 PaddingValues(
                     start = CinefinSpacing.Space6,

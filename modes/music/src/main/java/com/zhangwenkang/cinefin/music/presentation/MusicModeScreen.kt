@@ -552,9 +552,12 @@ fun MusicModeScreen(
         }
     }
 
-    // 队列被清空（停止播放）时自动收起队列面板与全屏播放页
-    LaunchedEffect(queue) {
-        if (queue == null) {
+    // 重建时队列流可能尚未产出第一份队列，只有已见队列随后被清空才主动收起。
+    var hasSeenQueue by remember { mutableStateOf(queue != null) }
+    LaunchedEffect(queue != null) {
+        if (queue != null) {
+            hasSeenQueue = true
+        } else if (hasSeenQueue) {
             queueSheetOpen = false
             nowPlayingOpen = false
         }
@@ -589,11 +592,12 @@ fun MusicModeScreen(
             pendingOpenNowPlaying = false
         }
     }
-    LaunchedEffect(nowPlayingOpen, state.detail) {
-        onInnerPageOpenChange?.invoke(nowPlayingOpen || state.detail != null)
+    val playerVisible = nowPlayingOpen && queue != null
+    LaunchedEffect(playerVisible, state.detail) {
+        onInnerPageOpenChange?.invoke(playerVisible || state.detail != null)
     }
     // W3-T18：全屏播放页打开时隐藏 App 底栏 / 侧轨；离开覆盖层（含退出音乐页）恢复。
-    LaunchedEffect(nowPlayingOpen) { onFullscreenPlayerOpenChange?.invoke(nowPlayingOpen) }
+    LaunchedEffect(playerVisible) { onFullscreenPlayerOpenChange?.invoke(playerVisible) }
     DisposableEffect(Unit) { onDispose { onFullscreenPlayerOpenChange?.invoke(false) } }
 
     // 系统返回键与左上角返回一致（W3-R3b 缺陷 1）：详情（专辑 / 艺术家 / 歌单）内先回音乐主界面，
@@ -900,7 +904,7 @@ fun MusicModeScreen(
             // M04：全屏播放器从底部纵向进入，收起时向下退出；迷你条同步淡出 / 重现。
             val playerReduceMotion = CinefinMotion.reduceMotion()
             AnimatedVisibility(
-                visible = nowPlayingOpen && currentQueue != null,
+                visible = playerVisible,
                 enter =
                     if (playerReduceMotion) {
                         fadeIn(tween(CinefinMotion.ReducedMotionMillis))

@@ -29,14 +29,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,7 +55,6 @@ import com.zhangwenkang.cinefin.core.presentation.theme.CinefinMotion
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinSpacing
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinType
 import com.zhangwenkang.cinefin.core.presentation.theme.LocalCinefinColors
-import com.zhangwenkang.cinefin.music.R
 import com.zhangwenkang.cinefin.music.data.MusicPlayMode
 import com.zhangwenkang.cinefin.music.data.MusicSong
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsAlignment
@@ -125,12 +123,27 @@ fun MusicNowPlayingScreen(
     }
     val scope = rememberCoroutineScope()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var lyricsEntryToken by rememberSaveable { mutableLongStateOf(0L) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
-    var followState by
-        remember(item.itemId, lyricsEntryToken) {
-            mutableStateOf(LyricsFollowUiState().onPageEntered(lyricsState.display.follow))
+    var songFollow by
+        key(item.itemId) {
+            rememberSaveable(stateSaver = lyricsFollowSaver) {
+                mutableStateOf(LyricsFollowUiState())
+            }
         }
+    var lyricsFollow by
+        key(item.itemId) {
+            rememberSaveable(stateSaver = lyricsFollowSaver) {
+                mutableStateOf(LyricsFollowUiState())
+            }
+        }
+    fun updateFollow(tab: NowPlayingTab, state: LyricsFollowUiState) {
+        when (tab) {
+            NowPlayingTab.SONGS -> songFollow = state
+            NowPlayingTab.LYRICS -> lyricsFollow = state
+        }
+    }
+
+    val activeFollow = if (selectedTab == NowPlayingTab.SONGS) songFollow else lyricsFollow
     val lyricsPageState =
         lyricsState.copy(
             text =
@@ -142,15 +155,12 @@ fun MusicNowPlayingScreen(
     val currentMs = if (isRestored) item.playbackPosition else positionMs
     var dragValue by remember(item.itemId) { mutableStateOf<Float?>(null) }
 
-    LaunchedEffect(selectedTab, landscape) {
-        if (!landscape && selectedTab == NowPlayingTab.LYRICS) lyricsEntryToken += 1L
-    }
-    val fullLyrics: @Composable () -> Unit = {
+    val fullLyrics: @Composable (NowPlayingTab, LyricsFollowUiState) -> Unit = { tab, follow ->
         key(item.itemId) {
             MusicLyricsPage(
                 state = lyricsPageState,
-                followState = followState,
-                onFollowStateChange = { followState = it },
+                followState = follow,
+                onFollowStateChange = { updateFollow(tab, it) },
                 onLineClick = onSeekLyricLine,
             )
         }
@@ -175,12 +185,10 @@ fun MusicNowPlayingScreen(
             NowPlayingTopBar(
                 selectedTab = selectedTab,
                 meta = meta,
-                lyricsOverlayEnabled = lyricsOverlayEnabled,
                 onSelectTab = ::selectTab,
                 onClose = onClose,
                 onOpenLyricsSettings = { settingsOpen = true },
                 onToggleFavorite = onToggleFavorite,
-                onToggleLyricsOverlay = onToggleLyricsOverlay,
                 onOpenEffects = onOpenEffects,
                 onOpenSleepTimer = onOpenSleepTimer,
             )
@@ -192,13 +200,18 @@ fun MusicNowPlayingScreen(
                     NowPlayingTab.SONGS ->
                         SongTabContent(
                             queue = queue,
-                            lyricsState = lyricsState,
+                            lyricsState = lyricsPageState,
                             meta = meta,
                             onOpenArtist = onOpenArtist,
                             onOpenLyrics = { selectTab(NowPlayingTab.LYRICS) },
-                            landscapeLyrics = if (landscape) fullLyrics else null,
+                            landscapeLyrics =
+                                if (landscape) {
+                                    { fullLyrics(NowPlayingTab.SONGS, songFollow) }
+                                } else {
+                                    null
+                                },
                         )
-                    NowPlayingTab.LYRICS -> fullLyrics()
+                    NowPlayingTab.LYRICS -> fullLyrics(NowPlayingTab.LYRICS, lyricsFollow)
                 }
             }
             SharedPlaybackControls(
@@ -226,14 +239,20 @@ fun MusicNowPlayingScreen(
         if (settingsOpen) {
             LyricsDisplaySettingsSheet(
                 state = lyricsPageState,
-                followPausedByUser = followState.manualPause,
+                followPausedByUser = lyricsPageState.display.follow && activeFollow.manualPause,
+                lyricsOverlayEnabled = lyricsOverlayEnabled,
+                onToggleLyricsOverlay = onToggleLyricsOverlay,
                 onDismiss = { settingsOpen = false },
                 onSelectLanguage = onSelectLyricsLanguage,
                 onToggleBilingual = onToggleLyricsBilingual,
-                onToggleFollow = onToggleLyricsFollow,
+                onToggleFollow = {
+                    if (!lyricsPageState.display.follow) {
+                        updateFollow(selectedTab, activeFollow.copy(manualPause = false))
+                    }
+                    onToggleLyricsFollow()
+                },
                 onContinueFollow = {
-                    followState = followState.copy(manualPause = false)
-                    if (!lyricsPageState.display.follow) onToggleLyricsFollow()
+                    updateFollow(selectedTab, activeFollow.copy(manualPause = false))
                 },
                 onSelectFontScale = onSelectLyricsFontScale,
                 onSelectLineSpacing = onSelectLyricsLineSpacing,
@@ -243,16 +262,20 @@ fun MusicNowPlayingScreen(
     }
 }
 
+private val lyricsFollowSaver =
+    Saver<LyricsFollowUiState, Boolean>(
+        save = { it.manualPause },
+        restore = { LyricsFollowUiState(manualPause = it) },
+    )
+
 @Composable
 private fun NowPlayingTopBar(
     selectedTab: NowPlayingTab,
     meta: MusicSong?,
-    lyricsOverlayEnabled: Boolean,
     onSelectTab: (NowPlayingTab) -> Unit,
     onClose: () -> Unit,
     onOpenLyricsSettings: () -> Unit,
     onToggleFavorite: (MusicSong) -> Unit,
-    onToggleLyricsOverlay: () -> Unit,
     onOpenEffects: () -> Unit,
     onOpenSleepTimer: () -> Unit,
 ) {
@@ -263,7 +286,7 @@ private fun NowPlayingTopBar(
                 .padding(horizontal = CinefinSpacing.Space2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(modifier = Modifier.width(96.dp)) {
+        Box(modifier = Modifier.width(48.dp)) {
             PlayerIconButton(onClick = onClose) { tint ->
                 Icon(
                     painter = painterResource(CoreR.drawable.ic_chevron_down),
@@ -276,22 +299,15 @@ private fun NowPlayingTopBar(
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
             NowPlayingTabBar(selectedTab = selectedTab, onSelectTab = onSelectTab)
         }
-        PlayerIconButton(onClick = onOpenLyricsSettings) { tint ->
-            Icon(
-                painter = painterResource(R.drawable.ic_music_lyrics_settings),
-                contentDescription = "歌词显示设置",
-                tint = tint,
-                modifier = Modifier.size(24.dp),
+        Box(modifier = Modifier.width(48.dp), contentAlignment = Alignment.CenterEnd) {
+            PlayerContextMenu(
+                meta = meta,
+                onToggleFavorite = onToggleFavorite,
+                onOpenLyricsSettings = onOpenLyricsSettings,
+                onOpenSleepTimer = onOpenSleepTimer,
+                onOpenEffects = onOpenEffects,
             )
         }
-        PlayerContextMenu(
-            meta = meta,
-            lyricsOverlayEnabled = lyricsOverlayEnabled,
-            onToggleFavorite = onToggleFavorite,
-            onToggleLyricsOverlay = onToggleLyricsOverlay,
-            onOpenSleepTimer = onOpenSleepTimer,
-            onOpenEffects = onOpenEffects,
-        )
     }
 }
 
@@ -349,18 +365,27 @@ private fun SongTabContent(
                 .padding(horizontal = CinefinSpacing.Space5, vertical = CinefinSpacing.Space2)
     ) {
         val layout = playerLayoutMode(maxWidth, maxHeight)
-        if (layout == PlayerLayoutMode.Regular && landscapeLyrics == null) {
+        if (landscapeLyrics == null) {
             Column(
                 modifier =
                     Modifier.align(Alignment.TopCenter)
                         .widthIn(max = NOW_PLAYING_PORTRAIT_CONTENT_MAX)
                         .fillMaxSize()
             ) {
-                TrackTitles(item = item, meta = meta, compact = false, onOpenArtist = onOpenArtist)
+                TrackTitles(
+                    item = item,
+                    meta = meta,
+                    compact = false,
+                    onOpenArtist = onOpenArtist,
+                    centered = true,
+                )
                 Spacer(modifier = Modifier.height(CinefinSpacing.Space2))
                 BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     val cover = minOf(maxWidth, maxHeight * 0.76f, NOW_PLAYING_REGULAR_COVER_MAX)
-                    Column(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         TrackCover(
                             item = item,
                             index = queue.currentIndex,
@@ -410,17 +435,7 @@ private fun SongTabContent(
                         )
                     }
                 }
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    if (landscapeLyrics != null) {
-                        landscapeLyrics()
-                    } else {
-                        LyricsPreview(
-                            state = lyricsState,
-                            modifier = Modifier.fillMaxSize(),
-                            onOpenLyrics = onOpenLyrics,
-                        )
-                    }
-                }
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) { landscapeLyrics() }
             }
         }
     }

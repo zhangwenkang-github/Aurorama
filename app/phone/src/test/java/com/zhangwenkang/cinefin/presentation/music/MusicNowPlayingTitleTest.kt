@@ -2,15 +2,21 @@ package com.zhangwenkang.cinefin.presentation.music
 
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -19,6 +25,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.text.TextLayoutResult
@@ -27,7 +34,9 @@ import androidx.compose.ui.unit.Density
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinTheme
 import com.zhangwenkang.cinefin.music.data.MusicPlayMode
 import com.zhangwenkang.cinefin.music.data.MusicSong
+import com.zhangwenkang.cinefin.music.data.lyrics.LyricsAlignment
 import com.zhangwenkang.cinefin.music.data.lyrics.LyricsRow
+import com.zhangwenkang.cinefin.music.data.lyrics.LyricsTextSettings
 import com.zhangwenkang.cinefin.music.presentation.MusicModeViewModel
 import com.zhangwenkang.cinefin.music.presentation.MusicNowPlayingScreen
 import com.zhangwenkang.cinefin.player.core.domain.models.MusicQueue
@@ -97,7 +106,8 @@ class MusicNowPlayingTitleTest {
         compose.onNodeWithText("原文 25").performClick()
         assertEquals(listOf(25_000L), seeks)
         compose.onNodeWithText("横屏歌曲").assertIsDisplayed()
-        compose.onNodeWithContentDescription("歌词显示设置").performClick()
+        compose.onNodeWithContentDescription("上下文菜单").performClick()
+        compose.onNodeWithText("歌词显示设置").performClick()
         compose.onNodeWithText("显示设置").assertIsDisplayed()
     }
 
@@ -114,13 +124,13 @@ class MusicNowPlayingTitleTest {
 
         compose.onNodeWithContentDescription("歌词预览，打开歌词").performClick()
 
-        compose.onNodeWithContentDescription("歌词显示设置").assertIsDisplayed()
+        compose.onNodeWithText("歌词").assertIsSelected()
         compose.onNodeWithContentDescription("播放队列").assertIsDisplayed()
         compose.onNodeWithContentDescription("上一曲").assertIsDisplayed()
     }
 
     @Test
-    fun `song preview stays left aligned and lyrics page defaults to center`() {
+    fun `song preview and lyrics page honor explicit center alignment`() {
         val lyric = "潮汐之后的第一句"
         setNowPlaying(
             title = "Alignment",
@@ -128,6 +138,7 @@ class MusicNowPlayingTitleTest {
                 MusicModeViewModel.LyricsUiState(
                     rows = listOf(LyricsRow(startMs = 0L, mainText = lyric)),
                     activeIndex = 0,
+                    text = LyricsTextSettings(alignment = LyricsAlignment.CENTER),
                 ),
         )
 
@@ -141,44 +152,36 @@ class MusicNowPlayingTitleTest {
             return layouts.single().layoutInput.style.textAlign
         }
 
-        assertEquals(TextAlign.Start, currentAlignment())
+        assertEquals(TextAlign.Center, currentAlignment())
         compose.onNodeWithContentDescription("歌词预览，打开歌词").performClick()
         assertEquals(TextAlign.Center, currentAlignment())
     }
 
     @Test
-    fun `collapse and lyrics settings share the top bar with the tabs and menu`() {
-        setNowPlaying(title = "Toolbar")
-
-        val close =
-            compose
-                .onNodeWithContentDescription("收起播放器")
-                .assertIsDisplayed()
-                .fetchSemanticsNode()
-                .boundsInRoot
-        val songs =
-            compose.onNodeWithText("歌曲").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val settings =
-            compose
-                .onNodeWithContentDescription("歌词显示设置")
-                .assertIsDisplayed()
-                .fetchSemanticsNode()
-                .boundsInRoot
-        val menu =
-            compose
-                .onNodeWithContentDescription("上下文菜单")
-                .assertIsDisplayed()
-                .fetchSemanticsNode()
-                .boundsInRoot
-
-        assertTrue(close.center.x < songs.center.x)
-        assertTrue(songs.center.x < settings.center.x)
-        assertTrue(settings.center.x < menu.center.x)
-        assertTrue(settings.center.y in close.top..close.bottom)
-        assertTrue(settings.center.y in menu.top..menu.bottom)
-
-        compose.onNodeWithContentDescription("歌词显示设置").performClick()
+    fun `desktop display switch lives in lyrics settings opened from the menu`() {
+        var toggles = 0
+        setNowPlaying(title = "Toolbar", onToggleLyricsOverlay = { toggles++ })
+        compose.onNodeWithContentDescription("歌词显示设置").assertDoesNotExist()
+        compose.onNodeWithContentDescription("上下文菜单").performClick()
+        compose.onNodeWithText("桌面歌词").assertDoesNotExist()
+        compose.onNodeWithText("歌词显示设置").performClick()
         compose.onNodeWithText("显示设置").assertIsDisplayed()
+        compose.onNodeWithText("桌面显示").assertIsOff().performClick()
+        assertEquals(1, toggles)
+    }
+
+    @Test
+    fun `portrait song title artist and album form a centered block`() {
+        val title = "Centered title"
+        setNowPlaying(title = title)
+
+        val progress = compose.onNodeWithContentDescription("播放进度").fetchSemanticsNode()
+        val titleBounds = compose.onNodeWithText(title).fetchSemanticsNode().boundsInRoot
+        val artistBounds = compose.onNodeWithText(ARTIST).fetchSemanticsNode().boundsInRoot
+        val albumBounds = compose.onNodeWithText(ALBUM).fetchSemanticsNode().boundsInRoot
+        val centerX = progress.boundsInRoot.center.x
+        assertEquals(centerX, titleBounds.center.x, 2f)
+        assertEquals(centerX, (artistBounds.left + albumBounds.right) / 2f, 2f)
     }
 
     @Test
@@ -229,7 +232,7 @@ class MusicNowPlayingTitleTest {
             .performTouchInput { swipeLeft() }
         compose.waitForIdle()
 
-        compose.onNodeWithContentDescription("歌词显示设置").assertIsDisplayed()
+        compose.onNodeWithText("歌词").assertIsSelected()
         compose.onNodeWithContentDescription("播放队列").assertIsDisplayed()
         compose
             .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
@@ -362,6 +365,72 @@ class MusicNowPlayingTitleTest {
         }
     }
 
+    @Test
+    fun `manual lyrics position and selected tab survive state restoration`() {
+        val restoration = StateRestorationTester(compose)
+        setNowPlaying(
+            title = "Restoration",
+            lyricsState = scrollingLyrics(),
+            setContent = restoration::setContent,
+        )
+        compose.onNodeWithText("歌词").performClick()
+        val list =
+            compose.onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+            )
+        val active = compose.onNodeWithText("原文 20", useUnmergedTree = true)
+        active.assertIsDisplayed()
+        list.performTouchInput {
+            swipe(
+                start = Offset(center.x, height * 0.8f),
+                end = Offset(center.x, height * 0.15f),
+                durationMillis = 420,
+            )
+        }
+        active.assertIsNotDisplayed()
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("歌词").assertIsSelected()
+        active.assertIsNotDisplayed()
+        compose.onNodeWithContentDescription("上下文菜单").performClick()
+        compose.onNodeWithText("歌词显示设置").performClick()
+        compose.onNodeWithText("继续跟随").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
+    fun `landscape song suspends on drag and resumes after a user drags near the current line`() {
+        setNowPlaying(title = "Follow", lyricsState = scrollingLyrics())
+        val list =
+            compose.onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+            )
+        val active = compose.onNodeWithText("原文 20", useUnmergedTree = true)
+        val initialY = active.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center.y
+        list.performTouchInput {
+            swipe(
+                start = Offset(center.x, height * 0.8f),
+                end = Offset(center.x, height * 0.15f),
+                durationMillis = 420,
+            )
+        }
+        active.assertIsNotDisplayed()
+        list.performScrollToIndex(20)
+        list.performTouchInput {
+            swipe(start = center, end = center + Offset(0f, -24f), durationMillis = 500)
+        }
+        compose.mainClock.advanceTimeBy(1000L)
+        val resumedY = active.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center.y
+        compose.onNodeWithText("歌曲").assertIsSelected()
+        assertEquals(initialY, resumedY, 2f)
+    }
+
+    private fun scrollingLyrics() =
+        MusicModeViewModel.LyricsUiState(
+            rows = List(100) { LyricsRow(it * 1000L, "原文 $it") },
+            activeIndex = 20,
+        )
+
     private fun setNowPlaying(
         title: String,
         onMeasured: (widthDp: Float, heightDp: Float, fontScale: Float) -> Unit = { _, _, _ -> },
@@ -373,13 +442,15 @@ class MusicNowPlayingTitleTest {
         onOpenEffects: () -> Unit = {},
         onOpenQueue: () -> Unit = {},
         onSeekLyricLine: (Long) -> Unit = {},
+        onToggleLyricsOverlay: () -> Unit = {},
         lyricsState: MusicModeViewModel.LyricsUiState = MusicModeViewModel.LyricsUiState(),
+        setContent: (@Composable () -> Unit) -> Unit = { compose.setContent(it) },
     ) {
         val itemId = UUID(0L, 1L)
         val track = PlayerItem(title, itemId, "track", 0L)
         val song = MusicSong(itemId, title, ALBUM, ARTIST, null, 10_000_000L, null)
 
-        compose.setContent {
+        setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(
                 LocalDensity provides Density(density.density, fontScale = 1.3f)
@@ -406,7 +477,7 @@ class MusicNowPlayingTitleTest {
                             onNext = onNext,
                             onSeek = {},
                             onCyclePlayMode = onCyclePlayMode,
-                            onToggleLyricsOverlay = {},
+                            onToggleLyricsOverlay = onToggleLyricsOverlay,
                             onOpenEffects = onOpenEffects,
                             onOpenQueue = onOpenQueue,
                             onOpenSleepTimer = {},

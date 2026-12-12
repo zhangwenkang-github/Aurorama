@@ -30,7 +30,7 @@ class MusicNowPlayingActionsRulesTest {
             listOf(
                 NowPlayingMenuAction.FAVORITE,
                 NowPlayingMenuAction.EFFECTS,
-                NowPlayingMenuAction.LYRIC_OVERLAY,
+                NowPlayingMenuAction.LYRICS_SETTINGS,
                 NowPlayingMenuAction.SLEEP_TIMER,
             ),
             actions,
@@ -44,7 +44,7 @@ class MusicNowPlayingActionsRulesTest {
         assertEquals(
             listOf(
                 NowPlayingMenuAction.EFFECTS,
-                NowPlayingMenuAction.LYRIC_OVERLAY,
+                NowPlayingMenuAction.LYRICS_SETTINGS,
                 NowPlayingMenuAction.SLEEP_TIMER,
             ),
             actions,

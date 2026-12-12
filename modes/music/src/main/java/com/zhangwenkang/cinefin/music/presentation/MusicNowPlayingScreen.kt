@@ -97,15 +97,14 @@ import kotlinx.coroutines.delay
 /**
  * 全屏播放页工具栏右侧「上下文菜单 ⋮」（W3-T18 · §4.5 单入口原则）。
  *
- * 收纳五键之外的功能：收藏 / 音效 / 桌面歌词 / 睡眠定时。分享占位按设计定稿 **不做**；菜单容器沿用音乐页既有 DropdownMenu
+ * 收纳五键之外的功能：收藏 / 音效 / 歌词显示设置 / 睡眠定时。分享占位按设计定稿 **不做**；菜单容器沿用音乐页既有 DropdownMenu
  * 口径（`surfaceContainerHighest` + `Card` 圆角 + 无阴影）。
  */
 @Composable
 internal fun PlayerContextMenu(
     meta: MusicSong?,
-    lyricsOverlayEnabled: Boolean,
     onToggleFavorite: (MusicSong) -> Unit,
-    onToggleLyricsOverlay: () -> Unit,
+    onOpenLyricsSettings: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenEffects: () -> Unit = {},
 ) {
@@ -146,13 +145,13 @@ internal fun PlayerContextMenu(
                                 onOpenEffects()
                             },
                         )
-                    NowPlayingMenuAction.LYRIC_OVERLAY ->
+                    NowPlayingMenuAction.LYRICS_SETTINGS ->
                         PlayerContextMenuItem(
-                            icon = CoreR.drawable.ic_smartphone,
-                            label = if (lyricsOverlayEnabled) "关闭桌面歌词" else "桌面歌词",
+                            icon = R.drawable.ic_music_lyrics_settings,
+                            label = "歌词显示设置",
                             onClick = {
                                 expanded = false
-                                onToggleLyricsOverlay()
+                                onOpenLyricsSettings()
                             },
                         )
                     NowPlayingMenuAction.SLEEP_TIMER ->
@@ -302,6 +301,7 @@ internal fun TrackTitles(
     meta: MusicSong?,
     compact: Boolean,
     onOpenArtist: ((String) -> Unit)? = null,
+    centered: Boolean = false,
 ) {
     val reduceMotion = CinefinMotion.reduceMotion()
     val slidePx = with(LocalDensity.current) { MusicTitleSlideDp.dp.roundToPx() }
@@ -329,8 +329,15 @@ internal fun TrackTitles(
         },
         label = "musicTitleChange",
     ) { title ->
-        Column(horizontalAlignment = Alignment.Start) {
-            TrackTitleText(key = title, compact = compact, onOpenArtist = onOpenArtist)
+        Column(
+            horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start
+        ) {
+            TrackTitleText(
+                key = title,
+                compact = compact,
+                onOpenArtist = onOpenArtist,
+                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+            )
         }
     }
 }
@@ -340,6 +347,7 @@ private fun TrackTitleText(
     key: MusicTitleKey,
     compact: Boolean,
     onOpenArtist: ((String) -> Unit)?,
+    textAlign: TextAlign,
 ) {
     val colors = LocalCinefinColors.current
     val reduceMotion = CinefinMotion.reduceMotion()
@@ -365,7 +373,7 @@ private fun TrackTitleText(
         color = colors.onSurface,
         maxLines = if (compact) 1 else 2,
         overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Start,
+        textAlign = textAlign,
     )
     if (compact) {
         val subtitle = listOfNotNull(key.artist, key.album).distinct().joinToString(" · ")
@@ -377,7 +385,7 @@ private fun TrackTitleText(
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Start,
+                textAlign = textAlign,
                 modifier = Modifier.graphicsLayer { alpha = subtitleAlpha },
             )
         }
@@ -387,7 +395,12 @@ private fun TrackTitleText(
         Spacer(modifier = Modifier.height(CinefinSpacing.Space1))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space1),
+            horizontalArrangement =
+                Arrangement.spacedBy(
+                    CinefinSpacing.Space1,
+                    if (textAlign == TextAlign.Center) Alignment.CenterHorizontally
+                    else Alignment.Start,
+                ),
             // W3-T18 · §4.5：整行占满可用宽，两段文字各分权重并省略，长标题不再重叠。
             modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = subtitleAlpha },
         ) {
@@ -439,7 +452,7 @@ private fun TrackTitleText(
             style = CinefinType.MonoDataSmall,
             color = colors.onSurfaceVariant,
             maxLines = 1,
-            textAlign = TextAlign.Start,
+            textAlign = textAlign,
             modifier = Modifier.graphicsLayer { alpha = subtitleAlpha },
         )
     }

@@ -26,13 +26,13 @@ internal fun nowPlayingControlActions(): List<NowPlayingControlAction> =
 internal enum class NowPlayingMenuAction {
     FAVORITE,
     EFFECTS,
-    LYRIC_OVERLAY,
+    LYRICS_SETTINGS,
     SLEEP_TIMER,
 }
 
 internal fun nowPlayingMenuActions(hasSongMeta: Boolean): List<NowPlayingMenuAction> = buildList {
     if (hasSongMeta) add(NowPlayingMenuAction.FAVORITE)
     add(NowPlayingMenuAction.EFFECTS)
-    add(NowPlayingMenuAction.LYRIC_OVERLAY)
+    add(NowPlayingMenuAction.LYRICS_SETTINGS)
     add(NowPlayingMenuAction.SLEEP_TIMER)
 }

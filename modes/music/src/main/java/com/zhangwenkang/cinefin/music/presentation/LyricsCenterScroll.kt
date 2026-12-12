@@ -39,7 +39,7 @@ internal fun LyricsFollowUiState.onPageEntered(displayFollow: Boolean): LyricsFo
     )
 
 internal fun LyricsFollowUiState.onScrollStarted(origin: LyricsScrollOrigin): LyricsFollowUiState =
-    if (origin == LyricsScrollOrigin.USER && !manualPause) {
+    if (origin == LyricsScrollOrigin.USER) {
         copy(
             manualPause = true,
             userScrollGeneration = userScrollGeneration + 1L,
