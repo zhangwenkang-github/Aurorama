@@ -46,16 +46,22 @@ internal suspend fun pushQueuedUserData(
     mirrored: suspend (UUID) -> Boolean,
     push: suspend (FindroidUserDataDto, UpdateUserItemDataDto) -> Unit,
     clear: suspend (UUID) -> Unit,
+    canSync: () -> Boolean = { true },
 ) {
     for (itemId in itemIds) {
+        if (!canSync()) return
         val userData = loadQueued(itemId) ?: continue
         try {
-            push(userData, queuedUserDataUpdateDto(userData, mirrored(itemId)))
+            val data = queuedUserDataUpdateDto(userData, mirrored(itemId))
+            // 查询本地镜像可能挂起，此时用户可以切入离线模式。
+            if (!canSync()) return
+            push(userData, data)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
             continue
         }
+        if (!canSync()) return
         clear(itemId)
     }
 }

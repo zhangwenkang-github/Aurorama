@@ -22,7 +22,11 @@ constructor(
     val appPreferences: AppPreferences,
 ) : CoroutineWorker(context, workerParams) {
 
+    private fun canSync(): Boolean = !appPreferences.getValue(appPreferences.offlineMode)
+
     override suspend fun doWork(): Result {
+        // 系统联网不代表应用允许同步。返回在线时由 Application 重新调度，离线不轮询。
+        if (!canSync()) return Result.success()
         val jellyfinApi =
             JellyfinApi(
                 androidContext = context.applicationContext,
@@ -41,6 +45,7 @@ constructor(
                     it.id == server.currentServerAddressId
                 } ?: continue
             for (user in serverWithAddressesAndUsers.users) {
+                if (!canSync()) return Result.success()
                 jellyfinApi.apply {
                     api.update(baseUrl = serverAddress.address, accessToken = user.accessToken)
                     userId = user.id
@@ -73,6 +78,7 @@ constructor(
     ) {
         pushQueuedUserData(
             itemIds = itemIds,
+            canSync = ::canSync,
             loadQueued = { itemId -> database.getUserDataToBeSynced(user.id, itemId) },
             mirrored = { itemId -> database.hasUserDataMirror(itemId) },
             push = { userData, data ->

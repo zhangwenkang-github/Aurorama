@@ -1,6 +1,7 @@
 package com.zhangwenkang.cinefin
 
 import android.app.Application
+import android.content.SharedPreferences
 import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.hilt.work.HiltWorkerFactory
@@ -47,7 +48,6 @@ import com.zhangwenkang.cinefin.utils.DownloadDeleteTraceRuntime
 import com.zhangwenkang.cinefin.utils.Downloader
 import com.zhangwenkang.cinefin.work.MpvCleanupWorker
 import com.zhangwenkang.cinefin.work.ReaderProgressSyncWorker
-import com.zhangwenkang.cinefin.work.SyncWorker
 import com.zhangwenkang.cinefin.work.WorkManagerUserDataSyncScheduler
 import dagger.Lazy
 import dagger.Module
@@ -97,6 +97,17 @@ class BaseApplication : Application(), Configuration.Provider, SingletonImageLoa
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
+    // SharedPreferences 弱引用监听器，持有到进程结束。复用冷启动的唯一任务。
+    private val syncOnReconnect = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (
+            key == appPreferences.offlineMode.backendName &&
+                !appPreferences.getValue(appPreferences.offlineMode) &&
+                !appPreferences.getValue(appPreferences.currentServer).isNullOrBlank()
+        ) {
+            WorkManagerUserDataSyncScheduler(WorkManager.getInstance(this)).schedule()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
 
@@ -125,6 +136,7 @@ class BaseApplication : Application(), Configuration.Provider, SingletonImageLoa
         }
 
         val workManager = WorkManager.getInstance(applicationContext)
+        appPreferences.sharedPreferences.registerOnSharedPreferenceChangeListener(syncOnReconnect)
 
         CoroutineScope(Dispatchers.IO).launch {
             val snapshot = identityStartupProjector.hydrate()
@@ -132,10 +144,10 @@ class BaseApplication : Application(), Configuration.Provider, SingletonImageLoa
                 snapshot.status == IdentityStateStatus.READY &&
                     !snapshot.selection.serverId.isNullOrBlank()
             ) {
-                scheduleUserDataSync(workManager)
                 scheduleReaderProgressSync(workManager)
                 // W8-T2：启动恢复会话后拉一次当前用户 UserPolicy（删除 / 元数据入口的前置门控）。
                 if (!snapshot.selection.offlineMode) {
+                    WorkManagerUserDataSyncScheduler(workManager).schedule()
                     runCatching { userPolicyStore.refresh() }
                         .onFailure { Timber.w(it, "UserPolicy 拉取失败") }
                 }
@@ -213,20 +225,6 @@ class BaseApplication : Application(), Configuration.Provider, SingletonImageLoa
             }
             .crossfade(true)
             .build()
-    }
-
-    private fun scheduleUserDataSync(workManager: WorkManager) {
-        val constraints =
-            Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-
-        val syncWorkRequest =
-            OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(constraints).build()
-
-        workManager.enqueueUniqueWork(
-            uniqueWorkName = WorkManagerUserDataSyncScheduler.SYNC_USER_DATA_WORK_NAME,
-            existingWorkPolicy = ExistingWorkPolicy.KEEP,
-            request = syncWorkRequest,
-        )
     }
 
     private fun scheduleMpvCleanup(workManager: WorkManager) {

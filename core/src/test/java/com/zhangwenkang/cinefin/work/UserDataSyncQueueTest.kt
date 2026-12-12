@@ -131,6 +131,61 @@ class UserDataSyncQueueTest {
         assertTrue(store.load(SHOW_ID) != null)
     }
 
+    @Test
+    fun offlineAndMidLookupSwitchKeepProgressQueuedForReconnect() = runBlocking {
+        var online = false
+        var reads = 0
+        val store = FakeQueue(AUDIO_ID)
+        val pushed = mutableListOf<Long?>()
+
+        suspend fun sync(switchDuringLookup: Boolean = false) {
+            pushQueuedUserData(
+                itemIds = listOf(AUDIO_ID),
+                loadQueued = {
+                    reads++
+                    store.load(it)
+                },
+                mirrored = {
+                    if (switchDuringLookup) online = false
+                    true
+                },
+                push = { _, data -> pushed += data.playbackPositionTicks },
+                clear = store::clear,
+                canSync = { online },
+            )
+        }
+        sync()
+        assertEquals(0, reads)
+        online = true
+        sync(switchDuringLookup = true)
+        assertTrue(pushed.isEmpty())
+        assertTrue(store.cleared.isEmpty())
+        online = true
+        sync()
+        assertEquals(listOf(PLAYBACK_TICKS), pushed)
+        assertEquals(setOf(AUDIO_ID), store.cleared)
+    }
+
+    @Test
+    fun switchDuringUploadDoesNotClearPendingOfflineEdits() = runBlocking {
+        val store = FakeQueue(AUDIO_ID, MOVIE_ID)
+        var online = true
+        val pushed = mutableListOf<UUID>()
+        pushQueuedUserData(
+            itemIds = listOf(AUDIO_ID, MOVIE_ID),
+            loadQueued = store::load,
+            mirrored = { true },
+            push = { row, _ ->
+                pushed += row.itemId
+                online = false
+            },
+            clear = store::clear,
+            canSync = { online },
+        )
+        assertEquals(listOf(AUDIO_ID), pushed)
+        assertTrue(store.cleared.isEmpty())
+    }
+
     private class FakeQueue(vararg initial: UUID) {
         private val rows = initial.associateWith { userData(it) }.toMutableMap()
         val cleared = mutableSetOf<UUID>()
