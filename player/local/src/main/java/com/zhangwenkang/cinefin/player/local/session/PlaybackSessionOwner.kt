@@ -5,11 +5,13 @@ import com.zhangwenkang.cinefin.player.core.domain.models.PlayerMediaInfo
 import com.zhangwenkang.cinefin.player.local.domain.PlaybackQueueEntry
 import com.zhangwenkang.cinefin.player.local.domain.PlaybackRequestToken
 import com.zhangwenkang.cinefin.player.local.domain.PlaybackSnapshotState
+import com.zhangwenkang.cinefin.player.local.domain.SeekMediaIdentity
 import com.zhangwenkang.cinefin.player.local.domain.acceptCurrentStreamSnapshot
 import com.zhangwenkang.cinefin.player.local.domain.advanceCurrentStreamRequest
 import com.zhangwenkang.cinefin.player.local.domain.beginPlaybackRequest
 import com.zhangwenkang.cinefin.player.local.domain.bindSourceSnapshot
 import com.zhangwenkang.cinefin.player.local.presentation.PlaybackSessionState
+import com.zhangwenkang.cinefin.player.local.presentation.playbackSessionKeyFor
 import java.util.UUID
 
 /**
@@ -82,10 +84,24 @@ internal class PlaybackSessionOwner(private val onSnapshotsChanged: () -> Unit) 
     }
 
     /** 切轨 / 内核轨道集变化：保留 source，只清旧 current 并让旧异步结果失效。 */
-    fun advanceCurrentStreamGeneration(): PlaybackRequestToken? {
+    fun advanceCurrentStreamGeneration(
+        retainPositionFor: SeekMediaIdentity? = null
+    ): PlaybackRequestToken? {
         val (snapshots, token) = advanceCurrentStreamRequest(playbackSnapshots)
-        playbackSnapshots = snapshots
         if (token == null) return null
+        // Exo 重开时会清空轨道。只把同一片源已确认的位置带到新代次，不继承旧的缓冲、超时或定位请求。
+        if (
+            retainPositionFor != null &&
+                playbackSessionState.key ==
+                    playbackSessionKeyFor(retainPositionFor, playbackSnapshots.generation)
+        ) {
+            playbackSessionState =
+                PlaybackSessionState(
+                    key = playbackSessionKeyFor(retainPositionFor, token.generation),
+                    lastEnginePositionMs = playbackSessionState.lastEnginePositionMs,
+                )
+        }
+        playbackSnapshots = snapshots
         activePlaybackToken = token
         onSnapshotsChanged()
         return token

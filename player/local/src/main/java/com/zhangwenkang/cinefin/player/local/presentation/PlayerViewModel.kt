@@ -1736,7 +1736,11 @@ constructor(
     override fun onTracksChanged(tracks: Tracks) {
         if (!playerAccess.isOpen()) return
         val activePlayer = playerAccess.existingPlayer() ?: return
-        val currentToken = sessionOwner.advanceCurrentStreamGeneration()
+        val retainPositionFor =
+            if (activePlayer is ExoPlayer && tracks.isEmpty && _uiState.value.fileLoaded) {
+                activePlayer.currentMediaItem?.let(::seekMediaIdentityFromItem)
+            } else null
+        val currentToken = sessionOwner.advanceCurrentStreamGeneration(retainPositionFor)
         if (activePlayer !is ExoPlayer) {
             // Refresh mpv subtitle and audio panels, then inject pending sideloads.
             ensureMpvSideloadsInjected(tracks)

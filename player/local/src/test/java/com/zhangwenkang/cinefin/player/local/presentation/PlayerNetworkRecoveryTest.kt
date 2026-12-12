@@ -2,17 +2,20 @@ package com.zhangwenkang.cinefin.player.local.presentation
 
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import com.zhangwenkang.cinefin.player.core.domain.models.PLAYER_EXTRA_MEDIA_SOURCE_ID
 import com.zhangwenkang.cinefin.player.local.domain.SeekRequestCoordinator
 import com.zhangwenkang.cinefin.player.local.mpv.MPVPlayer
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
@@ -76,6 +79,43 @@ class PlayerNetworkRecoveryTest {
         fixture.fail(fatalNetworkError())
         assertEquals(2, fixture.prepares)
         assertNotNull(fixture.viewModel.uiState.value.playerError)
+    }
+
+    @Test
+    fun exoRetryKeepsLastPlayingPositionWhenReopenClearsTracks() {
+        val player = mockk<ExoPlayer>(relaxed = true)
+        val fixture = Session(player, PlayerViewModel.PLAYER_BACKEND_EXOPLAYER)
+        fixture.attachSource("source-a")
+        every { player.currentPosition } returns 18_477L
+        fixture.viewModel.onIsPlayingChanged(true)
+        val generation = fixture.viewModel.uiState.value.playbackRequestGeneration
+
+        fixture.fail(fatalNetworkError())
+        assertEquals(listOf(1 to 18_477L), fixture.seeks)
+        fixture.viewModel.onTracksChanged(Tracks.EMPTY)
+        assertEquals(generation + 1, fixture.viewModel.uiState.value.playbackRequestGeneration)
+        fixture.fail(fatalNetworkError())
+        assertEquals(listOf(1 to 18_477L, 1 to 18_477L), fixture.seeks)
+
+        fixture.fail(fatalNetworkError())
+        assertNotNull(fixture.viewModel.uiState.value.playerError)
+        fixture.viewModel.retryPlayerError()
+        assertEquals(3, fixture.prepares)
+        assertEquals(List(3) { 1 to 18_477L }, fixture.seeks)
+    }
+
+    @Test
+    fun exoRetryCannotTransferPositionToAnotherSourceOfSameEpisode() {
+        val player = mockk<ExoPlayer>(relaxed = true)
+        val fixture = Session(player, PlayerViewModel.PLAYER_BACKEND_EXOPLAYER)
+        fixture.attachSource("source-a")
+        fixture.fail(fatalNetworkError())
+        // The new source can already be visible when the empty track callback arrives.
+        fixture.attachSource("source-b", notifyTransition = false)
+        fixture.viewModel.onTracksChanged(Tracks.EMPTY)
+        fixture.fail(fatalNetworkError())
+        assertEquals(2, fixture.prepares)
+        assertEquals(listOf(1 to 15_000L), fixture.seeks)
     }
 
     @Test
@@ -198,6 +238,25 @@ class PlayerNetworkRecoveryTest {
                     jellyfinApi = mockk(),
                 )
             viewModel.onPlaybackStateChanged(Player.STATE_READY)
+        }
+
+        @Suppress("DEPRECATION")
+        fun attachSource(sourceId: String, notifyTransition: Boolean = true) {
+            val extras = mockk<Bundle>(relaxed = true)
+            every { extras.getParcelable<android.os.Parcelable>(any()) } returns null
+            every { extras.getString(PLAYER_EXTRA_MEDIA_SOURCE_ID) } returns sourceId
+            val item =
+                requireNotNull(player.currentMediaItem)
+                    .buildUpon()
+                    .setMediaMetadata(MediaMetadata.Builder().setExtras(extras).build())
+                    .build()
+            every { player.currentMediaItem } returns item
+            if (notifyTransition) {
+                viewModel.onMediaItemTransition(
+                    item,
+                    Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED,
+                )
+            }
         }
 
         fun fail(error: PlaybackException) {
