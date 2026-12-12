@@ -2,7 +2,17 @@
 
 ## 当前状态
 
-**Android 2.0.7（14）· 分支 `codex/v2.0.7` · 最新源码 `86f59240`。** 已签名并覆盖安装 K60、Pad，两机 SHA-256 一致。横屏已在两台真机复核。发布需用户对本版另行授权，不合并、不推送、不打标签、不建 Release。
+**Android 2.0.7（14）· 分支 `codex/v2.0.7` · 签名源码 `87643b49` · 测试修订 `97a97253`。** 本轮只用 K60，机内 ARM64 SHA-256 与[签名清单](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/87643b49/signed-apk.json)一致。[本地签名 APK](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/87643b49/Aurorama-2.0.7-87643b49-arm64-v8a.apk) 已覆盖安装。K60 已停播并回原账号首页，[临时服务器、监听与 ADB 映射均已清理](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/k60/87643b49-round1/cleanup.json)。Pad 交其他会话使用，未操作，双机音乐验收沿用 `86f59240`。尚无本版发布授权，不合并、不推送、不打标签、不建 Release。
+
+### 断流续播与网格测试 · 2026-12-12
+
+| 范围 | 结论与证据 |
+|---|---|
+| Exo 重开位置 `87643b49` | 已起播的 Exo 清空轨道时，同条目、同片源且旧会话键匹配才保留最后确认位置。旧轨道请求仍失效。修前单测第二次未发定位，修后两次重开及手动重试均定位到第 2 项 18.477 秒，换源不继承。[原因与红绿测试](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/player/README.md) |
+| K60 自动恢复 | 同一 S1:E1 直放，截断 206 正文，首次无 Range 重开延迟 1 秒后回 416 并恢复供流。`86f59240` 两次缓冲位置 18.499 → 14.482 秒，`87643b49` 为 18.441 → 18.441 秒，自动实播 18.445 → 21.447 → 24.442 秒。[修前](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/k60/86f59240-round1/K60-RECOVERY.md) · [修后](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/k60/87643b49-round1/K60-RECOVERY.md) · [同条件位置对照](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/compare.json) |
+| K60 持续断供 | 两次自动重开均收到 416，保留原失败卡。供流恢复后只点一次重试，同集从失败位置 17.521 秒继续到 20.521、23.518、26.524 秒。[断供与恢复记录](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/k60/87643b49-manual/K60-RECOVERY.md) · [点击与推进](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/k60/87643b49-manual/manual-retry-media.txt)。实测依据 HTTP、MediaSession 和集号。历史 Pad N01 慢流归因仍延期。 |
+| 网格合跑 `97a97253` | 原批量下载弹框测试仅记录回调，后续网格首屏分页卡在 Loading。测试宿主在确认和取消后移除弹框并断言消失。未改网格、产品逻辑及超时。原顺序 11/11，手机模块合跑 790/790，六项网格全过。[前后对照](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/grid/SUMMARY.md) · [全量统计](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/97a97253/phone.json)。A6 日用跳动仍等反馈。 |
+| 构建与检查 | `87643b49` [Debug、签名 Release](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/87643b49/build.log)、[播放器 812/812](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/87643b49/player.json) 通过。`97a97253` 只改手机测试，[全仓格式与手机单测](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/97a97253/phone-validation.log)通过。两模块均无跳过。[知识图已更新](F:/Develop/code_data/qa/aurorama-v207/recovery-20261212/graphify-update.log)，5 个未改文件仍有解析警告。 |
 
 **定稿与边界。** 用户确认手机和 Pad 竖屏修订对照图。歌曲页曲名、歌手与专辑、封面居中，双语按居中设置逐行对齐，轻点预览进入独立歌词页。两页共用「⋮ → 歌词显示设置 → 桌面显示」。手滑立即暂停跟随，拖回当前句中部停稳约 300 ms 后恢复，露出边缘、播放自行推进和主动关闭均不恢复。转屏保留同曲、队列、播放状态、页签及浏览位置。用户随后明确批准直接改动独立歌词页，横竖屏均隐藏进度条及已播、总时长，腾出的高度给歌词，保留播放按钮。歌曲页含横屏右栏不变。
 
@@ -19,7 +29,7 @@
 | `9476b4c0`，K60 本机视频夹具 | 同片、非零位置断供，HTTP 416 后修前两次重新开流间隔约 21 秒，修后约 32 ms。持续断供时两次机会用尽会出错，旧包在长断供解除后还能等到下一轮自动重开，新包已显示失败卡，需要单点重试，14.435 → 17.442 → 20.439 秒。若首次重开被拒后即恢复供流，新包约 25 ms 后再开成功，自动从 14.451 播到 35.617 秒。修前后均可能从 18 秒附近回退约 4 秒。[K60 实播对照](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/verification-9398b193/video-fixture/K60-VIDEO-RECOVERY.md) 签名包未提供逐次 fatal 回调，以上为 HTTP 请求时序。上一版 Pad N01 的慢流定位在正文供给或读取阶段，缺边缘或服务端日志，未断言同因或已根治。[历史排查](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/verification-9398b193/playback-investigation.md) |
 | 歌词页 `86f59240`，手机与 Pad 横竖屏 | 四种尺寸方向和大字双语共五项，修前 5 项均检出进度条，修后 5/5 通过。断言无进度控件、无时间、歌词向下扩展、播放按钮不移位且可操作，切回歌曲页恢复进度。只运行新增或更新过的用例。[修前](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/before.xml) · [修后](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/after.xml) |
 
-**最终包 `86f59240`。** K60 与 Pad 机内 ARM64 均为 `e7a620e07e2f787ab2aeacd8963ecfaf26dedc4dcb5eba96cbbf77e24af7d404`。两机竖屏实播、暂停与目检通过，独立歌词页无进度及时间，播放按钮位置与歌曲页完全一致。横屏已在两台真机复核。两机回原账号首页，末次读取均为横屏，K60 已停播，Pad 暂停在 67.080 秒。本次未改系统设置。仅用真机验收，长期设备和子代理规则见 [AGENTS.md](../AGENTS.md)。[签名 APK](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/Aurorama-2.0.7-86f59240-arm64-v8a.apk) · [签名清单](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/signed-apk.json) · [最终真机记录](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/ACCEPTANCE.md) · [Debug、Release、格式及定向测试](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/validate.log) · [知识图更新](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/graphify-update.log)
+**歌词验收包 `86f59240`。** K60 与 Pad 机内 ARM64 均为 `e7a620e07e2f787ab2aeacd8963ecfaf26dedc4dcb5eba96cbbf77e24af7d404`。两机竖屏实播、暂停与目检通过，独立歌词页无进度及时间，播放按钮位置与歌曲页完全一致。横屏已在两台真机复核。两机回原账号首页，末次读取均为横屏，K60 已停播，Pad 暂停在 67.080 秒。本次未改系统设置。仅用真机验收，长期设备和子代理规则见 [AGENTS.md](../AGENTS.md)。[签名 APK](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/Aurorama-2.0.7-86f59240-arm64-v8a.apk) · [签名清单](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/signed-apk.json) · [最终真机记录](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/ACCEPTANCE.md) · [Debug、Release、格式及定向测试](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/validate.log) · [知识图更新](F:/Develop/code_data/qa/aurorama-v207/music-review-20261212/lyrics-timeline/graphify-update.log)
 
 **候选交付记录。** 早期候选 `93e5a21e` 的 A3–A5 按七张获批实拍定稿实施，K60 与 Pad 均已安装候选并返回原账号。A3 每页 12 条，A4 三类具体库搜索只读当前库，A5 已移除已确认的顶栏控件。A6 诊断随包交付，等日用反馈后取日志。下表沿用 A1/A2 原候选证据。[晨验收候选的签名 APK 和内部证据](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/93e5a21e/ACCEPTANCE.md) · [定稿原图和 SHA-256](F:/Develop/code_data/qa/aurorama-v207/A3-A5-20261212/revision-2/approved/manifest.json) · [2.0.7 版本续](#207-版本续)
 
@@ -44,11 +54,11 @@ A1/A2 签名候选 b0bff97d 的 SHA-256 为 `738353da82669964aea7a348625cc52d003
 ```text
 1. 角色与工作区：接手 Aurorama 2.0.7 Android，所有仓库操作在 F:\Develop\codex_data\work_tree\v2.0.7\Aurorama（codex/v2.0.7），先核对 git status 和 HEAD。
 2. 开工读序：该树 AGENTS.md → docs/PROJECT_PLAN.md 当前焦点 → docs/V207_PLAN.md 当前状态 → 共享 Engramory 索引。
-3. 现状：候选源码 86f59240，双机已覆盖安装且哈希匹配。9398b193 已验双机实播、跟随及自然双向旋转。六个网格超时单跑通过，未重跑全量。9476b4c0 修复 Exo 短时独立错误被吞，播放器 810/810。最终包歌词改动 5/5、Debug、签名 Release、全仓格式通过。横屏已在两台真机复核。两机回原账号首页，末次读取均为横屏，K60 已停播，Pad 暂停在 67.080 秒。
-4. 首步：用户没有新指令时只确认接手并等待发布授权。既有证据在 F:\Develop\code_data\qa\aurorama-v207\music-review-20261212。K60 持续断供会用尽重试，续播约回退 4 秒；旧 Pad N01 慢流上游未归因。若用户要求继续排查先看 verification-9398b193/video-fixture/K60-VIDEO-RECOVERY.md。
+3. 现状：签名源码 87643b49 仅覆盖 K60，机内哈希匹配。两次重开保持 18.441 秒，持续断供后一次重试保持 17.521 秒并推进。播放器 812/812、Debug、签名 Release 通过。97a97253 仅改测试，手机全量 790/790、全仓格式通过。双机歌词验收沿用 86f59240。
+4. 首步：按用户新指令继续。证据在 F:\Develop\code_data\qa\aurorama-v207\recovery-20261212。A6 等用户提供设备与发生时间再取滚动日志，旧 Pad N01 慢流归因延期。发布需用户单独授权。
 5. 定稿：见当前状态。横竖屏独立歌词页隐藏整行进度和时间，歌词填满空位，保留播放按钮。歌曲页及横屏右栏不变。
-6. 门禁：按该树 AGENTS.md。只用真机，不用模拟器。设置仅通过界面调整，记原值并复原。生产只读，禁止清数据、卸载、降级。GPT 和 DeepSeek 开关独立，派前查对应开关。用户未授权本次发布，勿合并、推送、打标签或建 Release。
-7. 交接：复用已有证据，按实际新任务更新台账。仅接收交接不再创建接续聊天。
+6. 门禁：按该树 AGENTS.md。只用 K60 8e875894，Pad 已交其他会话，禁止操作。不得用模拟器，禁止清数据、卸载、降级。生产只读。未获发布授权前不合并、不推送、不打标签、不建 Release。
+7. 交接：复用既有证据，按实际任务更新台账与下会话提示词。
 ```
 
 ### Windows 产品图
@@ -105,7 +115,7 @@ A1/A2 签名候选 b0bff97d 的 SHA-256 为 `738353da82669964aea7a348625cc52d003
 
 **海报墙诊断。** 正式包使用 `Android/data/io.github.zhangwenkang.aurorama/files/diagnostics/` 下的 `video-grid-scroll.log` 和 `video-grid-scroll.previous.log`，各 256 KiB，后台写入。记录时间、匿名锚点、索引、偏移、加载状态、手动拖动及恢复请求。用户报告设备和大概发生时间后，使用 ADB 读取两个文件。仅报告诊断就绪；故障修复仍待日用证据。
 
-诊断代码通过 Libre Debug 构建、Libre Release Kotlin 编译和全仓 `ktfmtCheck`。手机端单测合跑 781 项时，六项 `VideoGridReturnJvmTest` 仍呈现旧版已记录的 Compose 超时。该组与新增轮转测试、位置记忆、缓存画面测试单独执行，共 21 项通过。[分组验证](F:/Develop/code_data/qa/aurorama-v207/A6/scroll-journal-focused.log) · [Release 编译](F:/Develop/code_data/qa/aurorama-v207/A6/scroll-journal-release.log) · [旧版超时记录](V205_TASKS.md)
+早期诊断代码通过 Libre Debug 构建、Libre Release Kotlin 编译和全仓 `ktfmtCheck`。手机端单测合跑 781 项时，六项 `VideoGridReturnJvmTest` 曾呈现旧版已记录的 Compose 超时。该组与新增轮转测试、位置记忆、缓存画面测试单独执行，共 21 项通过。[分组验证](F:/Develop/code_data/qa/aurorama-v207/A6/scroll-journal-focused.log) · [Release 编译](F:/Develop/code_data/qa/aurorama-v207/A6/scroll-journal-release.log) · [旧版超时记录](V205_TASKS.md) 合跑超时已在 `97a97253` 修复，见[当前状态](#当前状态)。
 
 ## Windows 范围、复用与架构
 
