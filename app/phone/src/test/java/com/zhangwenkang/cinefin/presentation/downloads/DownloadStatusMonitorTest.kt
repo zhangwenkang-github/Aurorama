@@ -3,6 +3,7 @@ package com.zhangwenkang.cinefin.presentation.downloads
 import com.zhangwenkang.cinefin.presentation.film.components.DownloadBadgeState
 import com.zhangwenkang.cinefin.repository.BookDownloadStatus
 import com.zhangwenkang.cinefin.repository.BookDownloadTask
+import com.zhangwenkang.cinefin.repository.LocalBookFile
 import com.zhangwenkang.cinefin.repository.ReaderRepository
 import com.zhangwenkang.cinefin.utils.DownloadTask
 import com.zhangwenkang.cinefin.utils.DownloadTaskStatus
@@ -106,6 +107,34 @@ class DownloadStatusMonitorTest {
                 monitor.badges.value[itemId]?.state == DownloadBadgeState.FAILED
             }
             assertEquals(2, refreshes.get())
+        } finally {
+            monitor.release()
+        }
+    }
+
+    @Test
+    fun `online badges only reflect current account files and tasks`() = runBlocking {
+        val mine = LocalBookFile(UUID.randomUUID(), 321)
+        val other = LocalBookFile(UUID.randomUUID(), 123)
+        val otherTask = book(UUID.randomUUID(), BookDownloadStatus.FAILED, 1L, 1L)
+        val monitor =
+            DownloadStatusMonitor(
+                downloaderProxy(
+                    MutableSharedFlow(),
+                    MutableStateFlow(emptyList()),
+                    MutableStateFlow(emptySet()),
+                ),
+                readerRepositoryProxy(
+                    books = MutableStateFlow(listOf(otherTask)),
+                    files = listOf(mine, other),
+                    currentFiles = listOf(mine),
+                    currentTasks = { emptyList() },
+                ),
+            )
+        try {
+            monitor.acquire()
+            waitUntil { monitor.badges.value[mine.itemId]?.state == DownloadBadgeState.DOWNLOADED }
+            assertEquals(setOf(mine.itemId), monitor.badges.value.keys)
         } finally {
             monitor.release()
         }
@@ -320,12 +349,17 @@ class DownloadStatusMonitorTest {
         }
 
     private fun readerRepositoryProxy(
-        books: MutableStateFlow<List<BookDownloadTask>>
+        books: MutableStateFlow<List<BookDownloadTask>>,
+        files: List<LocalBookFile> = emptyList(),
+        currentFiles: List<LocalBookFile> = files,
+        currentTasks: () -> List<BookDownloadTask> = { books.value },
     ): ReaderRepository =
         proxy(ReaderRepository::class.java) { method, _ ->
             when (method.name) {
                 "getBookDownloads" -> books
-                "listLocalFiles" -> emptyList<Any>()
+                "listLocalFiles" -> files
+                "listCurrentSourceFiles" -> currentFiles
+                "currentSourceBookTasks" -> currentTasks()
                 else -> defaultValue(method.returnType)
             }
         }

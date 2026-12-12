@@ -112,12 +112,13 @@ data class BookDownloadTask(
         get() = failureReason == "DELETE_SUPERSEDED"
 }
 
-/** 入队结果：新入队 / 已在队列 / 本地已有文件 / 等待旧删除收口。 */
+/** 入队结果，包括本地文件归属冲突与等待旧删除收口。 */
 enum class BookDownloadEnqueueResult {
     Queued,
     AlreadyQueued,
     AlreadyDownloaded,
     BlockedByDelete,
+    BlockedBySource,
 }
 
 /** `deleteBookDownload` 的可归因结果；裸 itemId 无法唯一归属时绝不任选。 */

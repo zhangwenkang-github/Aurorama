@@ -5,12 +5,16 @@ import android.content.Context
 import android.graphics.Bitmap
 import com.zhangwenkang.cinefin.api.JellyfinApi
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MetadataNamespace
+import com.zhangwenkang.cinefin.repository.ReaderRepository
 import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import com.zhangwenkang.cinefin.utils.BookCoverProvider
 import com.zhangwenkang.cinefin.utils.DownloadMediaKind
 import com.zhangwenkang.cinefin.utils.DownloadMediaRecord
 import com.zhangwenkang.cinefin.utils.DownloadMediaSidecar
 import com.zhangwenkang.cinefin.utils.ImageCacheStore
+import com.zhangwenkang.cinefin.utils.requireComplete
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -41,13 +45,33 @@ class BookCoverOriginTest {
     private val prefs = AppPreferences(context.getSharedPreferences("cover", Context.MODE_PRIVATE))
     private val api = mockk<JellyfinApi>()
     private val repository = mockk<JellyfinRepository>()
+    private val readerRepository = mockk<ReaderRepository>()
     private val sidecar = DownloadMediaSidecar(context)
 
     private fun provider(server: String, user: UUID): BookCoverProvider {
         prefs.setValue(prefs.currentServer, server)
         every { api.userId } returns user
         every { repository.getBaseUrl() } throws java.io.IOException("fixture offline")
-        return BookCoverProvider(context, repository, api, ImageCacheStore(context, prefs, api))
+        coEvery { readerRepository.verifiedLocalBook(item, any()) } answers
+            {
+                val scope = secondArg<MetadataNamespace>()
+                val provenance = sidecar.allRecords().requireComplete().singleOrNull()?.provenance()
+                if (
+                    provenance?.serverId == scope.serverId &&
+                        provenance.userId.toString() == scope.userId
+                ) {
+                    File(context.filesDir, "books/$item.book")
+                } else {
+                    null
+                }
+            }
+        return BookCoverProvider(
+            context,
+            repository,
+            api,
+            ImageCacheStore(context, prefs, api),
+            readerRepository,
+        )
     }
 
     private fun download() {
@@ -114,7 +138,7 @@ class BookCoverOriginTest {
     @Test
     fun oldCoverAndOldFailureMarkerAreIgnored() {
         val target = provider("beta", owner)
-        val oldKey = UUID.nameUUIDFromBytes("beta|$owner|$item".toByteArray())
+        val oldKey = UUID.nameUUIDFromBytes("book-cover-v2|beta|$owner|$item".toByteArray())
         val oldCover = File(context.filesDir, "book_covers/$oldKey.jpg")
         oldCover.parentFile!!.mkdirs()
         oldCover.writeBytes(byteArrayOf(1))

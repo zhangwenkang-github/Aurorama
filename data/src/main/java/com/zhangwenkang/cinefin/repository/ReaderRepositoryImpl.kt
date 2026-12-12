@@ -104,6 +104,7 @@ class ReaderRepositoryImpl(
                 runCatching { !title.exists() || title.delete() }.getOrDefault(false)
             },
             notificationSink = bookDownloadNotificationSink,
+            readProvenance = downloadSidecar::allRecords,
         )
 
     override val bookDownloads: StateFlow<List<BookDownloadTask>> = bookDownloadManager.tasks
@@ -111,19 +112,30 @@ class ReaderRepositoryImpl(
     override suspend fun enqueueBookDownload(
         itemId: UUID,
         title: String?,
-    ): BookDownloadEnqueueResult = bookDownloadManager.enqueueBookDownload(itemId, title)
+    ): BookDownloadEnqueueResult {
+        if (existingOfflineBook(itemId) != null) return BookDownloadEnqueueResult.AlreadyDownloaded
+        return bookDownloadManager.enqueueBookDownload(itemId, title)
+    }
 
     override suspend fun awaitBookDownload(
         itemId: UUID,
         title: String?,
         onProgress: (Float) -> Unit,
-    ): File =
-        awaitBookDownloadWithProgress(
+    ): File {
+        existingOfflineBook(itemId)?.let { file ->
+            onProgress(1f)
+            return file
+        }
+        return awaitBookDownloadWithProgress(
             tasks = bookDownloadManager.tasks,
             itemId = itemId,
             onProgress = onProgress,
             awaitDownload = { bookDownloadManager.awaitBookDownload(itemId, title) },
         )
+    }
+
+    private suspend fun existingOfflineBook(itemId: UUID): File? =
+        if (appPreferences.getValue(appPreferences.offlineMode)) readableLocalBook(itemId) else null
 
     override fun cancelBookDownload(itemId: UUID) = bookDownloadManager.cancelBookDownload(itemId)
 
@@ -164,8 +176,8 @@ class ReaderRepositoryImpl(
     }
 
     override suspend fun downloadLocalFile(itemId: UUID, onProgress: (Float) -> Unit): File {
-        val existing = withContext(Dispatchers.IO) { localFileFor(itemId) }
-        if (existing.isFile && existing.length() > 0L) {
+        val existing = readableLocalBook(itemId)
+        if (existing != null) {
             onProgress(1f)
             return existing
         }
@@ -176,34 +188,87 @@ class ReaderRepositoryImpl(
 
     override suspend fun localFile(itemId: UUID): LocalBookFile? =
         withContext(Dispatchers.IO) {
-            val file = localFileFor(itemId)
-            if (file.isFile && file.length() > 0) {
-                LocalBookFile(itemId = itemId, sizeBytes = file.length())
-            } else {
-                null
+            readableLocalBook(itemId)?.let { LocalBookFile(itemId, it.length()) }
+        }
+
+    override suspend fun listCurrentSourceFiles(): List<LocalBookFile> =
+        withContext(Dispatchers.IO) {
+            if (appPreferences.getValue(appPreferences.offlineMode)) {
+                return@withContext listLocalFiles()
+                    .takeIf { appPreferences.getValue(appPreferences.offlineMode) }
+                    .orEmpty()
+            }
+            val namespace = currentBookNamespace() ?: return@withContext emptyList()
+            val files = bookFiles().toList()
+            val verified = bookDownloadManager.readableFiles(files.map { it.first }, namespace)
+            val scopedFiles = files.mapNotNull { (itemId, file) ->
+                if (itemId !in verified) return@mapNotNull null
+                val size = file.length().takeIf { it > 0L } ?: return@mapNotNull null
+                LocalBookFile(itemId, size)
+            }
+            if (namespace == currentBookNamespace()) scopedFiles else emptyList()
+        }
+
+    override fun currentSourceBookTasks(): List<BookDownloadTask> {
+        if (appPreferences.getValue(appPreferences.offlineMode)) return bookDownloads.value
+        val namespace = currentBookNamespace() ?: return emptyList()
+        return bookDownloads.value.filter {
+            it.serverId == namespace.serverId && it.userId.toString() == namespace.userId
+        }
+    }
+
+    override suspend fun verifiedLocalBook(itemId: UUID, namespace: MetadataNamespace): File? =
+        withContext(Dispatchers.IO) {
+            // 离线也可为原账号生成本地书封，仍需按缓存所属的服务器和用户严格核对。
+            if (namespace != bookAccountNamespace()) return@withContext null
+            bookDownloadManager.readableFile(itemId, namespace).takeIf {
+                namespace == bookAccountNamespace()
             }
         }
 
+    private suspend fun readableLocalBook(itemId: UUID): File? =
+        if (appPreferences.getValue(appPreferences.offlineMode)) {
+            withContext(Dispatchers.IO) {
+                bookDownloadManager.readableFile(itemId, namespace = null).takeIf {
+                    appPreferences.getValue(appPreferences.offlineMode)
+                }
+            }
+        } else {
+            currentBookNamespace()?.let { verifiedLocalBook(itemId, it) }
+        }
+
+    private fun currentBookNamespace(): MetadataNamespace? =
+        if (appPreferences.getValue(appPreferences.offlineMode)) null else bookAccountNamespace()
+
+    private fun bookAccountNamespace(): MetadataNamespace? {
+        val serverId =
+            appPreferences.getValue(appPreferences.currentServer)?.takeIf { it.isNotBlank() }
+                ?: return null
+        val userId = jellyfinApi.userId ?: return null
+        return MetadataNamespace(serverId, userId.toString())
+    }
+
     override suspend fun listLocalFiles(): List<LocalBookFile> =
         withContext(Dispatchers.IO) {
-            File(appContext.filesDir, "books")
-                .listFiles()
-                ?.asSequence()
-                ?.filter { it.isFile && it.name.endsWith(".book") && it.length() > 0 }
-                ?.mapNotNull { file ->
-                    runCatching { UUID.fromString(file.name.removeSuffix(".book")) }
-                        .getOrNull()
-                        ?.let { id ->
-                            LocalBookFile(
-                                itemId = id,
-                                sizeBytes = file.length(),
-                                title = readLocalTitle(id),
-                            )
-                        }
+            bookFiles()
+                .map { (itemId, file) ->
+                    LocalBookFile(itemId, file.length(), readLocalTitle(itemId))
                 }
-                ?.sortedBy { it.itemId.toString() }
-                ?.toList() ?: emptyList()
+                .sortedBy { it.itemId.toString() }
+                .toList()
         }
+
+    private fun bookFiles(): Sequence<Pair<UUID, File>> =
+        File(appContext.filesDir, "books")
+            .listFiles()
+            .orEmpty()
+            .asSequence()
+            .filter { it.isFile && it.name.endsWith(".book") && it.length() > 0 }
+            .mapNotNull { file ->
+                runCatching { UUID.fromString(file.name.removeSuffix(".book")) }
+                    .getOrNull()
+                    ?.let { it to file }
+            }
 
     override suspend fun deleteLocalFile(
         itemId: UUID,

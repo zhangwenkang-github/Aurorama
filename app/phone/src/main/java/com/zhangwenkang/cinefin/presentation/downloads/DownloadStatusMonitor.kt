@@ -101,11 +101,12 @@ constructor(
     private suspend fun refresh() {
         val tasks = readOrNull { downloader.refreshDownloadTasks() } ?: return
         val downloaded = readOrNull { downloader.downloadedItemIds() } ?: emptySet()
-        // W59 阅读器离线链路（files/books/*.book）：书籍不走下载引擎，角标数据源要把本机书籍并进来。
-        val bookTasks = readerRepository.bookDownloads.value
+        // 全局书籍库存只供下载中心和离线入口，在线卡片只展示当前服务器和账号的任务与成品。
         val localBooks =
-            readOrNull { readerRepository.listLocalFiles().map { file -> file.itemId }.toSet() }
-                ?: emptySet()
+            readOrNull {
+                readerRepository.listCurrentSourceFiles().map { file -> file.itemId }.toSet()
+            } ?: emptySet()
+        val bookTasks = readerRepository.currentSourceBookTasks()
         _badges.value =
             downloadStatusProjectionFor(
                     tasks = tasks,

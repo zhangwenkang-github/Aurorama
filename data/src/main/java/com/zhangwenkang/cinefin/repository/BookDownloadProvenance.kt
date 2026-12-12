@@ -1,9 +1,39 @@
 package com.zhangwenkang.cinefin.repository
 
 import com.zhangwenkang.cinefin.utils.DownloadMediaKind
+import com.zhangwenkang.cinefin.utils.DownloadMediaReadResult
 import com.zhangwenkang.cinefin.utils.DownloadMediaRecord
 import com.zhangwenkang.cinefin.utils.DownloadMediaSidecar
 import java.util.UUID
+
+internal sealed interface BookFileProvenance {
+    data class Known(val namespace: MetadataNamespace) : BookFileProvenance
+
+    data object Unrecorded : BookFileProvenance
+
+    data object Unverifiable : BookFileProvenance
+}
+
+internal fun DownloadMediaReadResult.bookFileProvenance(itemId: UUID): BookFileProvenance =
+    when (this) {
+        DownloadMediaReadResult.Missing -> BookFileProvenance.Unrecorded
+        is DownloadMediaReadResult.Complete -> {
+            val bookRecords = records.filter {
+                it.kind == DownloadMediaKind.BOOK && it.itemId == itemId.toString()
+            }
+            when {
+                bookRecords.isEmpty() -> BookFileProvenance.Unrecorded
+                else ->
+                    bookRecords.singleOrNull()?.provenance()?.let {
+                        BookFileProvenance.Known(
+                            MetadataNamespace(it.serverId, it.userId.toString())
+                        )
+                    } ?: BookFileProvenance.Unverifiable
+            }
+        }
+        is DownloadMediaReadResult.Unreadable,
+        is DownloadMediaReadResult.Corrupt -> BookFileProvenance.Unverifiable
+    }
 
 /** 入队 / 开始下载时冻结；下载途中切号不得改写。 */
 internal data class BookDownloadOrigin(

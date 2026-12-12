@@ -1,5 +1,8 @@
 package com.zhangwenkang.cinefin.repository
 
+import com.zhangwenkang.cinefin.utils.DownloadMediaKind
+import com.zhangwenkang.cinefin.utils.DownloadMediaReadResult
+import com.zhangwenkang.cinefin.utils.DownloadMediaRecord
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -12,7 +15,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BookAwaitDownloadedRaceTest {
@@ -53,6 +55,18 @@ class BookAwaitDownloadedRaceTest {
                     partialFileProvider = { File(root, "$ITEM_ID.book.part") },
                     scope = scope,
                     alreadyDownloadedDeadlineMs = 500,
+                    readProvenance = {
+                        DownloadMediaReadResult.Complete(
+                            listOf(
+                                DownloadMediaRecord(
+                                    itemId = ITEM_ID.toString(),
+                                    kind = DownloadMediaKind.BOOK,
+                                    serverId = "server-a",
+                                    userId = USER_ID.toString(),
+                                )
+                            )
+                        )
+                    },
                 )
             manager.awaitRestored()
 
@@ -96,12 +110,10 @@ class BookAwaitDownloadedRaceTest {
                 )
             manager.awaitRestored()
 
-            val enqueue = withTimeout(1_000) { manager.enqueueBookDownload(ITEM_ID, "离线任务") }
-            val file = withTimeout(1_000) { manager.awaitBookDownload(ITEM_ID, "离线任务") }
+            val file = withTimeout(1_000) { manager.readableFile(ITEM_ID, namespace = null) }
 
-            assertEquals(BookDownloadEnqueueResult.AlreadyDownloaded, enqueue)
-            assertTrue(file == target)
-            assertArrayEquals(payload, file.readBytes())
+            assertEquals(target, file)
+            assertArrayEquals(payload, requireNotNull(file).readBytes())
             assertEquals(0, transferCalls)
         } finally {
             scope.cancel()

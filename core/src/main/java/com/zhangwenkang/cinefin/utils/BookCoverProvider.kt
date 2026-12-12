@@ -16,6 +16,7 @@ import com.zhangwenkang.cinefin.network.JellyfinAuth
 import com.zhangwenkang.cinefin.network.buildCertificateAwareOkHttpClient
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.repository.MetadataNamespace
+import com.zhangwenkang.cinefin.repository.ReaderRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -54,9 +55,9 @@ constructor(
     private val repository: JellyfinRepository,
     private val jellyfinApi: JellyfinApi,
     private val imageCacheStore: ImageCacheStore,
+    private val readerRepository: ReaderRepository,
 ) {
 
-    private val downloadSidecar = DownloadMediaSidecar(context)
     private val semaphore = Semaphore(BookCoverRules.MAX_CONCURRENT)
     private val failed = ConcurrentHashMap.newKeySet<UUID>()
     /** W77-5：内容层嗅探判定为「远端 PDF」的条目。只在本次进程内记忆（**不落盘**，不写 `.fail`）， 避免同一进程内反复滚动书架时重复嗅探。 */
@@ -163,7 +164,7 @@ constructor(
 
     // ------------------------------------------------------------ 生成
 
-    private fun generate(
+    private suspend fun generate(
         itemId: UUID,
         key: UUID,
         namespace: MetadataNamespace,
@@ -203,13 +204,13 @@ constructor(
         return written
     }
 
-    private fun extract(
+    private suspend fun extract(
         itemId: UUID,
         key: UUID,
         namespace: MetadataNamespace,
         bookIsPdf: Boolean,
     ): ExtractOutcome {
-        val local = verifiedLocalBook(itemId, namespace)
+        val local = readerRepository.verifiedLocalBook(itemId, namespace)
         val isRemote = local == null
         if (isRemote && (bookIsPdf || key in remotePdfSkipped)) return ExtractOutcome.Skipped
         val source =
@@ -227,23 +228,6 @@ constructor(
                     BookCoverRules.Kind.UNKNOWN -> null
                 }
             return bitmap?.let { ExtractOutcome.Cover(it) } ?: ExtractOutcome.Failed
-        }
-    }
-
-    private fun verifiedLocalBook(itemId: UUID, namespace: MetadataNamespace): File? {
-        val file = File(context.filesDir, "books/$itemId.book")
-        if (!file.isFile || file.length() <= 0L) return null
-        val records =
-            (downloadSidecar.allRecords() as? DownloadMediaReadResult.Complete)?.records
-                ?: return null
-        val origin =
-            records
-                .singleOrNull {
-                    it.kind == DownloadMediaKind.BOOK && it.itemId.toUuidOrNull() == itemId
-                }
-                ?.provenance() ?: return null
-        return file.takeIf {
-            origin.serverId == namespace.serverId && origin.userId.toString() == namespace.userId
         }
     }
 

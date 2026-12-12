@@ -5,6 +5,7 @@ import com.zhangwenkang.cinefin.models.BookDownloadTaskDto
 import com.zhangwenkang.cinefin.network.JellyfinAuth
 import com.zhangwenkang.cinefin.utils.DownloadCanonicalIdentity
 import com.zhangwenkang.cinefin.utils.DownloadMediaKind
+import com.zhangwenkang.cinefin.utils.DownloadMediaReadResult
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -357,6 +358,7 @@ internal class BookDownloadManager(
     private val notificationSink: BookDownloadNotificationSink = BookDownloadNotificationSink.None,
     private val clock: () -> Long = System::currentTimeMillis,
     private val alreadyDownloadedDeadlineMs: Long = 1_000L,
+    private val readProvenance: () -> DownloadMediaReadResult = { DownloadMediaReadResult.Missing },
 ) {
     /** DAO 的任务真源快照，包含仅用于 fence 的内部 superseded 终态。 */
     private val mutableTasks = MutableStateFlow<List<BookDownloadTask>>(emptyList())
@@ -389,11 +391,10 @@ internal class BookDownloadManager(
                 if (lock.withLock { hasUnresolvedDeleteReceiptLocked(itemId) }) {
                     return@withLock BookDownloadEnqueueResult.BlockedByDelete
                 }
-                val existing = completedFileIfReady(itemId)
-                if (existing != null) {
+                val credentials = credentialsProvider()
+                if (completedFileIfReady(itemId, credentials.namespace) != null) {
                     return@withLock BookDownloadEnqueueResult.AlreadyDownloaded
                 }
-                val credentials = credentialsProvider()
                 enqueueBookDownload(itemId, title, credentials)
             }
         }
@@ -403,18 +404,19 @@ internal class BookDownloadManager(
         title: String?,
     ): File {
         restored.await()
-        val existing =
-            itemLifecycle(itemId).withLock { completedFileIfReady(itemId, checkOrigin = true) }
-        if (existing != null) return existing
-
         val credentials = credentialsProvider()
         val canonicalKey = canonicalBookDownloadKey(credentials, itemId)
         val result =
             itemLifecycle(itemId).withLock {
+                val existing = completedFileIfReady(itemId, credentials.namespace)
+                if (existing != null) return existing
                 enqueueBookDownload(itemId, title, credentials, awaitCompletion = true)
             }
         if (result == BookDownloadEnqueueResult.BlockedByDelete) {
             throw IOException("书籍删除尚未完成，请重试删除")
+        }
+        if (result == BookDownloadEnqueueResult.BlockedBySource) {
+            throw IOException(COMPLETED_SOURCE_CONFLICT)
         }
         if (result == BookDownloadEnqueueResult.AlreadyDownloaded) {
             return awaitVisibleFile(itemId, credentials)
@@ -472,7 +474,9 @@ internal class BookDownloadManager(
                 }
             }
         if (!resumable) return false
-        return enqueueBookDownload(itemId, title) != BookDownloadEnqueueResult.BlockedByDelete
+        val result = enqueueBookDownload(itemId, title)
+        return result != BookDownloadEnqueueResult.BlockedByDelete &&
+            result != BookDownloadEnqueueResult.BlockedBySource
     }
 
     /**
@@ -496,7 +500,9 @@ internal class BookDownloadManager(
                 }
             }
         if (!retryable) return false
-        return enqueueBookDownload(itemId, title) != BookDownloadEnqueueResult.BlockedByDelete
+        val result = enqueueBookDownload(itemId, title)
+        return result != BookDownloadEnqueueResult.BlockedByDelete &&
+            result != BookDownloadEnqueueResult.BlockedBySource
     }
 
     private suspend fun preparePauseLocked(itemId: UUID): PauseStart? {
@@ -662,8 +668,13 @@ internal class BookDownloadManager(
             }
             val target = localFileProvider(itemId)
             if (target.isComplete()) {
-                if (awaitCompletion) requireCompletedOriginLocked(itemId, credentials)
-                return@withLock BookDownloadEnqueueResult.AlreadyDownloaded
+                return@withLock if (
+                    matchesCompletedOriginLocked(itemId, target, credentials.namespace)
+                ) {
+                    BookDownloadEnqueueResult.AlreadyDownloaded
+                } else {
+                    BookDownloadEnqueueResult.BlockedBySource
+                }
             }
             val otherActiveOwner =
                 bookOwnersLocked(itemId).any { task ->
@@ -732,13 +743,17 @@ internal class BookDownloadManager(
                     retryDeletionDuringRestore(task)
                     continue
                 }
-                if (task.failureReason == DELETE_SUPERSEDED) continue
+                if (task.isDeleteRecord()) continue
                 val target = task.targetPath?.let(::File) ?: localFileProvider(task.itemId)
                 val basePartial = File(target.parentFile, "${target.name}.part")
                 if (target.isComplete()) {
                     // 多条来源行共用一个旧成品路径，不能根据遍历次序认领已有成品。
                     if (ownersByItem[task.itemId]?.size != 1 || !task.canOwnCompletedFile())
                         continue
+                    val knownOrigin =
+                        readProvenance().bookFileProvenance(task.itemId)
+                            as? BookFileProvenance.Known
+                    if (knownOrigin != null && knownOrigin.namespace != task.namespace) continue
                     val recorded =
                         recordProvenance(
                             BookDownloadOrigin(
@@ -1146,7 +1161,9 @@ internal class BookDownloadManager(
     private fun publishVisibleTasksLocked() {
         mutableVisibleTasks.value =
             mutableTasks.value
-                .filterNot(BookDownloadTask::isSupersededDeleteRecord)
+                .filterNot {
+                    it.isSupersededDeleteRecord || it.failureReason == DELETE_SOURCE_CONFLICT
+                }
                 .sortedWith(
                     compareBy<BookDownloadTask> { it.updatedAtEpochMillis }
                         .thenBy { it.canonicalKey }
@@ -1161,7 +1178,13 @@ internal class BookDownloadManager(
         while (true) {
             val file = localFileProvider(itemId)
             if (file.isComplete()) {
-                lock.withLock { requireCompletedOriginLocked(itemId, credentials) }
+                if (
+                    !lock.withLock {
+                        matchesCompletedOriginLocked(itemId, file, credentials.namespace)
+                    }
+                ) {
+                    throw IOException(COMPLETED_SOURCE_CONFLICT)
+                }
                 return file
             }
             val remaining = deadline - clock()
@@ -1174,31 +1197,46 @@ internal class BookDownloadManager(
 
     private fun File.isComplete(): Boolean = isFile && length() > 0L
 
-    private suspend fun completedFileIfReady(
-        itemId: UUID,
-        checkOrigin: Boolean = false,
-    ): File? = lock.withLock {
-        val target = localFileProvider(itemId)
-        if (!target.isComplete()) return@withLock null
-        if (hasUnresolvedDeleteReceiptLocked(itemId)) return@withLock null
+    suspend fun readableFile(itemId: UUID, namespace: MetadataNamespace?): File? {
+        restored.await()
+        return lock.withLock { readableFileLocked(itemId, namespace) }
+    }
 
-        val owners = bookOwnersLocked(itemId)
-        if (checkOrigin && owners.isNotEmpty()) {
-            val credentials = runCatching {
-                credentialsProvider()
-            }
-                .getOrElse {
-                    if (it is CancellationException) throw it
-                    null
-                }
-            if (credentials != null) {
-                requireCompletedOriginLocked(itemId, credentials)
-            } else if (owners.size > 1) {
-                throw IOException("现有书籍文件无法确认属于当前账户或服务器")
+    suspend fun readableFiles(itemIds: List<UUID>, namespace: MetadataNamespace): Set<UUID> {
+        if (itemIds.isEmpty()) return emptySet()
+        restored.await()
+        return lock.withLock {
+            val provenance = readProvenance()
+            itemIds.filterTo(mutableSetOf()) {
+                readableFileLocked(it, namespace, provenance.bookFileProvenance(it)) != null
             }
         }
+    }
+
+    private fun readableFileLocked(
+        itemId: UUID,
+        namespace: MetadataNamespace?,
+        provenance: BookFileProvenance? = null,
+    ): File? {
+        val target = localFileProvider(itemId)
+        if (!target.isComplete() || hasUnresolvedDeleteReceiptLocked(itemId)) return null
+        if (namespace == null) return target
+        val origin = provenance ?: readProvenance().bookFileProvenance(itemId)
+        return target.takeIf { matchesCompletedOriginLocked(itemId, target, namespace, origin) }
+    }
+
+    private suspend fun completedFileIfReady(
+        itemId: UUID,
+        namespace: MetadataNamespace,
+    ): File? = lock.withLock {
+        val target = localFileProvider(itemId)
+        if (!target.isComplete() || hasUnresolvedDeleteReceiptLocked(itemId)) return@withLock null
+        if (!matchesCompletedOriginLocked(itemId, target, namespace)) return@withLock null
+
         val task =
-            owners.singleOrNull()?.takeIf { it.canOwnCompletedFile() } ?: return@withLock target
+            bookOwnersLocked(itemId).singleOrNull()?.takeIf { it.canOwnCompletedFile() }
+                ?: return@withLock target
+        if (task.status == BookDownloadStatus.COMPLETED) return@withLock target
         if (
             task.status == BookDownloadStatus.RUNNING &&
                 jobs[task.canonicalKey]?.job?.isActive == true
@@ -1251,14 +1289,30 @@ internal class BookDownloadManager(
         target
     }
 
-    private fun requireCompletedOriginLocked(itemId: UUID, credentials: BookDownloadCredentials) {
+    private fun matchesCompletedOriginLocked(
+        itemId: UUID,
+        target: File,
+        namespace: MetadataNamespace,
+        provenance: BookFileProvenance = readProvenance().bookFileProvenance(itemId),
+    ): Boolean {
         val owners = bookOwnersLocked(itemId)
-        if (owners.isEmpty()) return
-        val owner = owners.singleOrNull { it.canOwnCompletedFile() }
-        if (owner?.canonicalKey != canonicalBookDownloadKey(credentials, itemId)) {
-            throw IOException("现有书籍文件无法确认属于当前账户或服务器")
+        val candidates = owners.filter {
+            it.targetPath == target.absolutePath && it.canOwnCompletedFile()
+        }
+        return when (provenance) {
+            is BookFileProvenance.Known ->
+                provenance.namespace == namespace && candidates.all { it.namespace == namespace }
+            BookFileProvenance.Unrecorded ->
+                owners.size == 1 && candidates.singleOrNull()?.namespace == namespace
+            BookFileProvenance.Unverifiable -> false
         }
     }
+
+    private val BookDownloadTask.namespace: MetadataNamespace
+        get() = MetadataNamespace(serverId.orEmpty(), userId.toString())
+
+    private val BookDownloadCredentials.namespace: MetadataNamespace
+        get() = MetadataNamespace(serverId, userId.toString())
 
     private fun bookOwnersLocked(itemId: UUID): List<BookDownloadTask> =
         mutableTasks.value.filter { it.itemId == itemId && !it.isDeleteRecord() }
@@ -1284,21 +1338,39 @@ internal class BookDownloadManager(
             val requested =
                 records.firstOrNull { it.canonicalKey == requestedCanonicalKey }
                     ?: return DeleteOwnerSelection.OwnershipUnavailable
-            return if (requested.isSupersededDeleteRecord) {
-                DeleteOwnerSelection.AlreadySuperseded
-            } else {
-                DeleteOwnerSelection.Owned(requested)
+            if (requested.isSupersededDeleteRecord) return DeleteOwnerSelection.AlreadySuperseded
+            if (requested.failureReason == DELETE_SOURCE_CONFLICT)
+                return DeleteOwnerSelection.Ambiguous
+            val target = requested.targetPath?.let(::File) ?: localFileProvider(itemId)
+            if (target.isComplete() && hasForeignCompletedOwnerLocked(requested, target)) {
+                return DeleteOwnerSelection.Ambiguous
             }
+            return DeleteOwnerSelection.Owned(requested)
         }
         if (records.map { it.canonicalKey }.distinct().size > 1) {
             return DeleteOwnerSelection.Ambiguous
         }
-        val record = records.singleOrNull()
-        return if (record?.isSupersededDeleteRecord == true) {
-            DeleteOwnerSelection.AlreadySuperseded
-        } else {
-            DeleteOwnerSelection.Owned(record)
+        val record = records.singleOrNull() ?: return DeleteOwnerSelection.Owned(null)
+        if (record.isSupersededDeleteRecord) return DeleteOwnerSelection.AlreadySuperseded
+        if (record.failureReason == DELETE_SOURCE_CONFLICT) return DeleteOwnerSelection.Ambiguous
+        val target = record.targetPath?.let(::File) ?: localFileProvider(itemId)
+        if (target.isComplete() && hasForeignCompletedOwnerLocked(record, target)) {
+            return DeleteOwnerSelection.Ambiguous
         }
+        return DeleteOwnerSelection.Owned(record)
+    }
+
+    private fun hasForeignCompletedOwnerLocked(task: BookDownloadTask, target: File): Boolean {
+        val knownOrigin =
+            readProvenance().bookFileProvenance(task.itemId) as? BookFileProvenance.Known
+        return (!task.isCredentialIndependentLegacyReceipt() &&
+            knownOrigin != null &&
+            knownOrigin.namespace != task.namespace) ||
+            bookOwnersLocked(task.itemId).any {
+                it.canonicalKey != task.canonicalKey &&
+                    it.targetPath == target.absolutePath &&
+                    it.canOwnCompletedFile()
+            }
     }
 
     private fun deleteReceipt(
@@ -1336,6 +1408,22 @@ internal class BookDownloadManager(
 
     private suspend fun retryDeletionDuringRestore(task: BookDownloadTask) {
         itemLifecycle(task.itemId).withLock {
+            val target = task.targetPath?.let(::File) ?: localFileProvider(task.itemId)
+            val conflict = lock.withLock checkConflict@{
+                if (!target.isComplete() || !hasForeignCompletedOwnerLocked(task, target)) {
+                    return@checkConflict false
+                }
+                saveLocked(
+                    task.copy(
+                        status = BookDownloadStatus.FAILED,
+                        failureReason = DELETE_SOURCE_CONFLICT,
+                        error = "书籍文件与其他下载共用路径，已保留现有文件",
+                        updatedAtEpochMillis = clock(),
+                    )
+                )
+                true
+            }
+            if (conflict) return
             val failures = withContext(NonCancellable) { deleteBookArtifacts(task.itemId, task) }
             lock.withLock {
                 if (failures.isEmpty()) {
@@ -1511,7 +1599,9 @@ internal class BookDownloadManager(
         failureReason == DELETE_PENDING || failureReason == DELETE_FAILED
 
     private fun BookDownloadTask.isDeleteRecord(): Boolean =
-        isUnresolvedDeleteReceipt() || failureReason == DELETE_SUPERSEDED
+        isUnresolvedDeleteReceipt() ||
+            failureReason == DELETE_SUPERSEDED ||
+            failureReason == DELETE_SOURCE_CONFLICT
 
     private fun BookDownloadTask.isCredentialIndependentLegacyReceipt(): Boolean =
         serverId == LOCAL_DELETE_SERVER_ID && userId == LOCAL_DELETE_USER_ID
@@ -1580,6 +1670,7 @@ internal class BookDownloadManager(
         const val DELETE_PENDING = "DELETE_PENDING"
         const val DELETE_FAILED = "DELETE_FAILED"
         const val DELETE_SUPERSEDED = "DELETE_SUPERSEDED"
+        const val DELETE_SOURCE_CONFLICT = "DELETE_SOURCE_CONFLICT"
         const val PROGRESS_SAVE_INTERVAL_BYTES = 1024L * 1024L
         const val FILE_VISIBILITY_POLL_MS = 10L
     }
@@ -1643,3 +1734,5 @@ private inline fun MutableStateFlow<List<BookDownloadTask>>.updateList(
     val current = value
     value = transform(current)
 }
+
+private const val COMPLETED_SOURCE_CONFLICT = "现有书籍文件无法确认属于当前账户或服务器"

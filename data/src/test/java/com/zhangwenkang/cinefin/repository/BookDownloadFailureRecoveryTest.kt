@@ -3,6 +3,7 @@ package com.zhangwenkang.cinefin.repository
 import com.zhangwenkang.cinefin.models.BookDownloadTaskDto
 import com.zhangwenkang.cinefin.utils.DownloadCanonicalIdentity
 import com.zhangwenkang.cinefin.utils.DownloadMediaKind
+import com.zhangwenkang.cinefin.utils.DownloadMediaReadResult
 import com.zhangwenkang.cinefin.utils.DownloadMediaSidecar
 import com.zhangwenkang.cinefin.utils.requireComplete
 import java.io.File
@@ -351,7 +352,7 @@ class BookDownloadFailureRecoveryTest {
                 switched.set(true)
 
                 assertEquals(
-                    BookDownloadEnqueueResult.AlreadyDownloaded,
+                    BookDownloadEnqueueResult.BlockedBySource,
                     downloader.enqueueBookDownload(ITEM_ID, "B"),
                 )
                 val failure = runCatching {
@@ -980,19 +981,15 @@ class BookDownloadFailureRecoveryTest {
 
                     manager.awaitRestored()
 
-                    assertEquals(
-                        "${case.name}: receipt 必须保持 DELETE_FAILED 并保留 fence",
-                        "DELETE_FAILED",
-                        store
-                            .snapshot()
-                            .single { it.canonicalKey == localDeleteKey() }
-                            .failureReason,
-                    )
-                    assertEquals(
-                        "${case.name}: 必须实际执行自动 retry",
-                        listOf(ITEM_ID),
-                        clearedItems.toList(),
-                    )
+                    val receipt = store.snapshot().single { it.canonicalKey == localDeleteKey() }
+                    if (case.differentTarget) {
+                        assertEquals("DELETE_FAILED", receipt.failureReason)
+                        assertEquals(listOf(ITEM_ID), clearedItems.toList())
+                    } else {
+                        assertEquals("DELETE_SOURCE_CONFLICT", receipt.failureReason)
+                        assertTrue(clearedItems.isEmpty())
+                        assertEquals(listOf<Byte>(2), receiptTarget.readBytes().toList())
+                    }
                 } finally {
                     scope.cancel()
                     root.deleteRecursively()
@@ -1054,6 +1051,171 @@ class BookDownloadFailureRecoveryTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun `deleting a failed historical sibling cannot delete another account completed book`() =
+        runBlocking {
+            val root = createTempDirectory(prefix = "book-delete-shared-target").toFile()
+            val target = File(root, "$ITEM_ID.book")
+            val partial = File(root, "$ITEM_ID.book.part")
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val clearOrigin = AtomicBoolean(false)
+            try {
+                target.writeText("first account book")
+                val store =
+                    InMemoryBookDownloadTaskStore(
+                        listOf(
+                            task(BookDownloadStatus.COMPLETED, target),
+                            task(BookDownloadStatus.FAILED, target, userId = OTHER_USER_ID),
+                        )
+                    )
+                val downloader =
+                    manager(
+                        store = store,
+                        transfer = completedFileTransfer(),
+                        target = target,
+                        partial = partial,
+                        scope = scope,
+                        credentialsProvider = { credentials().copy(userId = OTHER_USER_ID) },
+                        clearProvenance = {
+                            clearOrigin.set(true)
+                            true
+                        },
+                    )
+                val otherKey = canonicalKey(ITEM_ID, SERVER_ID, OTHER_USER_ID)
+
+                assertEquals(
+                    BookDownloadDeleteResult.AmbiguousOwnership,
+                    downloader.deleteBookDownload(ITEM_ID, otherKey),
+                )
+                assertEquals("first account book", target.readText())
+                assertFalse(clearOrigin.get())
+                assertEquals(2, store.snapshot().size)
+            } finally {
+                scope.cancel()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `an unscoped delete cannot assign a completed book to the only failed task`() =
+        runBlocking {
+            val root = createTempDirectory(prefix = "book-delete-sidecar-owner").toFile()
+            val target = File(root, "$ITEM_ID.book")
+            val partial = File(root, "$ITEM_ID.book.part")
+            val sidecar = DownloadMediaSidecar.forFile(File(root, "download_media.tsv"))
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                target.writeText("first account book")
+                assertTrue(
+                    recordBookDownloadProvenance(
+                        sidecar,
+                        BookDownloadOrigin(SERVER_ID, USER_ID, ITEM_ID, "A"),
+                    )
+                )
+                val store =
+                    InMemoryBookDownloadTaskStore(
+                        listOf(task(BookDownloadStatus.FAILED, target, userId = OTHER_USER_ID))
+                    )
+                val downloader =
+                    manager(
+                        store = store,
+                        transfer = completedFileTransfer(),
+                        target = target,
+                        partial = partial,
+                        scope = scope,
+                        readProvenance = sidecar::allRecords,
+                        clearProvenance = { clearBookDownloadProvenance(sidecar, it) },
+                    )
+
+                assertEquals(
+                    BookDownloadDeleteResult.AmbiguousOwnership,
+                    downloader.deleteBookDownload(ITEM_ID),
+                )
+                assertEquals("first account book", target.readText())
+                assertEquals(
+                    USER_ID,
+                    sidecar.allRecords().requireComplete().single().provenance()?.userId,
+                )
+                assertEquals(OTHER_USER_ID.toString(), store.snapshot().single().userId)
+            } finally {
+                scope.cancel()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `restore of a historical delete receipt preserves another account completed book`() =
+        runBlocking {
+            val root = createTempDirectory(prefix = "book-restore-delete-conflict").toFile()
+            val target = File(root, "$ITEM_ID.book")
+            val partial = File(root, "$ITEM_ID.book.part")
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val clearOrigin = AtomicBoolean(false)
+            try {
+                target.writeText("first account book")
+                val store =
+                    InMemoryBookDownloadTaskStore(
+                        listOf(
+                            task(BookDownloadStatus.COMPLETED, target, updatedAt = 1),
+                            credentialDeleteReceipt(
+                                target = target,
+                                serverId = SERVER_ID,
+                                userId = OTHER_USER_ID,
+                                updatedAt = 2,
+                            ),
+                        )
+                    )
+                val downloader =
+                    manager(
+                        store = store,
+                        transfer = completedFileTransfer(),
+                        target = target,
+                        partial = partial,
+                        scope = scope,
+                        clearProvenance = {
+                            clearOrigin.set(true)
+                            true
+                        },
+                    )
+                downloader.awaitRestored()
+
+                assertTrue("The other account still owns the completed file", target.isFile)
+                assertEquals("first account book", target.readText())
+                assertFalse(clearOrigin.get())
+                assertEquals(
+                    "DELETE_SOURCE_CONFLICT",
+                    store.snapshot().single { it.userId == OTHER_USER_ID.toString() }.failureReason,
+                )
+                assertEquals(target, downloader.readableFile(ITEM_ID, namespace = null))
+                assertEquals(
+                    target,
+                    downloader.readableFile(
+                        ITEM_ID,
+                        namespace = MetadataNamespace(SERVER_ID, USER_ID.toString()),
+                    ),
+                )
+                val nextStartup =
+                    manager(
+                        store = store,
+                        transfer = completedFileTransfer(),
+                        target = target,
+                        partial = partial,
+                        scope = scope,
+                        clearProvenance = {
+                            clearOrigin.set(true)
+                            true
+                        },
+                    )
+                nextStartup.awaitRestored()
+                assertEquals("first account book", target.readText())
+                assertFalse(clearOrigin.get())
+                assertTrue(nextStartup.tasks.value.none { it.userId == OTHER_USER_ID })
+            } finally {
+                scope.cancel()
+                root.deleteRecursively()
+            }
+        }
 
     @Test
     fun `未解决删除 receipt 阻止同 item enqueue 且 cleanup 后允许`() = runBlocking {
@@ -1452,6 +1614,7 @@ class BookDownloadFailureRecoveryTest {
         deleteTitle: (UUID) -> Boolean = { true },
         deleteFile: (File) -> Boolean = { deleteFileIfPresent(it) },
         clock: () -> Long = System::currentTimeMillis,
+        readProvenance: () -> DownloadMediaReadResult = { DownloadMediaReadResult.Missing },
     ): BookDownloadManager =
         BookDownloadManager(
             store = store,
@@ -1465,6 +1628,7 @@ class BookDownloadFailureRecoveryTest {
             deleteTitle = deleteTitle,
             deleteFile = deleteFile,
             clock = clock,
+            readProvenance = readProvenance,
         )
 
     private fun completedFileTransfer(

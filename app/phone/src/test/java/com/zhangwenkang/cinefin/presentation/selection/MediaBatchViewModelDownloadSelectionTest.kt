@@ -4,13 +4,16 @@ package com.zhangwenkang.cinefin.presentation.selection
 
 import com.zhangwenkang.cinefin.film.presentation.detail.DetailDownloadRules
 import com.zhangwenkang.cinefin.models.FindroidEpisode
+import com.zhangwenkang.cinefin.models.FindroidFolder
 import com.zhangwenkang.cinefin.models.FindroidImages
 import com.zhangwenkang.cinefin.models.FindroidItem
 import com.zhangwenkang.cinefin.models.FindroidSeason
 import com.zhangwenkang.cinefin.models.FindroidShow
 import com.zhangwenkang.cinefin.models.FindroidSource
 import com.zhangwenkang.cinefin.models.FindroidSourceType
+import com.zhangwenkang.cinefin.repository.BookDownloadEnqueueResult
 import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.LocalBookFile
 import com.zhangwenkang.cinefin.repository.ReaderRepository
 import com.zhangwenkang.cinefin.utils.Downloader
 import java.util.UUID
@@ -44,6 +47,39 @@ class MediaBatchViewModelDownloadSelectionTest {
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun `online book selection uses current files and reports a source conflict`() =
+        runTest(mainDispatcher.scheduler) {
+            val mine = LocalBookFile(UUID.randomUUID(), 321)
+            val other = LocalBookFile(UUID.randomUUID(), 123)
+            val viewModel =
+                MediaBatchViewModel(
+                    repositoryProvider = { repository(emptyList()) },
+                    downloader = downloader(),
+                    readerRepository =
+                        readerRepository(files = listOf(mine, other), currentFiles = listOf(mine)),
+                )
+            viewModel.refreshDownloadState()
+            advanceUntilIdle()
+            assertEquals(setOf(mine.itemId), viewModel.downloadState.value.localBookItemIds)
+            val book =
+                FindroidFolder(
+                    id = other.itemId,
+                    name = "测试书籍",
+                    played = false,
+                    favorite = false,
+                    unplayedItemCount = null,
+                    images = FindroidImages(),
+                    kind = "BOOK",
+                )
+            viewModel.downloadSelected(listOf(book))
+            advanceUntilIdle()
+            assertEquals(
+                MediaBatchEvent.DownloadQueued(queued = 0, failed = 1),
+                viewModel.events.first(),
+            )
+        }
 
     @Test
     fun `season container cannot enqueue children without an explicit episode manifest`() =
@@ -360,16 +396,15 @@ class MediaBatchViewModelDownloadSelectionTest {
         return RecordingDownloader(delegate, enqueuedIds)
     }
 
-    private fun readerRepository(): ReaderRepository =
+    private fun readerRepository(
+        files: List<LocalBookFile> = emptyList(),
+        currentFiles: List<LocalBookFile> = files,
+    ): ReaderRepository =
         proxy(ReaderRepository::class.java) { method, args ->
             when (method.name) {
-                "listLocalFiles" ->
-                    resume(
-                        args!!.last()
-                            as
-                            Continuation<List<com.zhangwenkang.cinefin.repository.LocalBookFile>>,
-                        emptyList(),
-                    )
+                "listLocalFiles" -> files
+                "listCurrentSourceFiles" -> currentFiles
+                "enqueueBookDownload" -> BookDownloadEnqueueResult.BlockedBySource
                 "toString" -> "DownloadSelectionTestReaderRepository"
                 "hashCode" -> System.identityHashCode(args)
                 "equals" -> false

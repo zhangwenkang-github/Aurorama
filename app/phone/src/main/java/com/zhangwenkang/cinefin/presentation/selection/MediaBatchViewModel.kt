@@ -112,7 +112,7 @@ constructor(
                         downloadedItemIds = downloader.downloadedItemIds(),
                         activeItemIds = downloader.activeItemIds(),
                         localBookItemIds =
-                            readerRepository.listLocalFiles().map { it.itemId }.toSet(),
+                            readerRepository.listCurrentSourceFiles().map { it.itemId }.toSet(),
                     )
             }
                 .onFailure { Timber.w(it, "刷新批量下载态失败") }
@@ -378,7 +378,11 @@ constructor(
                 // 不再在页面协程里同步下完整本书（大书要几分钟，期间毫无反馈）。
                 runCatching { readerRepository.enqueueBookDownload(book.id, book.name) }
                     .onSuccess { result ->
-                        if (result == BookDownloadEnqueueResult.Queued) queued++
+                        when (result) {
+                            BookDownloadEnqueueResult.Queued -> queued++
+                            BookDownloadEnqueueResult.BlockedBySource -> failed++
+                            else -> Unit
+                        }
                     }
                     .onFailure { failed++ }
             }

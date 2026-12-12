@@ -95,6 +95,15 @@ interface ReaderRepository {
     /** 本地已下载书籍信息；未下载返回 null。 */
     suspend fun localFile(itemId: UUID): LocalBookFile?
 
+    /** 当前来源可用的本地书籍，用于在线书架和搜索的下载状态。 */
+    suspend fun listCurrentSourceFiles(): List<LocalBookFile> = listLocalFiles()
+
+    /** 当前来源任务。下载管理应继续使用完整的 [bookDownloads]。 */
+    fun currentSourceBookTasks(): List<BookDownloadTask> = bookDownloads.value
+
+    /** 在线路径按已冻结的来源核对文件，供书封生成使用。 */
+    suspend fun verifiedLocalBook(itemId: UUID, namespace: MetadataNamespace): File? = null
+
     /** W34 下载列表：全部已离线书籍（下载页「书籍」层级用）。 */
     suspend fun listLocalFiles(): List<LocalBookFile>
 
