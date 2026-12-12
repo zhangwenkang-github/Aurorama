@@ -1,5 +1,8 @@
 package com.zhangwenkang.cinefin.presentation.film.components
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -9,6 +12,7 @@ import com.zhangwenkang.cinefin.core.R as CoreR
 import com.zhangwenkang.cinefin.core.presentation.dummy.dummyEpisode
 import com.zhangwenkang.cinefin.core.presentation.theme.CinefinTheme
 import com.zhangwenkang.cinefin.film.presentation.detail.DetailDownloadConnectionCondition
+import com.zhangwenkang.cinefin.models.FindroidItem
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -27,33 +31,36 @@ class BatchDownloadDialogJvmTest {
     @Test
     fun `确认框汇总真实待入队画质与连接条件且取消不入队`() {
         val context = RuntimeEnvironment.getApplication()
+        val scopeName = "雾港来信 · 第 1 季"
         val pending = dummyEpisode.copy(id = UUID.randomUUID(), name = "待入队")
         val downloaded = dummyEpisode.copy(id = UUID.randomUUID(), name = "已下载")
         val queued = dummyEpisode.copy(id = UUID.randomUUID(), name = "队列中")
-        var confirmed: List<com.zhangwenkang.cinefin.models.FindroidItem>? = null
-        var dismissed = false
+        var confirmed: List<FindroidItem>? = null
+        var dismissed by mutableStateOf(false)
 
         compose.setContent {
             CinefinTheme {
-                BatchDownloadDialog(
-                    title = context.getString(AppR.string.batch_download_title_selected),
-                    scopeName = "雾港来信 · 第 1 季",
-                    episodes = listOf(pending, downloaded, queued, pending),
-                    downloadedIds = setOf(downloaded.id),
-                    queuedIds = setOf(queued.id),
-                    explicitItemIds = setOf(pending.id, downloaded.id, queued.id),
-                    isLoading = false,
-                    loadFailed = false,
-                    connectionCondition = DetailDownloadConnectionCondition.WIFI_ONLY,
-                    showLimitControl = false,
-                    onRetryLoad = {},
-                    onConfirm = { confirmed = it },
-                    onDismiss = { dismissed = true },
-                )
+                if (!dismissed) {
+                    BatchDownloadDialog(
+                        title = context.getString(AppR.string.batch_download_title_selected),
+                        scopeName = scopeName,
+                        episodes = listOf(pending, downloaded, queued, pending),
+                        downloadedIds = setOf(downloaded.id),
+                        queuedIds = setOf(queued.id),
+                        explicitItemIds = setOf(pending.id, downloaded.id, queued.id),
+                        isLoading = false,
+                        loadFailed = false,
+                        connectionCondition = DetailDownloadConnectionCondition.WIFI_ONLY,
+                        showLimitControl = false,
+                        onRetryLoad = {},
+                        onConfirm = { confirmed = it },
+                        onDismiss = { dismissed = true },
+                    )
+                }
             }
         }
 
-        compose.onNodeWithText("雾港来信 · 第 1 季").assertIsDisplayed()
+        compose.onNodeWithText(scopeName).assertIsDisplayed()
         compose
             .onNodeWithText(context.getString(AppR.string.batch_download_pending_value, 1))
             .assertIsDisplayed()
@@ -71,6 +78,7 @@ class BatchDownloadDialogJvmTest {
 
         compose.onNodeWithText(context.getString(CoreR.string.cancel)).performClick()
 
+        compose.onNodeWithText(scopeName).assertDoesNotExist()
         assertTrue(dismissed)
         assertEquals(null, confirmed)
     }
@@ -78,27 +86,30 @@ class BatchDownloadDialogJvmTest {
     @Test
     fun `确认只提交去重后的实际待入队条目`() {
         val context = RuntimeEnvironment.getApplication()
+        val scopeName = "第 1 季"
         val pending = dummyEpisode.copy(id = UUID.randomUUID())
         val downloaded = dummyEpisode.copy(id = UUID.randomUUID())
-        var confirmed: List<com.zhangwenkang.cinefin.models.FindroidItem>? = null
+        var confirmed by mutableStateOf<List<FindroidItem>?>(null)
 
         compose.setContent {
             CinefinTheme {
-                BatchDownloadDialog(
-                    title = context.getString(AppR.string.batch_download_title_selected),
-                    scopeName = "第 1 季",
-                    episodes = listOf(pending, pending, downloaded),
-                    downloadedIds = setOf(downloaded.id),
-                    queuedIds = emptySet(),
-                    explicitItemIds = null,
-                    isLoading = false,
-                    loadFailed = false,
-                    connectionCondition = DetailDownloadConnectionCondition.MOBILE_DATA_ALLOWED,
-                    showLimitControl = false,
-                    onRetryLoad = {},
-                    onConfirm = { confirmed = it },
-                    onDismiss = {},
-                )
+                if (confirmed == null) {
+                    BatchDownloadDialog(
+                        title = context.getString(AppR.string.batch_download_title_selected),
+                        scopeName = scopeName,
+                        episodes = listOf(pending, pending, downloaded),
+                        downloadedIds = setOf(downloaded.id),
+                        queuedIds = emptySet(),
+                        explicitItemIds = null,
+                        isLoading = false,
+                        loadFailed = false,
+                        connectionCondition = DetailDownloadConnectionCondition.MOBILE_DATA_ALLOWED,
+                        showLimitControl = false,
+                        onRetryLoad = {},
+                        onConfirm = { confirmed = it },
+                        onDismiss = {},
+                    )
+                }
             }
         }
 
@@ -106,6 +117,7 @@ class BatchDownloadDialogJvmTest {
             .onNodeWithText(context.getString(CoreR.string.detail_download_batch_confirm))
             .performClick()
 
+        compose.onNodeWithText(scopeName).assertDoesNotExist()
         assertEquals(listOf(pending.id), confirmed?.map { item -> item.id })
     }
 
