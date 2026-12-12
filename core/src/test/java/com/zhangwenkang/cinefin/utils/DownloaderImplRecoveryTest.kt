@@ -2685,9 +2685,11 @@ class DownloaderImplRecoveryTest {
             scheduler.advanceTimeBy(15_000L)
             fixture.repository.releaseAllItemLookups()
 
-            assertTrue(
+            withTimeout(5_000L) { fixture.downloader.awaitIntentProcessingIdle() }
+            assertEquals(
                 "超时项必须落 FAILED",
-                fixture.awaitIntentStatus(slowItemId, DownloadIntentStatus.FAILED.name),
+                DownloadIntentStatus.FAILED.name,
+                fixture.dao.downloadIntent(slowItemId)?.status,
             )
             assertEquals(
                 listOf("RECEIVED", "RESOLVING", "FAILED"),
@@ -2704,6 +2706,132 @@ class DownloaderImplRecoveryTest {
             )
         } finally {
             fixture.repository.releaseAllItemLookups()
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `old queue pass preserves a newly retried legacy intent`() = runBlocking {
+        val fixture = Fixture()
+        val firstItemId = UUID(0L, 801L)
+        val retriedItemId = UUID(0L, 802L)
+        val cleanupRead = IntentTestGate()
+        try {
+            fixture.dao.seedDownloadIntent(firstItemId)
+            val failed =
+                fixture.dao.seedDownloadIntent(retriedItemId, DownloadIntentStatus.FAILED.name)
+            fixture.dao.beforeGetDownloadIntents = {
+                if (
+                    fixture.dao.downloadIntent(firstItemId)?.status ==
+                        DownloadIntentStatus.FAILED.name
+                ) {
+                    cleanupRead.blockOnce()
+                }
+            }
+
+            val firstRound = async { fixture.downloader.runIntentQueue() }
+            try {
+                cleanupRead.awaitReached()
+                assertEquals(
+                    1,
+                    fixture.dao.proxy.retryDownloadIntent(
+                        itemId = retriedItemId,
+                        expectedGeneration = failed.taskGeneration,
+                        updatedAt = failed.updatedAt + 1L,
+                    ),
+                )
+                val retried = requireNotNull(fixture.dao.downloadIntent(retriedItemId))
+                assertEquals(DownloadIntentStatus.RECEIVED.name, retried.status)
+                assertEquals(failed.taskGeneration + 1L, retried.taskGeneration)
+
+                cleanupRead.open()
+                assertEquals(1, withTimeout(5_000L) { firstRound.await() }.processedIntents)
+                assertEquals(
+                    "旧轮收尾必须保留未取得的新一代意图",
+                    retried,
+                    fixture.dao.downloadIntent(retriedItemId),
+                )
+
+                val secondRound = fixture.downloader.runIntentQueue()
+                assertEquals(1, secondRound.processedIntents)
+                assertFalse(secondRound.hasPendingIntents)
+                val resolved = requireNotNull(fixture.dao.downloadIntent(retriedItemId))
+                assertEquals(retried.taskGeneration, resolved.taskGeneration)
+                assertEquals(DownloadIntentStatus.FAILED.name, resolved.status)
+                assertEquals(DownloadFailureReason.CANCELLED.name, resolved.failureReason)
+                assertTrue(fixture.dao.sourceIds().isEmpty())
+            } finally {
+                cleanupRead.open()
+                firstRound.join()
+            }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `old resolver cannot adopt the retry generation when reading Room`() = runBlocking {
+        val fixture = Fixture()
+        val itemId = UUID(0L, 803L)
+        val sourceId = "retry-generation-source"
+        val oldRoomRead = IntentTestGate()
+        val newOriginRead = IntentTestGate()
+        try {
+            fixture.prepareMusicOrigin(itemId, "retry generation", sourceId)
+            val original =
+                fixture.seedReceivedIntentWithPendingSidecar(itemId, sourceId, "retry generation")
+            fixture.dao.beforeGetDownloadIntent = { id ->
+                if (id == itemId) oldRoomRead.blockOnce()
+            }
+            fixture.repository.beforeGetItemForOrigin = { id ->
+                if (id == itemId) newOriginRead.blockOnce()
+            }
+
+            val oldRound = async { fixture.downloader.runIntentQueue() }
+            try {
+                oldRoomRead.awaitReached()
+                assertEquals(
+                    DownloadIntentStatus.RESOLVING.name,
+                    fixture.dao.downloadIntent(itemId)?.status,
+                )
+                assertEquals(
+                    original.taskGeneration,
+                    fixture.dao.downloadIntent(itemId)?.taskGeneration,
+                )
+
+                fixture.cancelIntent(itemId)
+                fixture.retryIntent(itemId)
+                newOriginRead.awaitReached()
+                val retryGeneration = original.taskGeneration + 2L
+                assertEquals(
+                    DownloadIntentStatus.RESOLVING.name,
+                    fixture.dao.downloadIntent(itemId)?.status,
+                )
+                assertEquals(retryGeneration, fixture.dao.downloadIntent(itemId)?.taskGeneration)
+
+                oldRoomRead.open()
+                assertEquals(1, withTimeout(5_000L) { oldRound.await() }.processedIntents)
+                assertEquals("旧解析不得占用新代写入 source", emptyList<String>(), fixture.dao.sourceIds())
+                assertEquals(
+                    DownloadIntentStatus.RESOLVING.name,
+                    fixture.dao.downloadIntent(itemId)?.status,
+                )
+                assertEquals(retryGeneration, fixture.dao.downloadIntent(itemId)?.taskGeneration)
+
+                newOriginRead.open()
+                withTimeout(5_000L) { fixture.downloader.awaitIntentProcessingIdle() }
+                assertEquals(listOf(sourceId), fixture.dao.sourceIds())
+                assertEquals(
+                    listOf("RECEIVED", "RESOLVING", "SOURCE_CREATED"),
+                    fixture.dao.downloadIntentStatusEvents(itemId, generation = retryGeneration),
+                )
+            } finally {
+                oldRoomRead.open()
+                newOriginRead.open()
+                oldRound.join()
+                withTimeout(5_000L) { fixture.downloader.awaitIntentProcessingIdle() }
+            }
+        } finally {
             fixture.close()
         }
     }
@@ -6158,6 +6286,26 @@ class DownloaderImplRecoveryTest {
         }
     }
 
+    private class IntentTestGate {
+        private val claimed = AtomicBoolean(false)
+        private val reached = CompletableDeferred<Unit>()
+        private val released = CompletableDeferred<Unit>()
+
+        fun blockOnce() {
+            if (!claimed.compareAndSet(false, true)) return
+            reached.complete(Unit)
+            runBlocking { released.await() }
+        }
+
+        suspend fun awaitReached() {
+            withTimeout(5_000L) { reached.await() }
+        }
+
+        fun open() {
+            released.complete(Unit)
+        }
+    }
+
     internal class Fixture(
         private val resolutionDispatcher: CoroutineDispatcher = Dispatchers.IO,
         private val resolutionDeadlineScheduler: DownloadIntentDeadlineScheduler =
@@ -7119,6 +7267,8 @@ class DownloaderImplRecoveryTest {
         var itemAvailable = true
         var sourceTaskStatusUpdateResult: Int? = null
         var onGetMovie: (() -> Unit)? = null
+        var beforeGetDownloadIntents: (() -> Unit)? = null
+        var beforeGetDownloadIntent: ((UUID) -> Unit)? = null
         var onClaimSourceRunning: (() -> Unit)? = null
         var trackParentRows = false
         var remainingEpisodes: List<Any> = emptyList()
@@ -7586,8 +7736,15 @@ class DownloaderImplRecoveryTest {
                             deleteReceipts.values
                                 .filter { it.batchId == args[0] as String }
                                 .sortedBy { it.ordinal }
-                        "getDownloadIntents" -> downloadIntents.values.toList()
-                        "getDownloadIntent" -> downloadIntents[args[0] as UUID]
+                        "getDownloadIntents" -> {
+                            beforeGetDownloadIntents?.invoke()
+                            downloadIntents.values.toList()
+                        }
+                        "getDownloadIntent" -> {
+                            val itemId = args[0] as UUID
+                            beforeGetDownloadIntent?.invoke(itemId)
+                            downloadIntents[itemId]
+                        }
                         "beginDownloadIntentDeletion" -> {
                             if (interruptIntentDeletionBeforeCommit) {
                                 interruptIntentDeletionBeforeCommit = false
@@ -8384,6 +8541,7 @@ class DownloaderImplRecoveryTest {
         val originShowLookups = CopyOnWriteArrayList<Pair<UUID, JellyfinOrigin>>()
         val originSeasonLookups = CopyOnWriteArrayList<Pair<UUID, JellyfinOrigin>>()
         private val originFailures = mutableMapOf<JellyfinOrigin, Int>()
+        var beforeGetItemForOrigin: ((UUID) -> Unit)? = null
         private var itemLookupGate: CompletableDeferred<Unit>? = null
         private var itemLookupStarted = CompletableDeferred<Unit>()
         private val itemLookupGates = java.util.concurrent.ConcurrentHashMap<UUID, ItemLookupGate>()
@@ -8542,6 +8700,7 @@ class DownloaderImplRecoveryTest {
                         "getItemForOrigin" -> {
                             val itemId = args[0] as UUID
                             val origin = args[1] as JellyfinOrigin
+                            beforeGetItemForOrigin?.invoke(itemId)
                             itemLookupGates[itemId]?.let { gate ->
                                 gate.started.complete(Unit)
                                 runBlocking { gate.release.await() }

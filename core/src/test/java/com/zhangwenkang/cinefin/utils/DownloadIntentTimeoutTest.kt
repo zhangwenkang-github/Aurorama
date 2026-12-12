@@ -86,8 +86,9 @@ internal class ManualDownloadIntentDeadlineScheduler : DownloadIntentDeadlineSch
         val result = async { block() }
         try {
             select {
-                result.onAwait { it }
+                // 注册前若超时和迟到结果都已就绪，仍以已触发的 deadline 为准。
                 expired.onAwait { throw DownloadIntentDeadlineExceededException(key) }
+                result.onAwait { it }
             }
         } finally {
             result.cancel()

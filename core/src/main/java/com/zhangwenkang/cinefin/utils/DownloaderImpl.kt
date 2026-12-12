@@ -146,7 +146,7 @@ private sealed interface PendingIntentResolution {
 
 private data class ResolvedSidecarIntent(
     val record: DownloadMediaRecord,
-    val intent: DownloadIntentDto,
+    val itemId: UUID,
     val item: FindroidItem,
     val sourceId: String,
     val origin: FrozenDownloadOrigin,
@@ -1404,11 +1404,12 @@ private constructor(
         }
         withContext(intentResolutionDispatcher) {
             database.getDownloadIntents().forEach { intent ->
-                val receivedWithoutPending =
-                    (intent.status == DownloadIntentStatus.RECEIVED.name ||
-                        intent.status == DownloadIntentStatus.SOURCE_CREATED.name) &&
+                // 只收尾轮首已观测到的同代成功项。RECEIVED 可能是重试的新代或尚未进入有界批次。
+                val completedSameGeneration =
+                    intent.status == DownloadIntentStatus.SOURCE_CREATED.name &&
+                        roomIntents[intent.itemId]?.taskGeneration == intent.taskGeneration &&
                         intent.itemId.toString() !in remainingPendingItemIds
-                if (receivedWithoutPending) {
+                if (completedSameGeneration) {
                     database.deleteDownloadIntentIfCurrent(
                         intent.itemId,
                         intent.taskGeneration,
@@ -1643,17 +1644,27 @@ private constructor(
         pending: PendingIntentResolution
     ): ResolvedSidecarIntent? =
         when (pending) {
-            is PendingIntentResolution.Sidecar -> resolveSidecarMedia(pending.record)
+            is PendingIntentResolution.Sidecar ->
+                resolveSidecarMedia(pending.record, pending.key.generation)
             is PendingIntentResolution.Legacy -> null
         }
 
-    private suspend fun resolveSidecarMedia(record: DownloadMediaRecord): ResolvedSidecarIntent {
+    private suspend fun resolveSidecarMedia(
+        record: DownloadMediaRecord,
+        generation: Long,
+    ): ResolvedSidecarIntent {
         val itemId = checkNotNull(record.itemId.toUuidOrNull())
         val intent =
             withContext(intentResolutionDispatcher) { database.getDownloadIntent(itemId) }
                 ?: error("下载意图在解析期间消失：$itemId")
+        check(
+            intent.taskGeneration == generation &&
+                intent.status == DownloadIntentStatus.RESOLVING.name
+        ) {
+            "下载意图解析代次或状态已变化：$itemId"
+        }
         val anchor = intent.downloadOriginAnchor() ?: error("下载意图来源锚不完整：$itemId")
-        if (resolveExactSidecar(sidecar.allRecords(), anchor, intent.taskGeneration) != record) {
+        if (resolveExactSidecar(sidecar.allRecords(), anchor, generation) != record) {
             error("下载意图 sidecar 已变化或来源不精确：$itemId")
         }
         val origin = JellyfinOrigin(anchor.serverId, anchor.userId)
@@ -1671,12 +1682,12 @@ private constructor(
                     "冻结来源媒体源缺失或歧义：${origin.serverId}/${origin.userId}/" +
                         "${record.sourceId ?: "implicit"}"
                 )
-        if (resolveExactSidecar(sidecar.allRecords(), anchor, intent.taskGeneration) != record) {
+        if (resolveExactSidecar(sidecar.allRecords(), anchor, generation) != record) {
             error("下载意图 sidecar 在 resolver 返回后发生变化：$itemId")
         }
         return ResolvedSidecarIntent(
             record = record,
-            intent = intent,
+            itemId = itemId,
             item = item,
             sourceId = frozenSource.id,
             origin = FrozenDownloadOrigin(origin.serverId, origin.userId.toString()),
@@ -1687,7 +1698,7 @@ private constructor(
         pending: PendingIntentResolution,
         resolved: ResolvedSidecarIntent?,
     ) {
-        if (pending is PendingIntentResolution.Legacy || resolved == null) {
+        if (pending !is PendingIntentResolution.Sidecar || resolved == null) {
             failPendingIntent(
                 pending,
                 DownloadFailureReason.CANCELLED,
@@ -1715,14 +1726,12 @@ private constructor(
                     origin = resolved.origin,
                     placement = resolved.record.placement,
                     intentFence =
-                        (pending as? PendingIntentResolution.Sidecar)
-                            ?.takeIf(PendingIntentResolution.Sidecar::usesRoomFence)
-                            ?.let {
-                                DownloadIntentSourceFence(
-                                    itemId = resolved.intent.itemId,
-                                    generation = resolved.intent.taskGeneration,
-                                )
-                            },
+                        pending.takeIf(PendingIntentResolution.Sidecar::usesRoomFence)?.let {
+                            DownloadIntentSourceFence(
+                                itemId = resolved.itemId,
+                                generation = it.key.generation,
+                            )
+                        },
                 )
             if (handle == -1L) {
                 error("加入下载队列失败：${queueError ?: "未知错误"}")
@@ -1730,7 +1739,7 @@ private constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            Timber.w(failure, "解析 sidecar 下载意图失败：%s", resolved.intent.itemId)
+            Timber.w(failure, "解析 sidecar 下载意图失败：%s", resolved.itemId)
             failPendingIntent(
                 pending,
                 DownloadFailureReason.SERVER_ERROR,

@@ -1,10 +1,12 @@
 package com.zhangwenkang.cinefin.work
 
 import androidx.work.ListenableWorker
+import com.zhangwenkang.cinefin.models.DownloadIntentStatus
 import com.zhangwenkang.cinefin.utils.DownloaderImplRecoveryTest
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -49,7 +51,14 @@ class DownloadIntentWorkerFeedbackTest {
         runBlocking {
             val fixture = DownloaderImplRecoveryTest.Fixture()
             try {
-                repeat(65) { index -> fixture.dao.seedDownloadIntent(UUID(0L, 900L + index)) }
+                val intents =
+                    List(BOUNDED_BATCH_SIZE + 1) { index ->
+                        fixture.dao
+                            .seedDownloadIntent(UUID(0L, 900L + index))
+                            .copy(createdAt = index.toLong())
+                            .also(fixture.dao::putDownloadIntent)
+                    }
+                val lastIntent = intents.last()
 
                 val outcome = fixture.downloader.runIntentQueue()
 
@@ -62,6 +71,24 @@ class DownloadIntentWorkerFeedbackTest {
                         it.third.workSpec.workerClassName.endsWith("DownloadIntentWorker")
                     },
                 )
+                assertEquals(
+                    "首轮收尾必须保留超出批次上限的第 65 项",
+                    lastIntent,
+                    fixture.dao.downloadIntent(lastIntent.itemId),
+                )
+                assertTrue(
+                    intents.dropLast(1).all {
+                        fixture.dao.downloadIntent(it.itemId)?.status ==
+                            DownloadIntentStatus.FAILED.name
+                    }
+                )
+
+                val continuation = fixture.downloader.runIntentQueue()
+                assertEquals(1, continuation.processedIntents)
+                assertFalse(continuation.hasPendingIntents)
+                val terminal = requireNotNull(fixture.dao.downloadIntent(lastIntent.itemId))
+                assertEquals(lastIntent.taskGeneration, terminal.taskGeneration)
+                assertEquals(DownloadIntentStatus.FAILED.name, terminal.status)
             } finally {
                 fixture.close()
             }
