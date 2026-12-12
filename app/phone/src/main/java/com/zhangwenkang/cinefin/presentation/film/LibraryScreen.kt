@@ -608,7 +608,11 @@ private fun LibraryScreenLayout(
         when {
             bookshelfEmptyAfterRefresh -> ""
             state.tab == LibraryTab.Library ->
-                libraryCountText(loadedCount = displayItems.size, totalCount = state.totalCount)
+                libraryCountText(
+                    loadedCount = displayItems.size,
+                    totalCount = state.totalCount,
+                    familyPage = familyPage,
+                )
             else -> libraryCountText(loadedCount = tabItems.size, totalCount = tabItems.size)
         }
 

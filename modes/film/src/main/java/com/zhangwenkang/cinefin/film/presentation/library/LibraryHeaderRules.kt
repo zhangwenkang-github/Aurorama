@@ -190,15 +190,20 @@ fun librarySortByFor(libraryType: CollectionType, sortBy: SortBy): SortBy =
  * 工具行计数文案（W54-B）：`1-94 / 94`。
  *
  * - 总数未知（离线 / 请求失败）时只显示已加载条数；
- * - 已加载 >= 总数时显示完整范围 `1-N / N`；
+ * - 家庭录像从当前页的首项算起，其余连续加载的库从 1 算起，末项不超过总数；
  * - 空库返回空串（空态本身已经在说"这里没有内容"）。
  */
-fun libraryCountText(loadedCount: Int, totalCount: Int?): String {
+fun libraryCountText(
+    loadedCount: Int,
+    totalCount: Int?,
+    familyPage: FamilyVideoPage? = null,
+): String {
     val loaded = loadedCount.coerceAtLeast(0)
     if (totalCount == null || totalCount <= 0) {
         return if (loaded > 0) loaded.toString() else ""
     }
-    if (loaded <= 0) return "0 / $totalCount"
-    val visible = loaded.coerceAtMost(totalCount)
-    return "1-$visible / $totalCount"
+    val start = familyPage?.startIndex ?: 0
+    if (loaded == 0 || start >= totalCount) return "0 / $totalCount"
+    val end = start + loaded.coerceAtMost(totalCount - start)
+    return "${start + 1}-$end / $totalCount"
 }

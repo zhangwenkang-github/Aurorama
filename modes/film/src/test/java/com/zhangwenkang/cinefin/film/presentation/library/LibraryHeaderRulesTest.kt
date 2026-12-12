@@ -174,6 +174,17 @@ class LibraryHeaderRulesTest {
     }
 
     @Test
+    fun `family video count starts at the requested page and stops at the last video`() {
+        val second = FamilyVideoPage.resolve(requestedPage = 2, totalVideos = 72)
+        assertEquals("13-24 / 72", libraryCountText(12, 72, second))
+        assertEquals("13-14 / 72", libraryCountText(2, 72, second))
+        val last = FamilyVideoPage.resolve(requestedPage = 6, totalVideos = 65)
+        assertEquals("61-65 / 65", libraryCountText(5, 65, last))
+        assertEquals("61-65 / 65", libraryCountText(12, 65, last))
+        assertEquals("", libraryCountText(0, 0, FamilyVideoPage.resolve(1, 0)))
+    }
+
+    @Test
     fun `count text degrades when the total is unknown or empty`() {
         assertEquals("30", libraryCountText(loadedCount = 30, totalCount = null))
         assertEquals("", libraryCountText(loadedCount = 0, totalCount = null))
