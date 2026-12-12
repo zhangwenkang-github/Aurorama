@@ -4,7 +4,9 @@ import com.zhangwenkang.cinefin.models.BookDownloadTaskDto
 import com.zhangwenkang.cinefin.utils.DownloadCanonicalIdentity
 import com.zhangwenkang.cinefin.utils.DownloadMediaKind
 import com.zhangwenkang.cinefin.utils.DownloadMediaSidecar
+import com.zhangwenkang.cinefin.utils.requireComplete
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
@@ -231,6 +233,269 @@ class BookDownloadFailureRecoveryTest {
             )
             assertEquals(1, transferCalls.size)
             assertEquals(1, provenanceWrites.size)
+        } finally {
+            scope.cancel()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `restore preserves the origin of a completed book with a newer failed sibling`() =
+        runBlocking {
+            val root = createTempDirectory(prefix = "book-restore-origin").toFile()
+            val target = File(root, "$ITEM_ID.book")
+            val partial = File(root, "$ITEM_ID.book.part")
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val sidecar = DownloadMediaSidecar.forFile(File(root, "download_media.tsv"))
+            try {
+                target.writeBytes(byteArrayOf(7))
+                assertTrue(
+                    recordBookDownloadProvenance(
+                        sidecar,
+                        BookDownloadOrigin(SERVER_ID, USER_ID, ITEM_ID, "A"),
+                    )
+                )
+                val store =
+                    InMemoryBookDownloadTaskStore(
+                        listOf(
+                            task(BookDownloadStatus.COMPLETED, target, updatedAt = 1L),
+                            task(
+                                status = BookDownloadStatus.FAILED,
+                                target = target,
+                                userId = OTHER_USER_ID,
+                                updatedAt = 2L,
+                                failureReason = "CANCELLED",
+                            ),
+                        )
+                    )
+                val restarted =
+                    manager(
+                        store = store,
+                        transfer = completedFileTransfer(),
+                        target = target,
+                        partial = partial,
+                        scope = scope,
+                        credentialsProvider = { credentials().copy(userId = OTHER_USER_ID) },
+                        recordProvenance = { recordBookDownloadProvenance(sidecar, it) },
+                    )
+
+                restarted.awaitRestored()
+
+                assertEquals(byteArrayOf(7).toList(), target.readBytes().toList())
+                assertEquals(
+                    USER_ID,
+                    sidecar.allRecords().requireComplete().single().provenance()?.userId,
+                )
+                assertEquals(
+                    BookDownloadStatus.FAILED.name,
+                    store.snapshot().single { it.userId == OTHER_USER_ID.toString() }.status,
+                )
+            } finally {
+                scope.cancel()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `enqueue does not attribute an existing completed book to a failed sibling`() =
+        runBlocking {
+            val root = createTempDirectory(prefix = "book-existing-origin").toFile()
+            val target = File(root, "$ITEM_ID.book")
+            val partial = File(root, "$ITEM_ID.book.part")
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val sidecar = DownloadMediaSidecar.forFile(File(root, "download_media.tsv"))
+            val switched = AtomicBoolean(false)
+            val release = CompletableDeferred<Unit>()
+            try {
+                val store =
+                    InMemoryBookDownloadTaskStore(
+                        listOf(
+                            task(BookDownloadStatus.RUNNING, target, updatedAt = 1L),
+                            task(
+                                status = BookDownloadStatus.FAILED,
+                                target = target,
+                                userId = OTHER_USER_ID,
+                                updatedAt = 20L,
+                                failureReason = "CANCELLED",
+                            ),
+                        )
+                    )
+                val downloader =
+                    manager(
+                        store = store,
+                        transfer = completedFileTransfer { release.await() },
+                        target = target,
+                        partial = partial,
+                        scope = scope,
+                        credentialsProvider = {
+                            if (switched.get()) credentials().copy(userId = OTHER_USER_ID)
+                            else credentials()
+                        },
+                        recordProvenance = { recordBookDownloadProvenance(sidecar, it) },
+                        // A 的完成时间可能早于 B 的持久更新时间，例如系统时钟回拨后。
+                        clock = { 10L },
+                    )
+                downloader.awaitRestored()
+                release.complete(Unit)
+                withTimeout(5_000L) {
+                    downloader.tasks.first {
+                        it.any { task ->
+                            task.userId == USER_ID && task.status == BookDownloadStatus.COMPLETED
+                        }
+                    }
+                }
+                assertEquals(
+                    USER_ID,
+                    sidecar.allRecords().requireComplete().single().provenance()?.userId,
+                )
+                switched.set(true)
+
+                assertEquals(
+                    BookDownloadEnqueueResult.AlreadyDownloaded,
+                    downloader.enqueueBookDownload(ITEM_ID, "B"),
+                )
+                val failure = runCatching {
+                    downloader.awaitBookDownload(ITEM_ID, "B")
+                }
+                    .exceptionOrNull()
+                assertEquals("现有书籍文件无法确认属于当前账户或服务器", failure?.message)
+                assertTrue(failure is IOException)
+
+                assertEquals(byteArrayOf(7).toList(), target.readBytes().toList())
+                assertEquals(
+                    USER_ID,
+                    sidecar.allRecords().requireComplete().single().provenance()?.userId,
+                )
+                assertEquals(
+                    BookDownloadStatus.FAILED.name,
+                    store.snapshot().single { it.userId == OTHER_USER_ID.toString() }.status,
+                )
+            } finally {
+                scope.cancel()
+                release.complete(Unit)
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `another user cannot enqueue a competing transfer to the same book file`() = runBlocking {
+        val root = createTempDirectory(prefix = "book-shared-target").toFile()
+        val target = File(root, "$ITEM_ID.book")
+        val partial = File(root, "$ITEM_ID.book.part")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val transferStarted = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val switched = AtomicBoolean(false)
+        try {
+            val store = InMemoryBookDownloadTaskStore()
+            val downloader =
+                manager(
+                    store = store,
+                    transfer =
+                        object : BookDownloadTransfer {
+                            override suspend fun download(
+                                request: BookDownloadTransferRequest,
+                                onMetadata: suspend (String?, Long) -> Unit,
+                                onProgress: suspend (Long, Long) -> Unit,
+                            ): BookDownloadTransferResult {
+                                transferStarted.complete(Unit)
+                                release.await()
+                                request.targetFile.writeBytes(byteArrayOf(7))
+                                return BookDownloadTransferResult(totalBytes = 1L, validator = null)
+                            }
+                        },
+                    target = target,
+                    partial = partial,
+                    scope = scope,
+                    credentialsProvider = {
+                        if (switched.get()) credentials().copy(userId = OTHER_USER_ID)
+                        else credentials()
+                    },
+                )
+            assertEquals(
+                BookDownloadEnqueueResult.Queued,
+                downloader.enqueueBookDownload(ITEM_ID, "A"),
+            )
+            withTimeout(5_000L) { transferStarted.await() }
+            switched.set(true)
+
+            assertEquals(
+                BookDownloadEnqueueResult.AlreadyQueued,
+                downloader.enqueueBookDownload(ITEM_ID, "B"),
+            )
+            val failure = runCatching {
+                withTimeout(5_000L) { downloader.awaitBookDownload(ITEM_ID, "B") }
+            }
+                .exceptionOrNull()
+            assertEquals("此书正在从另一账户或服务器下载", failure?.message)
+            assertTrue(failure is IOException)
+            assertEquals(listOf(USER_ID.toString()), store.snapshot().map { it.userId })
+        } finally {
+            scope.cancel()
+            release.complete(Unit)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `different users have separate partial files and resume validators`() = runBlocking {
+        val root = createTempDirectory(prefix = "book-partial-owner").toFile()
+        val target = File(root, "$ITEM_ID.book")
+        val partial = File(root, "$ITEM_ID.book.part")
+        val firstUsersPartial =
+            File(root, "${partial.name}.1").also { it.writeBytes(byteArrayOf(7)) }
+        val firstAttempt = CompletableDeferred<BookDownloadTransferRequest>()
+        val resumedAttempt = CompletableDeferred<BookDownloadTransferRequest>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val store =
+                InMemoryBookDownloadTaskStore(
+                    listOf(
+                        task(BookDownloadStatus.FAILED, target, taskGeneration = 1L)
+                            .copy(resumeValidator = "a-validator")
+                    )
+                )
+            val downloader =
+                manager(
+                    store = store,
+                    transfer =
+                        object : BookDownloadTransfer {
+                            override suspend fun download(
+                                request: BookDownloadTransferRequest,
+                                onMetadata: suspend (String?, Long) -> Unit,
+                                onProgress: suspend (Long, Long) -> Unit,
+                            ): BookDownloadTransferResult {
+                                if (request.taskGeneration == 1L) {
+                                    assertFalse(request.partialFile.exists())
+                                    request.partialFile.writeBytes(byteArrayOf(8))
+                                    onMetadata("b-validator", 2L)
+                                    firstAttempt.complete(request)
+                                } else {
+                                    resumedAttempt.complete(request)
+                                }
+                                kotlinx.coroutines.awaitCancellation()
+                            }
+                        },
+                    target = target,
+                    partial = partial,
+                    scope = scope,
+                    credentialsProvider = { credentials().copy(userId = OTHER_USER_ID) },
+                )
+
+            assertEquals(
+                BookDownloadEnqueueResult.Queued,
+                downloader.enqueueBookDownload(ITEM_ID, "B"),
+            )
+            val request = withTimeout(5_000L) { firstAttempt.await() }
+            assertEquals(null, request.resumeValidator)
+            assertFalse(request.targetFile == File(root, "${target.name}.commit.1"))
+            assertTrue(downloader.pauseBookDownload(ITEM_ID))
+            assertTrue(downloader.resumeBookDownload(ITEM_ID))
+
+            val resumed = withTimeout(5_000L) { resumedAttempt.await() }
+            assertEquals("b-validator", resumed.resumeValidator)
+            assertEquals(byteArrayOf(8).toList(), resumed.partialFile.readBytes().toList())
+            assertEquals(byteArrayOf(7).toList(), firstUsersPartial.readBytes().toList())
         } finally {
             scope.cancel()
             root.deleteRecursively()
@@ -1186,6 +1451,7 @@ class BookDownloadFailureRecoveryTest {
         clearProvenance: (UUID) -> Boolean = { true },
         deleteTitle: (UUID) -> Boolean = { true },
         deleteFile: (File) -> Boolean = { deleteFileIfPresent(it) },
+        clock: () -> Long = System::currentTimeMillis,
     ): BookDownloadManager =
         BookDownloadManager(
             store = store,
@@ -1198,15 +1464,19 @@ class BookDownloadFailureRecoveryTest {
             clearProvenance = clearProvenance,
             deleteTitle = deleteTitle,
             deleteFile = deleteFile,
+            clock = clock,
         )
 
-    private fun completedFileTransfer(): BookDownloadTransfer =
+    private fun completedFileTransfer(
+        beforeComplete: suspend () -> Unit = {}
+    ): BookDownloadTransfer =
         object : BookDownloadTransfer {
             override suspend fun download(
                 request: BookDownloadTransferRequest,
                 onMetadata: suspend (String?, Long) -> Unit,
                 onProgress: suspend (Long, Long) -> Unit,
             ): BookDownloadTransferResult {
+                beforeComplete()
                 request.partialFile.writeBytes(byteArrayOf(7))
                 atomicMove(request.partialFile, request.targetFile)
                 return BookDownloadTransferResult(totalBytes = 1, validator = "\"v\"")

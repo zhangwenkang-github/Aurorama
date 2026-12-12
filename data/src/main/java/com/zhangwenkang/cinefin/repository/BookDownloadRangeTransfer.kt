@@ -403,28 +403,24 @@ internal class BookDownloadManager(
         title: String?,
     ): File {
         restored.await()
-        val existing = itemLifecycle(itemId).withLock { completedFileIfReady(itemId) }
+        val existing =
+            itemLifecycle(itemId).withLock { completedFileIfReady(itemId, checkOrigin = true) }
         if (existing != null) return existing
 
         val credentials = credentialsProvider()
         val canonicalKey = canonicalBookDownloadKey(credentials, itemId)
         val result =
-            itemLifecycle(itemId).withLock { enqueueBookDownload(itemId, title, credentials) }
+            itemLifecycle(itemId).withLock {
+                enqueueBookDownload(itemId, title, credentials, awaitCompletion = true)
+            }
         if (result == BookDownloadEnqueueResult.BlockedByDelete) {
             throw IOException("书籍删除尚未完成，请重试删除")
         }
         if (result == BookDownloadEnqueueResult.AlreadyDownloaded) {
-            return awaitVisibleFile(
-                fileProvider = { localFileProvider(itemId) },
-                deadlineMs = alreadyDownloadedDeadlineMs,
-            )
+            return awaitVisibleFile(itemId, credentials)
         }
         val deferred = lock.withLock { results[canonicalKey] }
-        return deferred?.await()
-            ?: awaitVisibleFile(
-                fileProvider = { localFileProvider(itemId) },
-                deadlineMs = alreadyDownloadedDeadlineMs,
-            )
+        return deferred?.await() ?: awaitVisibleFile(itemId, credentials)
     }
 
     fun cancelBookDownload(itemId: UUID) {
@@ -546,7 +542,12 @@ internal class BookDownloadManager(
     private fun generationPartialFileFor(task: BookDownloadTask): File {
         val target = task.targetPath?.let(::File) ?: localFileProvider(task.itemId)
         val basePartial = File(target.parentFile, "${target.name}.part")
-        return generationPartialFile(basePartial, task.taskGeneration)
+        val scoped = generationPartialFile(basePartial, task.taskGeneration, task.canonicalKey)
+        return if (scoped.isFile || hasOtherBookOwnerLocked(task.itemId, task.canonicalKey)) {
+            scoped
+        } else {
+            generationPartialFile(basePartial, task.taskGeneration)
+        }
     }
 
     suspend fun deleteBookDownload(
@@ -649,6 +650,7 @@ internal class BookDownloadManager(
         itemId: UUID,
         title: String?,
         credentials: BookDownloadCredentials,
+        awaitCompletion: Boolean = false,
     ): BookDownloadEnqueueResult {
         val canonicalKey = canonicalBookDownloadKey(credentials, itemId)
         return lock.withLock {
@@ -660,8 +662,18 @@ internal class BookDownloadManager(
             }
             val target = localFileProvider(itemId)
             if (target.isComplete()) {
-                partialFileProvider(itemId).delete()
+                if (awaitCompletion) requireCompletedOriginLocked(itemId, credentials)
                 return@withLock BookDownloadEnqueueResult.AlreadyDownloaded
+            }
+            val otherActiveOwner =
+                bookOwnersLocked(itemId).any { task ->
+                    task.canonicalKey != canonicalKey &&
+                        (jobs[task.canonicalKey]?.job?.isCompleted == false ||
+                            retiringJobs[task.canonicalKey]?.job?.isCompleted == false)
+                }
+            if (otherActiveOwner) {
+                if (awaitCompletion) throw IOException("此书正在从另一账户或服务器下载")
+                return@withLock BookDownloadEnqueueResult.AlreadyQueued
             }
             val existing = mutableTasks.value.firstOrNull { it.canonicalKey == canonicalKey }
             val generation = (existing?.taskGeneration ?: 0L) + 1L
@@ -671,6 +683,7 @@ internal class BookDownloadManager(
                     basePartial = partialFileProvider(itemId),
                     existing = existing,
                     generation = generation,
+                    allowLegacy = !hasOtherBookOwnerLocked(itemId, canonicalKey),
                 )
             val now = clock()
             val running =
@@ -686,7 +699,7 @@ internal class BookDownloadManager(
                     serverId = credentials.serverId,
                     userId = credentials.userId,
                     targetPath = target.absolutePath,
-                    resumeValidator = existing?.resumeValidator,
+                    resumeValidator = existing?.resumeValidator?.takeIf { partial.isComplete() },
                     createdAtEpochMillis =
                         existing?.createdAtEpochMillis?.takeIf { it > 0L } ?: now,
                     updatedAtEpochMillis = now,
@@ -704,6 +717,7 @@ internal class BookDownloadManager(
                     runCatching { dto.toBookDownloadTask() }.getOrNull()
                 }
             val reconciled = reconcileCoexistingDeleteReceipts(loaded)
+            val ownersByItem = reconciled.filterNot { it.isDeleteRecord() }.groupBy { it.itemId }
             lock.withLock {
                 mutableTasks.value =
                     reconciled.sortedWith(
@@ -722,6 +736,9 @@ internal class BookDownloadManager(
                 val target = task.targetPath?.let(::File) ?: localFileProvider(task.itemId)
                 val basePartial = File(target.parentFile, "${target.name}.part")
                 if (target.isComplete()) {
+                    // 多条来源行共用一个旧成品路径，不能根据遍历次序认领已有成品。
+                    if (ownersByItem[task.itemId]?.size != 1 || !task.canOwnCompletedFile())
+                        continue
                     val recorded =
                         recordProvenance(
                             BookDownloadOrigin(
@@ -773,6 +790,7 @@ internal class BookDownloadManager(
                         basePartial = basePartial,
                         existing = task,
                         generation = generation,
+                        allowLegacy = ownersByItem[task.itemId]?.size == 1,
                     )
                 val resumed =
                     task.copy(
@@ -782,6 +800,7 @@ internal class BookDownloadManager(
                         taskGeneration = generation,
                         downloadedBytes = partial.takeIf { it.isFile }?.length() ?: 0L,
                         targetPath = target.absolutePath,
+                        resumeValidator = task.resumeValidator?.takeIf { partial.isComplete() },
                         updatedAtEpochMillis = clock(),
                     )
                 // 先持久化「等待自动恢复」再启动：重启窗口内崩溃时会以 PENDING 再次进入恢复分支，不会留下假的「进行中」。
@@ -811,7 +830,15 @@ internal class BookDownloadManager(
                 targetPath = target.absolutePath,
                 updatedAtEpochMillis = clock(),
             )
-        val commitFile = commitFileFor(target, running.taskGeneration)
+        val targetPartial = File(target.parentFile, "${target.name}.part")
+        val scoped =
+            generationPartialFile(targetPartial, running.taskGeneration, running.canonicalKey)
+        val commitFile =
+            commitFileFor(
+                target,
+                running.taskGeneration,
+                canonicalKey = running.canonicalKey.takeIf { partial == scoped },
+            )
         saveLocked(running)
         val result = CompletableDeferred<File>()
         val job =
@@ -942,7 +969,7 @@ internal class BookDownloadManager(
         } catch (cancellation: CancellationException) {
             result.cancel(cancellation)
             if (isCurrent(task)) {
-                clearProvenance(task.itemId)
+                if (!target.isComplete()) clearProvenance(task.itemId)
                 transitionIfCurrent(
                     task,
                     BookDownloadStatus.FAILED,
@@ -953,7 +980,7 @@ internal class BookDownloadManager(
             throw cancellation
         } catch (error: Throwable) {
             if (isCurrent(task)) {
-                clearProvenance(task.itemId)
+                if (!target.isComplete()) clearProvenance(task.itemId)
                 val failed =
                     transitionIfCurrent(
                         task,
@@ -1127,13 +1154,16 @@ internal class BookDownloadManager(
     }
 
     private suspend fun awaitVisibleFile(
-        fileProvider: () -> File,
-        deadlineMs: Long,
+        itemId: UUID,
+        credentials: BookDownloadCredentials,
     ): File {
-        val deadline = clock() + deadlineMs.coerceAtLeast(0L)
+        val deadline = clock() + alreadyDownloadedDeadlineMs.coerceAtLeast(0L)
         while (true) {
-            val file = fileProvider()
-            if (file.isComplete()) return file
+            val file = localFileProvider(itemId)
+            if (file.isComplete()) {
+                lock.withLock { requireCompletedOriginLocked(itemId, credentials) }
+                return file
+            }
             val remaining = deadline - clock()
             if (remaining <= 0L) {
                 throw IOException("下载任务已标记为已有文件，但文件在 deadline 内仍不可见")
@@ -1144,17 +1174,31 @@ internal class BookDownloadManager(
 
     private fun File.isComplete(): Boolean = isFile && length() > 0L
 
-    private suspend fun completedFileIfReady(itemId: UUID): File? = lock.withLock {
+    private suspend fun completedFileIfReady(
+        itemId: UUID,
+        checkOrigin: Boolean = false,
+    ): File? = lock.withLock {
         val target = localFileProvider(itemId)
         if (!target.isComplete()) return@withLock null
         if (hasUnresolvedDeleteReceiptLocked(itemId)) return@withLock null
 
+        val owners = bookOwnersLocked(itemId)
+        if (checkOrigin && owners.isNotEmpty()) {
+            val credentials = runCatching {
+                credentialsProvider()
+            }
+                .getOrElse {
+                    if (it is CancellationException) throw it
+                    null
+                }
+            if (credentials != null) {
+                requireCompletedOriginLocked(itemId, credentials)
+            } else if (owners.size > 1) {
+                throw IOException("现有书籍文件无法确认属于当前账户或服务器")
+            }
+        }
         val task =
-            mutableTasks.value
-                .asSequence()
-                .filter { it.itemId == itemId && !it.isDeleteRecord() }
-                .sortedByDescending { it.updatedAtEpochMillis }
-                .firstOrNull() ?: return@withLock target
+            owners.singleOrNull()?.takeIf { it.canOwnCompletedFile() } ?: return@withLock target
         if (
             task.status == BookDownloadStatus.RUNNING &&
                 jobs[task.canonicalKey]?.job?.isActive == true
@@ -1197,9 +1241,36 @@ internal class BookDownloadManager(
         )
         val basePartial = File(target.parentFile, "${target.name}.part")
         basePartial.delete()
-        target.parentFile?.let { parent -> deleteGeneratedSiblings(parent, "${basePartial.name}.") }
+        target.parentFile?.let { parent ->
+            deleteGeneratedSiblings(parent, "${basePartial.name}.")
+            deleteGeneratedSiblings(
+                parent,
+                "${basePartial.name}.${artifactOwner(task.canonicalKey)}.",
+            )
+        }
         target
     }
+
+    private fun requireCompletedOriginLocked(itemId: UUID, credentials: BookDownloadCredentials) {
+        val owners = bookOwnersLocked(itemId)
+        if (owners.isEmpty()) return
+        val owner = owners.singleOrNull { it.canOwnCompletedFile() }
+        if (owner?.canonicalKey != canonicalBookDownloadKey(credentials, itemId)) {
+            throw IOException("现有书籍文件无法确认属于当前账户或服务器")
+        }
+    }
+
+    private fun bookOwnersLocked(itemId: UUID): List<BookDownloadTask> =
+        mutableTasks.value.filter { it.itemId == itemId && !it.isDeleteRecord() }
+
+    private fun hasOtherBookOwnerLocked(itemId: UUID, canonicalKey: String): Boolean =
+        bookOwnersLocked(itemId).any { it.canonicalKey != canonicalKey }
+
+    private fun BookDownloadTask.canOwnCompletedFile(): Boolean =
+        status == BookDownloadStatus.COMPLETED ||
+            status == BookDownloadStatus.RUNNING ||
+            status == BookDownloadStatus.PENDING ||
+            failureReason == "PROVENANCE_WRITE_FAILED"
 
     private fun itemLifecycle(itemId: UUID): Mutex =
         synchronized(itemLifecycles) { itemLifecycles.getOrPut(itemId) { Mutex() } }
@@ -1301,6 +1372,13 @@ internal class BookDownloadManager(
         if (!deleteFile(basePartial)) failures += "part:${basePartial.name}"
         if (!deleteFile(partial)) failures += "part:${partial.name}"
         if (!deleteFile(commit)) failures += "commit:${commit.name}"
+        val scopedPartial =
+            generationPartialFile(basePartial, receipt.taskGeneration, receipt.canonicalKey)
+        val scopedCommit = commitFileFor(target, receipt.taskGeneration, receipt.canonicalKey)
+        if (scopedPartial.exists() && !deleteFile(scopedPartial))
+            failures += "part:${scopedPartial.name}"
+        if (scopedCommit.exists() && !deleteFile(scopedCommit))
+            failures += "commit:${scopedCommit.name}"
         if (!deleteTitle(itemId)) failures += "title"
         if (!clearProvenance(itemId)) failures += "provenance"
         return failures
@@ -1323,25 +1401,56 @@ internal class BookDownloadManager(
         basePartial: File,
         existing: BookDownloadTask?,
         generation: Long,
+        allowLegacy: Boolean,
     ): File {
-        val destination = generationPartialFile(basePartial, generation)
-        if (retiringJobs[canonicalKey]?.job?.isActive == true) return destination
-        val previous =
+        val previousScoped =
             existing
-                ?.let { generationPartialFile(basePartial, it.taskGeneration) }
+                ?.let { generationPartialFile(basePartial, it.taskGeneration, canonicalKey) }
                 ?.takeIf { it.isFile }
-        val source = previous ?: basePartial.takeIf { it.isFile }
+        val scopedDestination = generationPartialFile(basePartial, generation, canonicalKey)
+        val destination =
+            if (!allowLegacy || previousScoped != null || scopedDestination.isFile) {
+                scopedDestination
+            } else {
+                generationPartialFile(basePartial, generation)
+            }
+        if (retiringJobs[canonicalKey]?.job?.isCompleted == false) return destination
+        val previousLegacy =
+            existing
+                ?.takeIf { allowLegacy }
+                ?.let { task ->
+                    generationPartialFile(basePartial, task.taskGeneration).takeIf { it.isFile }
+                        ?: basePartial.takeIf { it.isFile }
+                }
+        val source = previousScoped ?: previousLegacy.takeUnless { scopedDestination.isFile }
         if (source != null && source != destination) {
             runCatching { atomicMove(source, destination) }
         }
         return destination
     }
 
-    private fun generationPartialFile(basePartial: File, generation: Long): File =
-        File(basePartial.parentFile, "${basePartial.name}.$generation")
+    private fun generationPartialFile(
+        basePartial: File,
+        generation: Long,
+        canonicalKey: String? = null,
+    ): File =
+        File(
+            basePartial.parentFile,
+            "${basePartial.name}.${artifactSuffix(generation, canonicalKey)}",
+        )
 
-    private fun commitFileFor(target: File, generation: Long): File =
-        File(target.parentFile, "${target.name}.commit.$generation")
+    private fun commitFileFor(
+        target: File,
+        generation: Long,
+        canonicalKey: String? = null,
+    ): File =
+        File(target.parentFile, "${target.name}.commit.${artifactSuffix(generation, canonicalKey)}")
+
+    private fun artifactSuffix(generation: Long, canonicalKey: String?): String =
+        canonicalKey?.let { "${artifactOwner(it)}.$generation" } ?: generation.toString()
+
+    private fun artifactOwner(canonicalKey: String): UUID =
+        UUID.nameUUIDFromBytes(canonicalKey.toByteArray(Charsets.UTF_8))
 
     private fun latestArtifactGeneration(target: File, basePartial: File): Long =
         target.parentFile
