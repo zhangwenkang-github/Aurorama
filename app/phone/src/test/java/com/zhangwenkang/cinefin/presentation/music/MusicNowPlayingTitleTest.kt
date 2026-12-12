@@ -111,6 +111,56 @@ class MusicNowPlayingTitleTest {
         compose.onNodeWithText("显示设置").assertIsDisplayed()
     }
 
+    @Test fun lyricsHideTimelineOnPortraitPhone() = assertLyricsHideTimeline()
+
+    @Test
+    @Config(qualifiers = "w711dp-h1138dp-port")
+    fun lyricsHideTimelineOnPortraitPad() = assertLyricsHideTimeline()
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
+    fun lyricsHideTimelineOnLandscapePhone() = assertLyricsHideTimeline()
+
+    @Test
+    @Config(qualifiers = "w1138dp-h711dp-land")
+    fun lyricsHideTimelineOnLandscapePad() = assertLyricsHideTimeline()
+
+    private fun assertLyricsHideTimeline() {
+        var plays = 0
+        setNowPlaying(
+            title = "Timeline",
+            lyricsState = scrollingLyrics(),
+            onPlayPause = { plays++ },
+        )
+        val progress = compose.onNodeWithContentDescription("播放进度")
+        val elapsed = compose.onNodeWithText("0:00")
+        val duration = compose.onNodeWithText("1:00", substring = true)
+        val play = compose.onNodeWithContentDescription("播放")
+        val progressTop = progress.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        val playTop = play.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        elapsed.assertIsDisplayed()
+        duration.assertIsDisplayed()
+
+        compose.onNodeWithText("歌词").performClick()
+        compose.onNodeWithText("歌词").assertIsSelected()
+        progress.assertDoesNotExist()
+        elapsed.assertDoesNotExist()
+        duration.assertDoesNotExist()
+        val list =
+            compose.onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+            )
+        val lyricsBottom = list.fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue(lyricsBottom > progressTop)
+        assertEquals(playTop, play.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+        play.performClick()
+        assertEquals(1, plays)
+        compose.onNodeWithText("歌曲").performClick()
+        progress.assertIsDisplayed()
+        elapsed.assertIsDisplayed()
+        duration.assertIsDisplayed()
+    }
+
     @Test
     fun `song lyric preview opens lyrics while controls stay shared`() {
         setNowPlaying(
@@ -354,8 +404,9 @@ class MusicNowPlayingTitleTest {
         translated.assertIsDisplayed()
         val sub = translated.fetchSemanticsNode().boundsInRoot
         assertTrue(sub.top >= mainBottom)
-        val progress = compose.onNodeWithContentDescription("播放进度").assertIsDisplayed()
-        assertTrue(sub.bottom <= progress.fetchSemanticsNode().boundsInRoot.top)
+        compose.onNodeWithContentDescription("播放进度").assertDoesNotExist()
+        val play = compose.onNodeWithContentDescription("播放").assertIsDisplayed()
+        assertTrue(sub.bottom <= play.fetchSemanticsNode().boundsInRoot.top)
         compose
             .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
             .performScrollToIndex(rows.lastIndex)

@@ -153,7 +153,7 @@ fun MusicNowPlayingScreen(
         )
     val totalMs = durationMs.takeIf { it > 0L } ?: (meta?.runtimeTicks?.div(TICKS_PER_MS) ?: 0L)
     val currentMs = if (isRestored) item.playbackPosition else positionMs
-    var dragValue by remember(item.itemId) { mutableStateOf<Float?>(null) }
+    var dragValue by remember(item.itemId, selectedTab) { mutableStateOf<Float?>(null) }
 
     val fullLyrics: @Composable (NowPlayingTab, LyricsFollowUiState) -> Unit = { tab, follow ->
         key(item.itemId) {
@@ -215,6 +215,7 @@ fun MusicNowPlayingScreen(
                 }
             }
             SharedPlaybackControls(
+                showProgress = selectedTab == NowPlayingTab.SONGS,
                 value = dragValue ?: currentMs.toFloat(),
                 valueRange = 0f..totalMs.coerceAtLeast(1L).toFloat(),
                 enabled = totalMs > 0L && !isRestored,
@@ -443,6 +444,7 @@ private fun SongTabContent(
 
 @Composable
 private fun SharedPlaybackControls(
+    showProgress: Boolean,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     enabled: Boolean,
@@ -470,31 +472,33 @@ private fun SharedPlaybackControls(
                     bottom = CinefinSpacing.Space2,
                 )
     ) {
-        val progress: @Composable (Modifier) -> Unit = { modifier ->
-            MusicWaveProgressBar(
-                value = value,
-                valueRange = valueRange,
-                enabled = enabled,
-                isPlaying = isPlaying,
-                resetKey = resetKey,
-                onValueChange = onSeekChange,
-                onValueChangeFinished = onSeekFinished,
-                modifier = modifier,
-            )
-        }
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            if (maxWidth >= NOW_PLAYING_INLINE_TIME_MIN_WIDTH) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space3),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    progress(Modifier.weight(1f))
-                    PlaybackTimeRow(currentText, totalText, isBuffering, inline = true)
-                }
-            } else {
-                Column {
-                    progress(Modifier.fillMaxWidth())
-                    PlaybackTimeRow(currentText, totalText, isBuffering)
+        if (showProgress) {
+            val progress: @Composable (Modifier) -> Unit = { modifier ->
+                MusicWaveProgressBar(
+                    value = value,
+                    valueRange = valueRange,
+                    enabled = enabled,
+                    isPlaying = isPlaying,
+                    resetKey = resetKey,
+                    onValueChange = onSeekChange,
+                    onValueChangeFinished = onSeekFinished,
+                    modifier = modifier,
+                )
+            }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (maxWidth >= NOW_PLAYING_INLINE_TIME_MIN_WIDTH) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(CinefinSpacing.Space3),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        progress(Modifier.weight(1f))
+                        PlaybackTimeRow(currentText, totalText, isBuffering, inline = true)
+                    }
+                } else {
+                    Column {
+                        progress(Modifier.fillMaxWidth())
+                        PlaybackTimeRow(currentText, totalText, isBuffering)
+                    }
                 }
             }
         }
