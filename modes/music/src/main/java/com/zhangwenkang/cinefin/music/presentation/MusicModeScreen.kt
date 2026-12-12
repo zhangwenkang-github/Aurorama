@@ -4102,7 +4102,12 @@ private fun SongContextSheet(
             )
         },
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = CinefinSpacing.Space4)) {
+        Column(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = CinefinSpacing.Space4)
+        ) {
             Column(modifier = Modifier.padding(horizontal = CinefinSpacing.Space5)) {
                 Text(
                     text = song.name,
