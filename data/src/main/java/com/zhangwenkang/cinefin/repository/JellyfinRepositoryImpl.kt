@@ -2230,12 +2230,24 @@ class JellyfinRepositoryImpl(
         }
     }
 
-    override suspend fun postPlaybackStart(itemId: UUID) {
+    // 音乐上报可能跨越账号切换。绑定原账号的客户端，挂起返回后再核对模式和修订号。
+    private suspend fun canReport(scope: CatalogScope?): Boolean =
+        scope == null || currentScope() == scope
+
+    private suspend fun playbackApi(scope: CatalogScope?): JellyfinApi? {
+        if (scope == null) return jellyfinApi
+        if (!canReport(scope)) return null
+        val bound = bindOrigin(scope.origin)
+        return bound.api.takeIf { canReport(scope) }
+    }
+
+    override suspend fun postPlaybackStart(itemId: UUID, scope: CatalogScope?) {
         Timber.d("Sending start $itemId")
         // W37：本地媒体库条目没有服务器会话，跳过上报。
         if (localLibrary.isLocalItem(itemId)) return
         withContext(Dispatchers.IO) {
-            jellyfinApi.playStateApi.reportPlaybackStart(
+            val api = playbackApi(scope) ?: return@withContext
+            api.playStateApi.reportPlaybackStart(
                 PlaybackStartInfo(
                     itemId = itemId,
                     canSeek = true,
@@ -2253,6 +2265,7 @@ class JellyfinRepositoryImpl(
         itemId: UUID,
         positionTicks: Long,
         playedPercentage: Int,
+        scope: CatalogScope?,
     ) {
         Timber.d("Sending stop $itemId")
         // W37：本地媒体库条目不打服务器（进度由播放器内存态承载）。
@@ -2262,26 +2275,29 @@ class JellyfinRepositoryImpl(
         }
         val playbackNamespace = metadataCache.currentFence()?.namespace
         withContext(Dispatchers.IO) {
+            val api = playbackApi(scope) ?: return@withContext
+            val userId = scope?.origin?.userId ?: api.userId ?: return@withContext
             when {
                 playedPercentage < 10 -> {
-                    database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, 0)
-                    database.setPlayed(jellyfinApi.userId!!, itemId, false)
+                    database.setPlaybackPositionTicks(itemId, userId, 0)
+                    database.setPlayed(userId, itemId, false)
                 }
                 playedPercentage > 90 -> {
-                    database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, 0)
-                    database.setPlayed(jellyfinApi.userId!!, itemId, true)
+                    database.setPlaybackPositionTicks(itemId, userId, 0)
+                    database.setPlayed(userId, itemId, true)
                 }
                 else -> {
-                    database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, positionTicks)
-                    database.setPlayed(jellyfinApi.userId!!, itemId, false)
+                    database.setPlaybackPositionTicks(itemId, userId, positionTicks)
+                    database.setPlayed(userId, itemId, false)
                 }
             }
             try {
-                jellyfinApi.playStateApi.reportPlaybackStopped(
+                if (!canReport(scope)) return@withContext
+                api.playStateApi.reportPlaybackStopped(
                     PlaybackStopInfo(itemId = itemId, positionTicks = positionTicks, failed = false)
                 )
             } catch (_: Exception) {
-                database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
+                database.setUserDataToBeSynced(userId, itemId, true)
             }
         }
         // 观看状态落库后让列表重验缓存，同时保留同集仍有效的静态快照。
@@ -2300,14 +2316,18 @@ class JellyfinRepositoryImpl(
         itemId: UUID,
         positionTicks: Long,
         isPaused: Boolean,
+        scope: CatalogScope?,
     ) {
         Timber.d("Posting progress of $itemId, position: $positionTicks")
         // W37：本地媒体库条目不打服务器。
         if (localLibrary.isLocalItem(itemId)) return
         withContext(Dispatchers.IO) {
-            database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, positionTicks)
+            val api = playbackApi(scope) ?: return@withContext
+            val userId = scope?.origin?.userId ?: api.userId ?: return@withContext
+            database.setPlaybackPositionTicks(itemId, userId, positionTicks)
             try {
-                jellyfinApi.playStateApi.reportPlaybackProgress(
+                if (!canReport(scope)) return@withContext
+                api.playStateApi.reportPlaybackProgress(
                     PlaybackProgressInfo(
                         itemId = itemId,
                         canSeek = true,
@@ -2320,7 +2340,7 @@ class JellyfinRepositoryImpl(
                     )
                 )
             } catch (_: Exception) {
-                database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
+                database.setUserDataToBeSynced(userId, itemId, true)
             }
         }
     }

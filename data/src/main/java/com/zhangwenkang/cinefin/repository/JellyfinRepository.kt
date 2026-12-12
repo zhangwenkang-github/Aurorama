@@ -15,6 +15,7 @@ import com.zhangwenkang.cinefin.models.FindroidSource
 import com.zhangwenkang.cinefin.models.FindroidTag
 import com.zhangwenkang.cinefin.models.SortBy
 import com.zhangwenkang.cinefin.models.SortOrder
+import com.zhangwenkang.cinefin.repository.catalog.CatalogScope
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -196,11 +197,22 @@ interface JellyfinRepository {
 
     suspend fun postCapabilities()
 
-    suspend fun postPlaybackStart(itemId: UUID)
+    /** 音乐回调携带事件发生时的身份与模式。未指定时沿用原有视频会话。 */
+    suspend fun postPlaybackStart(itemId: UUID, scope: CatalogScope? = null)
 
-    suspend fun postPlaybackStop(itemId: UUID, positionTicks: Long, playedPercentage: Int)
+    suspend fun postPlaybackStop(
+        itemId: UUID,
+        positionTicks: Long,
+        playedPercentage: Int,
+        scope: CatalogScope? = null,
+    )
 
-    suspend fun postPlaybackProgress(itemId: UUID, positionTicks: Long, isPaused: Boolean)
+    suspend fun postPlaybackProgress(
+        itemId: UUID,
+        positionTicks: Long,
+        isPaused: Boolean,
+        scope: CatalogScope? = null,
+    )
 
     /** W8-T1：收藏 / 已看统一走 [UserDataWriteOutcome]（权限拒绝不落本地，网络失败排队补同步）。 */
     suspend fun markAsFavorite(itemId: UUID): UserDataWriteOutcome

@@ -25,7 +25,6 @@ import com.zhangwenkang.cinefin.player.local.audio.ReplayGainMode
 import com.zhangwenkang.cinefin.player.local.audio.ReplayGainReadResult
 import com.zhangwenkang.cinefin.player.local.audio.ReplayGainTagReader
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerHolder
-import com.zhangwenkang.cinefin.repository.JellyfinRepository
 import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import java.util.UUID
 import javax.inject.Inject
@@ -66,7 +65,7 @@ constructor(
     private val playerHolder: PlayerHolder,
     private val coordinator: PlaybackCoordinator,
     private val serviceStarter: PlaybackServiceStarter,
-    private val repository: JellyfinRepository,
+    private val reports: MusicPlaybackReports,
     private val catalogSession: MediaCatalogSession,
     private val audioEffects: MusicAudioEffectsController,
     private val replayGainReader: ReplayGainTagReader,
@@ -114,7 +113,9 @@ constructor(
     private var attachedPlayer: Player? = null
 
     /** 已上报 Start、尚未上报 Stop 的曲目（MU-9 上报状态机）。 */
-    private var activeItemId: UUID? = null
+    private val activeItemId: UUID?
+        get() = reports.active?.id
+
     private var lastKnownPositionMs = 0L
     private var lastKnownDurationMs = 0L
     private var lastProgressReportAtMs = 0L
@@ -187,10 +188,10 @@ constructor(
                 val player = playerHolder.existingPlayer ?: return
                 if (!player.isPlayingMusicItem()) return
                 _isPlaying.value = MusicPlaybackSurfaceState.from(player).isPlaybackActive
-                val itemId = activeItemId ?: return
+                val track = reports.active ?: return
                 // 暂停 / 恢复 / 耳机拔出：立即上报，不等 10s 周期
                 reportProgress(
-                    itemId,
+                    track,
                     player.currentPosition.coerceAtLeast(0L),
                     isPaused = !playWhenReady,
                 )
@@ -239,17 +240,16 @@ constructor(
                 if (playbackState != Player.STATE_ENDED) return
                 if (!playerHolder.musicSessionActive) return
                 // 队列播完：按"播到结尾"收尾，避免服务器把最后位置当成未听完
-                val itemId = activeItemId
+                val track = reports.detach()
                 // W5-T12：队尾成因只消费一次（错误跳曲置位 / 自然播完复位）
                 val endedByError = queueEndFlag.consume()
-                if (itemId == null) return
+                val itemId = track?.id ?: return
                 naturalEndReplay.recordQueueEnd(
                     itemId = itemId,
                     timelineIndex = player?.currentMediaItemIndex ?: -1,
                     endedByError = endedByError,
                 )
-                activeItemId = null
-                reportStop(itemId, lastKnownDurationMs, lastKnownDurationMs)
+                reportStop(track, lastKnownDurationMs, lastKnownDurationMs)
                 Timber.i("音乐队列播完：item=%s endedByError=%s", itemId, endedByError)
                 _queueEnded.tryEmit(QueueEndedEvent(itemId = itemId, endedByError = endedByError))
             }
@@ -281,7 +281,7 @@ constructor(
                     _isPlaying.value = false
                     _isBuffering.value = false
                     // 视频起播等外部路径停掉音乐：上报由仲裁器负责，这里只清理本地状态
-                    if (!playerHolder.musicSessionActive) activeItemId = null
+                    if (!playerHolder.musicSessionActive) reports.detach()
                 }
             }
         }
@@ -381,7 +381,7 @@ constructor(
                     Timber.w("音乐队列没有可播放条目（本地文件缺失）")
                     _isPlaying.value = false
                     _isBuffering.value = false
-                    activeItemId = null
+                    reports.detach()
                     audioEffects.clearCurrentTrack()
                     return@launch
                 }
@@ -399,12 +399,12 @@ constructor(
                 player.play()
                 _isPlaying.value = MusicPlaybackSurfaceState.from(player).isPlaybackActive
                 published.currentItem?.let { item ->
-                    activeItemId = item.itemId
+                    val track = reports.activate(item.itemId, published)
                     lastKnownPositionMs = item.playbackPosition.coerceAtLeast(0L)
                     lastKnownDurationMs = 0L
                     lastProgressReportAtMs = SystemClock.elapsedRealtime()
                     audioEffects.setCurrentTrack(item.itemId)
-                    reportStartNow(item.itemId)
+                    reports.start(track)
                 }
                 refreshReplayGain()
             } catch (e: CancellationException) {
@@ -412,7 +412,7 @@ constructor(
             } catch (e: Exception) {
                 Timber.w(e, "音乐起播失败")
                 playerHolder.musicSessionActive = false
-                activeItemId = null
+                reports.detach()
                 audioEffects.clearCurrentTrack()
             }
         }
@@ -682,10 +682,9 @@ constructor(
         // W5-T12：停止 = 队尾成因归零（下次起播从"自然播完"起算）
         queueEndFlag.reset()
         naturalEndReplay.reset()
-        val itemId = activeItemId
+        val track = reports.detach()
         val positionMs = lastKnownPositionMs
         val durationMs = lastKnownDurationMs
-        activeItemId = null
         _queue.value = null
         _positionMs.value = 0L
         _durationMs.value = 0L
@@ -714,8 +713,8 @@ constructor(
         audioEffects.resetPlaybackSpeedForSessionStart()
         player.setPlaybackSpeed(MUSIC_DEFAULT_PLAYBACK_SPEED)
         playerHolder.applyMusicPlaybackTuning(inMusicSession = false)
-        if (reportPlayback && itemId != null) {
-            reportStop(itemId, positionMs, durationMs)
+        if (reportPlayback && track != null) {
+            reportStop(track, positionMs, durationMs)
         }
     }
 
@@ -952,12 +951,12 @@ constructor(
 
     /** 切歌（自动 / 手动 / 循环 / 点队列）：上一首 Stop → 下一首 Start。 */
     private fun onTrackChanged(nextItemId: UUID?) {
-        val previousItemId = activeItemId
+        val previous = reports.detach()
         val positionMs = lastKnownPositionMs
         val durationMs = lastKnownDurationMs
         // W5-T12 风险①取证：每次切歌上报都留一行，K60 用来核对续播曲是否逐首 PlaybackStart。
-        Timber.i("音乐切歌上报：prev=%s next=%s", previousItemId, nextItemId)
-        activeItemId = nextItemId
+        Timber.i("音乐切歌上报：prev=%s next=%s", previous?.id, nextItemId)
+        val next = nextItemId?.let { reports.activate(it, _queue.value) }
         lastKnownPositionMs = 0L
         lastKnownDurationMs = 0L
         lastProgressReportAtMs = SystemClock.elapsedRealtime()
@@ -968,69 +967,36 @@ constructor(
         } else {
             audioEffects.clearCurrentTrack()
         }
-        when {
-            previousItemId == null -> nextItemId?.let(::reportStart)
-            nextItemId == null -> reportStop(previousItemId, positionMs, durationMs)
-            else ->
-                scope.launch {
-                    reportStopNow(previousItemId, positionMs, durationMs)
-                    reportStartNow(nextItemId)
-                }
+        scope.launch {
+            if (previous != null) reports.stop(previous, positionMs, durationMs)
+            if (next != null) reports.start(next)
         }
     }
 
-    /** 换队列 / 停止前的收尾：把当前曲目的 Stop 上报同步做完，保证与后续 Start 的顺序。 */
     private suspend fun reportActiveStopNow() {
-        val itemId = activeItemId ?: return
-        val positionMs = lastKnownPositionMs
-        val durationMs = lastKnownDurationMs
-        activeItemId = null
-        reportStopNow(itemId, positionMs, durationMs)
+        val track = reports.detach() ?: return
+        reports.stop(track, lastKnownPositionMs, lastKnownDurationMs)
     }
 
     private fun reportPeriodicProgressIfDue(player: Player, positionMs: Long) {
-        val itemId = activeItemId ?: return
+        val track = reports.active ?: return
         if (!player.isPlaying) return
         val now = SystemClock.elapsedRealtime()
         if (!isProgressReportDue(now, lastProgressReportAtMs)) return
         lastProgressReportAtMs = now
-        reportProgress(itemId, positionMs, isPaused = false)
+        reportProgress(track, positionMs, isPaused = false)
     }
 
-    private fun reportStart(itemId: UUID) {
-        scope.launch { reportStartNow(itemId) }
+    private fun reportProgress(
+        track: MusicPlaybackReports.Track,
+        positionMs: Long,
+        isPaused: Boolean,
+    ) {
+        scope.launch { reports.progress(track, positionMs, isPaused) }
     }
 
-    private suspend fun reportStartNow(itemId: UUID) {
-        // W5-T12 风险①取证：PlaybackStart 的单一出口，K60 逐曲核对续播批次上报完整性。
-        Timber.i("音乐 PlaybackStart 上报：item=%s", itemId)
-        runCatching { repository.postPlaybackStart(itemId) }.onFailure { Timber.w(it, "音乐起播上报失败") }
-    }
-
-    private fun reportProgress(itemId: UUID, positionMs: Long, isPaused: Boolean) {
-        scope.launch { reportProgressNow(itemId, positionMs, isPaused) }
-    }
-
-    private suspend fun reportProgressNow(itemId: UUID, positionMs: Long, isPaused: Boolean) {
-        runCatching {
-            repository.postPlaybackProgress(itemId, playbackPositionTicks(positionMs), isPaused)
-        }
-            .onFailure { Timber.w(it, "音乐进度上报失败") }
-    }
-
-    private fun reportStop(itemId: UUID, positionMs: Long, durationMs: Long) {
-        scope.launch { reportStopNow(itemId, positionMs, durationMs) }
-    }
-
-    private suspend fun reportStopNow(itemId: UUID, positionMs: Long, durationMs: Long) {
-        runCatching {
-            repository.postPlaybackStop(
-                itemId,
-                playbackPositionTicks(positionMs),
-                playbackPercentage(positionMs, durationMs),
-            )
-        }
-            .onFailure { Timber.w(it, "音乐停止上报失败") }
+    private fun reportStop(track: MusicPlaybackReports.Track, positionMs: Long, durationMs: Long) {
+        scope.launch { reports.stop(track, positionMs, durationMs) }
     }
 
     private fun String?.toItemId(): UUID? =

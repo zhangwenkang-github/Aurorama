@@ -485,18 +485,24 @@ class JellyfinRepositoryOfflineImpl(
 
     override suspend fun postCapabilities() {}
 
-    override suspend fun postPlaybackStart(itemId: UUID) {}
+    // 离线冷启不发布网络身份。只有仍匹配数据库和当前保存账号的事件才可落库。
+    private suspend fun playbackUser(scope: CatalogScope?): UUID? =
+        if (scope == null) jellyfinApi.userId
+        else scope.origin.userId.takeIf { currentScope() == scope }
+
+    override suspend fun postPlaybackStart(itemId: UUID, scope: CatalogScope?) {}
 
     override suspend fun postPlaybackStop(
         itemId: UUID,
         positionTicks: Long,
         playedPercentage: Int,
+        scope: CatalogScope?,
     ) {
         // W37：本地媒体库条目没有服务器条目，跳过用户数据写入。
         if (localLibrary.isLocalItem(itemId)) return
         withContext(Dispatchers.IO) {
             // W36：无账号离线模式没有可写的用户，播放进度只保留在内存路径（不落库）。
-            val userId = jellyfinApi.userId ?: return@withContext
+            val userId = playbackUser(scope) ?: return@withContext
             when {
                 playedPercentage < 10 -> {
                     database.setPlaybackPositionTicks(itemId, userId, 0)
@@ -519,11 +525,12 @@ class JellyfinRepositoryOfflineImpl(
         itemId: UUID,
         positionTicks: Long,
         isPaused: Boolean,
+        scope: CatalogScope?,
     ) {
         // W37：本地媒体库条目没有服务器条目，跳过用户数据写入。
         if (localLibrary.isLocalItem(itemId)) return
         withContext(Dispatchers.IO) {
-            val userId = jellyfinApi.userId ?: return@withContext
+            val userId = playbackUser(scope) ?: return@withContext
             database.setPlaybackPositionTicks(itemId, userId, positionTicks)
             database.setUserDataToBeSynced(userId, itemId, true)
         }

@@ -1,5 +1,11 @@
 package com.zhangwenkang.cinefin.music.data.lyrics
 
+import android.content.SharedPreferences
+import com.zhangwenkang.cinefin.api.JellyfinApi
+import com.zhangwenkang.cinefin.settings.domain.AppPreferences
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
@@ -22,6 +28,35 @@ class LyricsRepositoryTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
 
     private val itemId = UUID.fromString("3b31291f-b0b4-1e86-aae6-94d9f1a60799")
+
+    @Test
+    fun modeSwitchSkipsApiOfflineAndKeepsCacheAndOverrides() = runBlocking {
+        val storage = mockk<SharedPreferences>(relaxed = true)
+        val prefs = AppPreferences(storage)
+        var offline = false
+        every { storage.getBoolean(prefs.offlineMode.backendName, false) } answers { offline }
+        val api = mockk<JellyfinApi>()
+        every { api.api } throws IllegalStateException("模拟远端不可用")
+        val dir = temporaryFolder.newFolder()
+        val cache = LyricsCache(dir)
+        cache.save(itemId, listOf(LyricLine(1000, "缓存")))
+        val repository =
+            LyricsRepositoryImpl(
+                JellyfinLyricsRemoteSource(api, prefs),
+                cache,
+                LyricsOverrideStore(File(dir, "override")),
+            )
+        assertEquals(LyricsSource.CACHE, repository.getLyrics(itemId)?.source)
+        offline = true
+        assertEquals(LyricsSource.CACHE, repository.getLyrics(itemId)?.source)
+        verify(exactly = 1) { api.api }
+        assertTrue(repository.saveLocalOverrideText(itemId, "[00:01.00]本机"))
+        assertEquals(LyricsSource.LOCAL_OVERRIDE, repository.getLyrics(itemId)?.source)
+        repository.clearLocalOverride(itemId)
+        offline = false
+        assertEquals(LyricsSource.CACHE, repository.getLyrics(itemId)?.source)
+        verify(exactly = 2) { api.api }
+    }
 
     private class FakeRemote(
         var lines: List<LyricLine>? = null,

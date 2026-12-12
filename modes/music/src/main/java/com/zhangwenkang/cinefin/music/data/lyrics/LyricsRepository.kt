@@ -1,6 +1,7 @@
 package com.zhangwenkang.cinefin.music.data.lyrics
 
 import com.zhangwenkang.cinefin.api.JellyfinApi
+import com.zhangwenkang.cinefin.settings.domain.AppPreferences
 import java.io.File
 import java.util.UUID
 import javax.inject.Inject
@@ -56,12 +57,16 @@ interface LyricsRemoteSource {
 }
 
 @Singleton
-class JellyfinLyricsRemoteSource @Inject constructor(private val jellyfinApi: JellyfinApi) :
+class JellyfinLyricsRemoteSource
+@Inject
+constructor(private val jellyfinApi: JellyfinApi, private val preferences: AppPreferences) :
     LyricsRemoteSource {
 
     /** 服务端 DTO → 行模型（含 `Cues` 逐字片段，W28-MUSIC）。 */
-    override suspend fun fetch(itemId: UUID): List<LyricLine>? =
-        jellyfinApi.api.lyricsApi.getLyrics(itemId).content.lyrics?.let(::mapServerLyrics)
+    override suspend fun fetch(itemId: UUID): List<LyricLine>? {
+        if (preferences.getValue(preferences.offlineMode)) return null
+        return jellyfinApi.api.lyricsApi.getLyrics(itemId).content.lyrics?.let(::mapServerLyrics)
+    }
 }
 
 /** 服务端 `Start` / `Cue.Start` 是 ticks（1 ms = 10000 ticks，实测 28440000 → 2.844 s）。 */

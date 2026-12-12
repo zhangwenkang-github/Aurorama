@@ -3,7 +3,7 @@ package com.zhangwenkang.cinefin.player.local.domain
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import com.zhangwenkang.cinefin.player.local.presentation.PlayerHolder
-import com.zhangwenkang.cinefin.repository.JellyfinRepository
+import com.zhangwenkang.cinefin.repository.MediaCatalogSession
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -25,7 +25,8 @@ class PlaybackCoordinatorImpl
 @Inject
 constructor(
     private val playerHolder: PlayerHolder,
-    private val repository: JellyfinRepository,
+    private val catalogSession: MediaCatalogSession,
+    private val reports: MusicPlaybackReports,
 ) : PlaybackCoordinator {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -46,11 +47,13 @@ constructor(
         val snapshot = playbackSnapshot(player)
         if (snapshot != null) {
             runCatching {
-                repository.postPlaybackStop(
-                    snapshot.itemId,
-                    playbackPositionTicks(snapshot.positionMs),
-                    playbackPercentage(snapshot.positionMs, snapshot.durationMs),
-                )
+                catalogSession
+                    .repository()
+                    .postPlaybackStop(
+                        snapshot.itemId,
+                        playbackPositionTicks(snapshot.positionMs),
+                        playbackPercentage(snapshot.positionMs, snapshot.durationMs),
+                    )
             }
                 .onFailure { Timber.w(it, "视频停止上报失败") }
         }
@@ -79,18 +82,10 @@ constructor(
 
         if (action == MusicSessionVideoStartAction.STOP_MUSIC_AND_CLEAR_FLAG && player != null) {
             val snapshot = playbackSnapshot(player)
+            val track = reports.detach()
             stopLocal(player)
-            if (snapshot != null) {
-                scope.launch {
-                    runCatching {
-                        repository.postPlaybackStop(
-                            snapshot.itemId,
-                            playbackPositionTicks(snapshot.positionMs),
-                            playbackPercentage(snapshot.positionMs, snapshot.durationMs),
-                        )
-                    }
-                        .onFailure { Timber.w(it, "音乐停止上报失败") }
-                }
+            if (snapshot != null && track != null && track.id == snapshot.itemId) {
+                scope.launch { reports.stop(track, snapshot.positionMs, snapshot.durationMs) }
             }
         }
         // 必须清掉：标志留在真值上会把后续对 `PlayerHolder.player` 的访问钉死在音频实例
