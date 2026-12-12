@@ -380,9 +380,7 @@ private fun LibraryScreenLayout(
     val clearRetainedItems =
         if (bookshelfPresentation) bookshelfEmptyAfterRefresh
         else state.tab == LibraryTab.Library && state.totalCount == 0 && !state.isLoading
-    LaunchedEffect(items, clearRetainedItems) {
-        if (clearRetainedItems) onClearRetainedItems()
-    }
+    LaunchedEffect(items, clearRetainedItems) { if (clearRetainedItems) onClearRetainedItems() }
     // W69：TTL 外重进页面时 ViewModel 只发静默重取信号——刷新保留已上屏的条目与海报，不闪空。
     LaunchedEffect(state.refreshSignal) { if (state.refreshSignal > 0) items.refresh() }
     val playbackVersion by UserDataEvents.playbackVersion.collectAsStateWithLifecycle()
